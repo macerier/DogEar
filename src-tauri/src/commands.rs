@@ -1,0 +1,608 @@
+//! The commands of `src/lib/contract.ts`.
+//!
+//! Synchronous commands run on the UI thread, in the order they were sent. Only a few that
+//! never block and depend on that order are synchronous; everything else is `async`.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use dogear_claude::record;
+use dogear_core::model::{ColorScheme, GroupPatch, Panels, Settings, Tab};
+use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
+use dogear_pty::{StartRequest, TabBusy};
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use uuid::Uuid;
+
+use crate::appearance::ImportPreview;
+use crate::claude::TabNotice;
+use crate::claude_commands::Causes;
+use crate::sessions;
+use crate::state::{self, lock, Shared};
+use crate::tracker::{Start, TabStatus};
+use crate::{close, links, window};
+
+/// Longest a terminal start waits for the folder to answer.
+const FOLDER_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub type Answer<T> = Result<T, String>;
+pub type Store<'a> = State<'a, Shared>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    snapshot: Snapshot,
+    settings: Settings,
+    windows_build: u32,
+    notices: Vec<Notice>,
+    builtin_schemes: Vec<ColorScheme>,
+    statuses: Vec<TabStatus>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BusyTab {
+    pub tab_id: String,
+    pub processes: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PtyExit {
+    tab_id: String,
+    generation: u64,
+    code: u32,
+}
+
+/// What the page is told about a shell that ended. Nothing while Windows ends the session: it
+/// closes the tab of a shell that exits with 0, and the saved state must keep that tab.
+fn exit_to_report(
+    tab_id: String,
+    generation: u64,
+    code: u32,
+    session_ending: bool,
+) -> Option<PtyExit> {
+    (!session_ending).then_some(PtyExit {
+        tab_id,
+        generation,
+        code,
+    })
+}
+
+pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn changed(
+    app: &Store<'_>,
+    f: impl FnOnce(&mut dogear_core::model::State) -> Result<(), RegistryError>,
+) -> Answer<Snapshot> {
+    app.change(f).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn app_bootstrap(app: Store<'_>) -> Answer<Bootstrap> {
+    let app = app.inner().clone();
+    blocking(move || {
+        app.reset_page();
+        let snapshot = app.snapshot();
+        for project in &snapshot.projects {
+            app.folders.refresh(&project.path);
+        }
+        Bootstrap {
+            snapshot,
+            settings: (*app.settings()).clone(),
+            windows_build: windows_version::OsVersion::current().build,
+            notices: app.notices(),
+            builtin_schemes: builtin_schemes(),
+            statuses: app.tracker.statuses(),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn app_ready(handle: AppHandle) {
+    window::show(&handle);
+}
+
+#[tauri::command]
+pub async fn pick_folder(window: WebviewWindow) -> Answer<Option<String>> {
+    blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .blocking_pick_folder()
+            .and_then(|folder| folder.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn project_add(app: Store<'_>, path: String) -> Answer<Snapshot> {
+    let snapshot = changed(&app, |s| s.add_project(&path).map(drop))?;
+    refresh_active(&app, &snapshot);
+    Ok(snapshot)
+}
+
+pub fn refresh_active(app: &Store<'_>, snapshot: &Snapshot) {
+    let active = snapshot
+        .projects
+        .iter()
+        .find(|p| Some(p.id) == snapshot.active_project_id);
+    if let Some(project) = active {
+        app.folders.refresh(&project.path);
+    }
+}
+
+#[tauri::command]
+pub async fn project_rename(app: Store<'_>, id: Uuid, name: String) -> Answer<Snapshot> {
+    changed(&app, |s| s.rename_project(id, &name))
+}
+
+#[tauri::command]
+pub async fn project_remove(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    let mut tabs: Vec<Tab> = Vec::new();
+    let snapshot = changed(&app, |s| {
+        tabs = s.remove_project(id)?.tabs;
+        Ok(())
+    })?;
+    end_tabs(&app, &tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn project_activate(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    let snapshot = changed(&app, |s| s.activate_project(id))?;
+    refresh_active(&app, &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn project_move(app: Store<'_>, id: Uuid, to_index: usize) -> Answer<Snapshot> {
+    changed(&app, |s| s.move_project(id, to_index))
+}
+
+#[tauri::command]
+pub async fn tab_create(
+    app: Store<'_>,
+    project_id: Uuid,
+    profile_id: Option<String>,
+    group_id: Option<Uuid>,
+) -> Answer<Snapshot> {
+    let settings = app.settings();
+    let default = &settings.default_profile_id;
+    let profile = profile_id.as_deref().unwrap_or(default);
+    changed(&app, |s| {
+        s.create_tab_in(project_id, Some(profile), default, group_id)?;
+        if sessions::is_claude(&settings, profile) {
+            s.record_claude_profile(project_id, profile)?;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn tab_close(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    let snapshot = changed(&app, |s| s.close_tab(id))?;
+    end_tabs(&app, &[id]);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn tab_activate(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.activate_tab(id))
+}
+
+#[tauri::command]
+pub async fn tab_rename(app: Store<'_>, id: Uuid, title: Option<String>) -> Answer<Snapshot> {
+    changed(&app, |s| s.rename_tab(id, title.as_deref()))
+}
+
+#[tauri::command]
+pub async fn tab_move(
+    app: Store<'_>,
+    id: Uuid,
+    group_id: Option<Uuid>,
+    before_tab_id: Option<Uuid>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| s.move_tab(id, group_id, before_tab_id))
+}
+
+/// The tabs are gone from the state: their records and terminals go too.
+fn end_tabs(app: &Shared, ids: &[Uuid]) {
+    for &id in ids {
+        app.forget_tab(id);
+        app.ptys.kill(&id.to_string());
+    }
+}
+
+#[tauri::command]
+pub async fn tabs_close(app: Store<'_>, ids: Vec<Uuid>) -> Answer<Snapshot> {
+    let snapshot = changed(&app, |s| s.close_tabs(&ids))?;
+    end_tabs(&app, &ids);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn group_create(
+    app: Store<'_>,
+    project_id: Uuid,
+    name: String,
+    color: Option<String>,
+    tab_ids: Vec<Uuid>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| {
+        s.create_group(project_id, &name, color.as_deref(), &tab_ids)
+            .map(drop)
+    })
+}
+
+/// The fields come in one object: as arguments of their own, `color: null` could
+/// not be told from a color that was not given.
+#[tauri::command]
+pub async fn group_update(app: Store<'_>, id: Uuid, patch: GroupPatch) -> Answer<Snapshot> {
+    changed(&app, |s| s.update_group(id, patch))
+}
+
+#[tauri::command]
+pub async fn group_delete(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.delete_group(id))
+}
+
+#[tauri::command]
+pub async fn group_close(app: Store<'_>, id: Uuid, tab_ids: Vec<Uuid>) -> Answer<Snapshot> {
+    let mut closed = Vec::new();
+    let snapshot = changed(&app, |s| {
+        closed = s.close_group(id, &tab_ids)?;
+        Ok(())
+    })?;
+    end_tabs(&app, &closed);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn group_move(app: Store<'_>, id: Uuid, before_tab_id: Option<Uuid>) -> Answer<Snapshot> {
+    changed(&app, |s| s.move_group(id, before_tab_id))
+}
+
+#[tauri::command]
+pub async fn appearance_import_preview(app: Store<'_>) -> Answer<Option<ImportPreview>> {
+    let app = app.inner().clone();
+    blocking(move || app.wt.preview()).await
+}
+
+#[tauri::command]
+pub async fn panels_set(app: Store<'_>, panels: Panels) -> Answer<Snapshot> {
+    changed(&app, |s| {
+        s.set_panels(panels);
+        Ok(())
+    })
+}
+
+/// Synchronous, so that a later number never loses to an earlier one.
+#[tauri::command]
+pub fn window_badge(window: WebviewWindow, waiting: u32, asking: bool) -> Answer<()> {
+    window::set_badge(&window, waiting, asking).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pty_start(
+    handle: AppHandle,
+    tab_id: Uuid,
+    generation: u64,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> Answer<&'static str> {
+    let app = handle.state::<Shared>().inner().clone();
+    // Read without waiting: a start that hangs must not hold up the async workers.
+    let page = app.page.current();
+    blocking(move || {
+        let tab = app
+            .tab(tab_id)
+            .ok_or_else(|| format!("unknown tab: {tab_id}"))?;
+        match app.folders.check(&tab.cwd, FOLDER_TIMEOUT) {
+            Some(true) => {}
+            Some(false) => return Err(format!("working folder does not exist: {}", tab.cwd)),
+            None => return Err(format!("the folder is not responding: {}", tab.cwd)),
+        }
+        let settings = app.settings();
+        let id = tab_id.to_string();
+        // What the hook recorded wins over the stored state.
+        let record = record::read(&app.state_dir, &id);
+        let ours = sessions::claude_program(&settings, &tab.profile_id)
+            .map(|(command, env)| {
+                let env = app.ptys.environment(&env);
+                app.claude
+                    .arguments(&command, settings.shell.as_deref(), &env)
+            })
+            .unwrap_or_default();
+        let mut plan = sessions::plan(
+            &app.claude.dir,
+            &settings,
+            &tab,
+            record.as_ref(),
+            &ours.text,
+        );
+        let elsewhere = plan
+            .session
+            .as_ref()
+            .and_then(|s| s.id.as_deref())
+            .and_then(|session| app.session_holder(tab_id, session));
+        if elsewhere.is_some() {
+            plan.without_the_session();
+            // The record would bring the session back at the next start. One that
+            // stays is met by the same rule.
+            let _ = record::remove(&app.state_dir, &id);
+        }
+        let start = Start {
+            resumed: plan.launch.resumed,
+            claude: plan.session.is_some() && plan.launch.command.is_some(),
+            causes: Causes {
+                outdated: ours.outdated.is_some(),
+                files: ours.files_failed,
+                no_args: plan.launch.no_args,
+            },
+        };
+        let kind = match (start.claude, &plan.launch.command) {
+            (true, _) => "claude",
+            (false, Some(_)) => "command",
+            (false, None) => "plain",
+        };
+        if let Some(snapshot) = plan
+            .session
+            .as_ref()
+            .and_then(|s| app.set_session(tab_id, s))
+        {
+            let _ = handle.emit("snapshot", snapshot);
+        }
+        let request = StartRequest {
+            tab_id: id.clone(),
+            generation,
+            cols,
+            rows,
+            cwd: plan
+                .ran_in
+                .filter(|dir| app.folders.check(dir, FOLDER_TIMEOUT) == Some(true))
+                .unwrap_or(tab.cwd)
+                .into(),
+            shell: settings.shell.clone(),
+            command: plan.launch.command.clone(),
+            env: plan.env,
+            state_dir: app.state_dir.clone(),
+        };
+        let (exited, exit_id) = (handle.clone(), id.clone());
+        let tracked = app.clone();
+        let started = app.page.if_current(page, || {
+            if plan.session.is_some() {
+                app.tracker
+                    .register(&app.state_dir, tab_id, generation, start);
+            }
+            let started = app.ptys.start(
+                request,
+                move |bytes| {
+                    let _ = on_data.send(InvokeResponseBody::Raw(bytes));
+                },
+                move |code| {
+                    tracked.tracker.ended(tab_id, generation);
+                    let ending = state::session_ending();
+                    if let Some(exit) = exit_to_report(exit_id, generation, code, ending) {
+                        let _ = exited.emit("pty-exit", exit);
+                    }
+                },
+            );
+            if started.is_err() {
+                app.tracker.failed(tab_id, generation);
+            }
+            started
+        });
+        let Some(started) = started else {
+            return Ok(kind); // the page that asked is gone
+        };
+        started.map_err(|e| e.to_string())?;
+        // Closed while it was starting.
+        if app.tab(tab_id).is_none() {
+            app.forget_tab(tab_id);
+            app.ptys.kill(&id);
+            return Ok(kind);
+        }
+        if let Some(notice) = plan.launch.notice {
+            let notice = TabNotice {
+                code: notice.code(),
+                detail: String::new(),
+                tab_id: id.clone(),
+            };
+            let _ = handle.emit("notice", notice);
+        }
+        if let Some(holder) = elsewhere {
+            let notice = TabNotice {
+                code: "session_elsewhere",
+                detail: holder.to_string(),
+                tab_id: id,
+            };
+            let _ = handle.emit("notice", notice);
+        }
+        if let Some(version) = ours.outdated.filter(|_| start.claude) {
+            if !app.claude.outdated_said.swap(true, Ordering::SeqCst) {
+                let notice = Notice {
+                    code: "claude_outdated".into(),
+                    detail: version.to_string(),
+                };
+                let _ = handle.emit("notice", notice);
+            }
+        }
+        Ok(kind)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub fn pty_write(app: Store<'_>, request: Request<'_>) -> Answer<()> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("missing header {name}"))
+    };
+    let tab_id = header("x-tab")?;
+    let generation = header("x-generation")?
+        .parse()
+        .map_err(|_| "invalid generation")?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("terminal input must be sent as bytes".into());
+    };
+    // Enter or a digit, as one key press sends it: perhaps the answer to a dialog.
+    if matches!(bytes.as_slice(), b"\r" | [b'1'..=b'9']) {
+        app.tracker.answered(tab_id, generation);
+    }
+    app.ptys.write(tab_id, generation, bytes.clone());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pty_resize(
+    app: Store<'_>,
+    tab_id: String,
+    generation: u64,
+    cols: u16,
+    rows: u16,
+) -> Answer<()> {
+    app.ptys.resize(&tab_id, generation, cols, rows);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pty_ack(app: Store<'_>, tab_id: String, generation: u64, bytes: usize) {
+    app.ptys.ack(&tab_id, generation, bytes);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    text: String,
+    saved_at: u64,
+}
+
+#[tauri::command]
+pub async fn history_load(app: Store<'_>, tab_id: Uuid) -> Answer<Option<History>> {
+    let app = app.inner().clone();
+    blocking(move || {
+        app.history_load(tab_id).map(|saved| History {
+            text: saved.text,
+            saved_at: saved.saved_at,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn history_save(app: Store<'_>, request: Request<'_>) -> Answer<()> {
+    let tab_id = request
+        .headers()
+        .get("x-tab")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or("missing header x-tab")?;
+    let InvokeBody::Raw(text) = request.body() else {
+        return Err("the history must be sent as bytes".into());
+    };
+    let (app, text) = (app.inner().clone(), text.clone());
+    blocking(move || app.history_save(tab_id, &text))
+        .await?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn history_clear(app: Store<'_>) -> Answer<()> {
+    let app = app.inner().clone();
+    blocking(move || app.history_clear())
+        .await?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn history_flushed(app: Store<'_>) -> Answer<()> {
+    app.history.flushed();
+    Ok(())
+}
+
+pub fn busy_tabs(app: &Shared, tab_ids: &[String]) -> Vec<BusyTab> {
+    listed(app.ptys.busy(tab_ids))
+}
+
+fn listed(busy: Vec<TabBusy>) -> Vec<BusyTab> {
+    busy.into_iter()
+        .map(|busy| BusyTab {
+            tab_id: busy.tab_id,
+            processes: busy.processes,
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn pty_busy(
+    app: Store<'_>,
+    tab_ids: Vec<String>,
+    // The page's regular look, which may be answered from the last one.
+    poll: Option<bool>,
+) -> Answer<Vec<BusyTab>> {
+    let app = app.inner().clone();
+    blocking(move || match poll {
+        Some(true) => listed(app.ptys.busy_polled(&tab_ids)),
+        _ => busy_tabs(&app, &tab_ids),
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_url(handle: AppHandle, url: String) -> Answer<()> {
+    let url = links::web_url(&url)?;
+    blocking(move || {
+        handle
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn close_ack(app: Store<'_>) -> Answer<()> {
+    lock(&app.close).ack();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_confirm(handle: AppHandle) {
+    let confirmed = close::confirm_from_page(&handle.state::<Shared>());
+    if confirmed {
+        let _ = blocking(move || state::exit(&handle)).await;
+    }
+}
+
+#[tauri::command]
+pub async fn close_cancel(app: Store<'_>) -> Answer<()> {
+    close::cancel(&app);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_that_ends_with_the_windows_session_is_not_reported() {
+        assert!(exit_to_report("t".into(), 1, 0, true).is_none());
+        let exit = exit_to_report("t".into(), 2, 7, false).unwrap();
+        assert_eq!((exit.generation, exit.code), (2, 7));
+    }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-e2e/
+src-tauri/target/
+src-tauri/gen/
+coverage/
+test-results/
+*.log
+/release/
+.vscode/
+.idea/
+*.tsbuildinfo

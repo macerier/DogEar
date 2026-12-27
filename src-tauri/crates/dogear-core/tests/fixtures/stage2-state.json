@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "activeProjectId": "aaaaaaaa-0000-4000-8000-000000000001",
+  "projects": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "name": "alpha",
+      "path": "C:\\work\\alpha",
+      "activeTabId": "bbbbbbbb-0000-4000-8000-000000000001",
+      "lastClaudeProfileId": "claude",
+      "tabs": [
+        { "id": "bbbbbbbb-0000-4000-8000-000000000001", "profileId": "claude", "cwd": "C:\\work\\alpha", "title": null, "claudeSessionId": "cccccccc-0000-4000-8000-000000000001", "sessionTitle": "invented session", "hadConversation": true },
+        { "id": "bbbbbbbb-0000-4000-8000-000000000002", "profileId": "shell", "cwd": "C:\\work\\alpha", "title": null, "claudeSessionId": null, "sessionTitle": null, "hadConversation": false }
+      ]
+    },
+    { "id": "aaaaaaaa-0000-4000-8000-000000000002", "name": "beta", "path": "C:\\work\\beta", "activeTabId": null, "lastClaudeProfileId": null, "tabs": [] }
+  ],
+  "window": null,
+  "panels": { "sidebarWidth": 240, "bottomVisible": false, "bottomHeight": 200 }
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "shell": null,
+  "defaultProfileId": "shell",
+  "scrollback": 8000,
+  "webglLimit": 8,
+  "fontFamily": "Cascadia Mono, Consolas, monospace",
+  "fontSize": 15.0,
+  "confirmMultilinePaste": true,
+  "profiles": [ { "id": "shell", "name": "Shell" } ]
+}

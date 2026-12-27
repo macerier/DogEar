@@ -1,0 +1,55 @@
+[workspace]
+members = ["crates/dogear-core", "crates/dogear-claude", "crates/dogear-pty"]
+resolver = "2"
+
+[workspace.package]
+license = "MIT"
+authors = ["macerier"]
+repository = "https://github.com/macerier/DogEar"
+
+[package]
+name = "dogear"
+version = "0.1.0"
+edition = "2021"
+description = "A terminal workspace for Windows. Tabs are grouped by project, and Claude Code sessions come back after a restart."
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "dogear_lib"
+
+[features]
+# Test-only hooks for the end-to-end suite. Never enabled in a release for users.
+e2e = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dogear-claude = { path = "crates/dogear-claude" }
+dogear-core = { path = "crates/dogear-core" }
+dogear-pty = { path = "crates/dogear-pty" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The versions the webview of Tauri uses.
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-version = "0.1"

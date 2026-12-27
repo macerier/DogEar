@@ -1,0 +1,1067 @@
+// Everything the interface does, without any component: the snapshot, what runs in each tab, dialogs.
+import { tick } from "svelte";
+import { GROUP_CHANGED } from "../contract";
+import { derived, get, writable } from "svelte/store";
+import type {
+  AppearanceImport,
+  Backend,
+  BusyTab,
+  CloseRequested,
+  ColorScheme,
+  Notice as BackendNotice,
+  NoticeCleared,
+  PtyExit,
+  Settings,
+  Snapshot,
+  TabStatus,
+} from "../contract";
+import { TerminalManager } from "../terminal/manager";
+import { readClipboard } from "../terminal/clipboard";
+import type { Shortcut } from "../terminal/keys";
+import { decidePaste, IMAGE_PASTE, preview, sanitizePaste, trimPaste } from "../terminal/paste";
+import type { Size, TerminalView, ViewEvents } from "../terminal/view";
+import { FontZoom, type Zoom } from "../terminal/zoom";
+import { nextColor, nextGroupName, stepGroupMove, stepTabMove, visibleTabs, type Move } from "./groups";
+import { HookPanel } from "./hookPanel";
+import { describeNotice, PERSISTENT_NOTICES } from "./notices";
+import { HISTORY_SAVE_MS } from "../terminal/session";
+import { PastSessions } from "./pastSessions";
+import type { TabRuntime } from "./runtime";
+import { SHELL_ID } from "./profileForm";
+import {
+  idleFor,
+  idleLonger,
+  isWaiting,
+  kindOf,
+  type SessionsFilter,
+  runsACommand,
+  sessionRows,
+  sortRows,
+  stillQualifies,
+  type SessionRow,
+} from "./sessions";
+import { SettingsForms } from "./settingsForms";
+import { activeProject, activeTab, isNewer, profileOf, tabTitles } from "./snapshot";
+import { clock } from "./clock";
+import { countsOf, idleText, isDue } from "./status";
+
+export const SIDEBAR_MIN = 160;
+export const SIDEBAR_MAX = 720;
+const PANELS_DEBOUNCE_MS = 300;
+/** How often the shell tabs are asked what runs in them. */
+export const BUSY_POLL_MS = 3000;
+
+export interface BusyItem {
+  label: string;
+  processes: string[];
+}
+
+/** A session as the dialog that closes several lists it. */
+export interface ListedSession extends SessionRow {
+  /** How long it has waited for the next message, as said; null when that is not what it does. */
+  idle: string | null;
+  /** What closing it would stop besides a Claude at rest. */
+  processes: string[];
+}
+
+export type Dialog =
+  | { type: "closeTab" | "removeProject" | "closeApp"; items: BusyItem[] }
+  /** `changed`: asked again, since the group is not the one asked about. */
+  | { type: "closeGroup"; name: string; tabs: number; items: BusyItem[]; changed?: boolean }
+  /** `hours` when they were picked by their idle time rather than by hand. */
+  | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
+  | { type: "paste"; lines: number; shown: string; hidden: number }
+  | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean };
+
+/** A dialog that is shown or waits for its turn. */
+interface Question {
+  dialog: Dialog;
+  confirm(): void | Promise<void>;
+  cancel?(): void;
+  /** False once what it asks about is gone. */
+  relevant(snapshot: Snapshot): boolean;
+}
+
+const hasTab = (snapshot: Snapshot, id: string) =>
+  snapshot.projects.some((p) => p.tabs.some((t) => t.id === id));
+
+export interface Notice {
+  id: number;
+  message: string;
+  /** Technical text from the backend, shown under the message. */
+  detail: string;
+  code?: string;
+  tabId?: string;
+  /** The notice has a button that opens Settings. */
+  offersSettings?: boolean;
+  /** Cannot be dismissed: the condition lasts as long as the application runs. */
+  persistent: boolean;
+}
+
+export interface AppState {
+  snapshot: Snapshot | null;
+  settings: Settings | null;
+  /** The built-in colour schemes, `DogEar` first. */
+  schemes: ColorScheme[];
+  runtime: Record<string, TabRuntime>;
+  sidebarWidth: number;
+  dialog: Dialog | null;
+  notices: Notice[];
+  settingsOpen: boolean;
+  /** The Sessions view lies over the terminals. */
+  sessionsOpen: boolean;
+  /** Which of them the view lists. */
+  sessionsFilter: SessionsFilter;
+  /** What it could not do of what was asked. */
+  sessionsNote: string;
+  /** Of the Claude tabs that the backend has said something about. */
+  statuses: Record<string, TabStatus>;
+  /** Of the running shell tabs: the processes in each, as last asked. */
+  busy: Record<string, string[]>;
+  /** The projects unfolded in the tree; only the page knows. */
+  openProjects: Record<string, boolean>;
+}
+
+export interface Environment {
+  settings: Settings;
+  windowsBuild: number;
+  schemes: ColorScheme[];
+  /** Whether the tab was opened with a Claude profile. */
+  claudeTab(): boolean;
+  openUrl(url: string): void;
+  copy(text: string): void;
+  /** Into the terminal of the tab, like a paste event. */
+  pasteClipboard(): void;
+  zoom(zoom: Zoom): void;
+}
+
+export type AppViewFactory = (
+  tabId: string,
+  events: ViewEvents,
+  size: Size,
+  env: Environment,
+) => TerminalView;
+
+export class AppController {
+  readonly state = writable<AppState>({
+    snapshot: null,
+    settings: null,
+    schemes: [],
+    runtime: {},
+    sidebarWidth: 240,
+    dialog: null,
+    notices: [],
+    settingsOpen: false,
+    sessionsOpen: false,
+    sessionsFilter: "all",
+    sessionsNote: "",
+    statuses: {},
+    busy: {},
+    openProjects: {},
+  });
+  readonly past = new PastSessions((projectId) => this.backend.sessionsList(projectId));
+  readonly settingsForms = new SettingsForms(
+    () => this.current.settings!,
+    (next) => this.saveSettings(next),
+  );
+  /** The settings in the state are the saved ones; only the terminals see the zoom. */
+  private readonly fontZoom = new FontZoom();
+  /** Exists once the backend has answered. */
+  terminals: TerminalManager | null = null;
+
+  /** Projects displayed at least once; only their tabs run. */
+  private shown = new Set<string>();
+  /** Seeded from the clock so that a reloaded page never reuses a generation. */
+  private generation = Math.floor(Date.now() / 1000);
+  private noticeId = 0;
+  /** A snapshot that arrived before there was anything to apply it to. */
+  private early: Snapshot | null = null;
+  /** The first one is on screen. */
+  private questions: Question[] = [];
+  private closing = new Set<string>();
+  private openingSession = false;
+  private hooks?: HookPanel;
+  private panelsTimer: ReturnType<typeof setTimeout> | undefined;
+  private polling = false;
+  /** What the window was last told. */
+  private badge = "";
+
+  constructor(
+    private backend: Backend,
+    private createView: AppViewFactory,
+  ) {}
+
+  private get current() {
+    return get(this.state);
+  }
+
+  private patch(change: Partial<AppState>): void {
+    this.state.update((s) => ({ ...s, ...change }));
+  }
+
+  async boot(): Promise<void> {
+    try {
+      await this.backend.onPtyExit((exit) => this.onExit(exit));
+      await this.backend.onCloseRequested((request) => this.onCloseRequested(request));
+      await this.backend.onSnapshot((snapshot) => this.apply(snapshot));
+      await this.backend.onNotice((notice) => this.onNotice(notice));
+      await this.backend.onNoticeCleared((cleared) => {
+        const { code, tabId } = cleared;
+        // Only the backend's word: the page also takes the message back when it starts a tab.
+        if (code === "resume_failed" && tabId) this.terminals?.get(tabId)?.resumeFailed(false);
+        this.onNoticeCleared(cleared);
+      });
+      await this.backend.onSettings((settings) => this.onSettings(settings));
+      await this.backend.onTabStatus((status) => this.applyStatus(status));
+      await this.backend.onHistoryFlush(() => void this.flushHistory());
+      const { snapshot, settings, windowsBuild, notices, statuses, builtinSchemes } =
+        await this.backend.appBootstrap();
+      const current = () => this.current.settings!;
+      const shown = () => this.fontZoom.over(current());
+      const environment = (tabId: string): Environment => ({
+        // Read at every use: settings can be saved while the page is open.
+        get settings() {
+          return shown();
+        },
+        windowsBuild,
+        schemes: builtinSchemes,
+        claudeTab: () => this.isClaudeTab(tabId),
+        openUrl: (url) => void this.guard(this.backend.openUrl(url)),
+        copy: (text) =>
+          void navigator.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`)),
+        pasteClipboard: () => void this.pasteClipboard(tabId),
+        zoom: (zoom) => this.zoom(zoom),
+      });
+      this.terminals = new TerminalManager(
+        this.backend,
+        (tabId, events, size) => this.createView(tabId, events, size, environment(tabId)),
+        {
+          restart: (tabId) => void this.start(tabId),
+          paste: (tabId, text, hasImage) => this.onPaste(tabId, text, hasImage),
+          error: (message) => this.notify(message),
+        },
+        settings.webglLimit,
+      );
+      // An event that overtook the answer is the newer word.
+      const known = Object.fromEntries(statuses.map((s) => [s.tabId, s]));
+      this.patch({
+        settings,
+        schemes: builtinSchemes,
+        sidebarWidth: snapshot.panels.sidebarWidth,
+        statuses: { ...known, ...this.current.statuses },
+      });
+      for (const notice of notices) this.onNotice(notice);
+      // The first fit must see the final layout, or every launch resizes the shells.
+      await tick();
+      this.apply(snapshot);
+      if (this.early) this.apply(this.early);
+      this.early = null;
+      // The clock too: a session becomes idle with nothing happening.
+      // An object each time: a store does not repeat a number it has already given.
+      derived([this.state, clock], ([, now]) => ({ now })).subscribe(({ now }) => this.showBadge(now));
+      setInterval(() => void this.pollBusy(), BUSY_POLL_MS);
+      setInterval(() => void this.saveHistory(), HISTORY_SAVE_MS);
+    } catch (error) {
+      this.notify(`Could not load: ${error}`);
+    }
+    void this.guard(this.backend.appReady());
+  }
+
+  private onNotice({ code, detail, tabId }: BackendNotice): void {
+    if (code === "resume_failed" && tabId) this.terminals?.get(tabId)?.resumeFailed(true);
+    // The detail of this one is the tab that has the session.
+    const about = code === "session_elsewhere" ? (this.nameTab(detail) ?? "another tab") : detail;
+    // What is said again about a tab replaces what was said.
+    if (tabId) this.onNoticeCleared({ code, tabId });
+    this.addNotice({
+      code,
+      tabId,
+      ...describeNotice(code, about, tabId ? this.nameTab(tabId) : undefined),
+      offersSettings: code === "session_untracked" && detail === "no_args",
+      persistent: PERSISTENT_NOTICES.has(code),
+    });
+  }
+
+  private async saveHistory(last = false): Promise<void> {
+    if (this.current.settings?.saveTerminalHistory) await this.terminals?.saveHistory(last);
+  }
+
+  private async flushHistory(): Promise<void> {
+    await this.saveHistory(true);
+    await this.backend.historyFlushed();
+  }
+
+  /** Resolves with why it failed, or null. */
+  async clearHistory(): Promise<string | null> {
+    try {
+      const clear = () => this.backend.historyClear();
+      await (this.terminals ? this.terminals.clearHistory(clear) : clear());
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  }
+
+  private onSettings(settings: Settings): void {
+    if (settings.saveTerminalHistory && this.current.settings?.saveTerminalHistory === false) {
+      this.terminals?.historyEnabled();
+    }
+    if (this.current.settings) this.fontZoom.follow(this.current.settings, settings);
+    // What was said about the file holds no more; what holds now follows.
+    const notices = this.current.notices.filter((n) => !n.code?.startsWith("settings_"));
+    this.patch({ settings, notices });
+    this.settingsForms.rebase(settings);
+    this.terminals?.configure(this.fontZoom.over(settings));
+  }
+
+  private onNoticeCleared({ code, tabId }: NoticeCleared): void {
+    const notices = this.current.notices.filter((n) => n.code !== code || n.tabId !== tabId);
+    this.patch({ notices });
+  }
+
+  private nameTab(tabId: string): string | undefined {
+    const { snapshot, settings } = this.current;
+    const project = snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
+    if (!project || !settings) return undefined;
+    return `${project.name}, tab "${tabTitles(project, settings.profiles)[tabId]}"`;
+  }
+
+  notify(message: string): void {
+    this.addNotice({ message, detail: "", persistent: false });
+  }
+
+  private addNotice(notice: Omit<Notice, "id">): void {
+    const { notices } = this.current;
+    // A dead PTY fails every keystroke the same way.
+    const same = (n: Notice) =>
+      n.message === notice.message && n.detail === notice.detail && n.tabId === notice.tabId;
+    if (notices.some(same)) return;
+    this.patch({ notices: [...notices, { ...notice, id: ++this.noticeId }] });
+  }
+
+  dismissNotice(id: number): void {
+    this.patch({ notices: this.current.notices.filter((n) => n.id !== id) });
+  }
+
+  private async guard<T>(call: Promise<T>): Promise<T | undefined> {
+    try {
+      return await call;
+    } catch (error) {
+      this.notify(String(error));
+      return undefined;
+    }
+  }
+
+  private async command(call: Promise<Snapshot>): Promise<void> {
+    const snapshot = await this.guard(call);
+    if (snapshot) this.apply(snapshot);
+  }
+
+  apply(snapshot: Snapshot): void {
+    if (!this.terminals) {
+      if (isNewer(this.early, snapshot)) this.early = snapshot;
+      return;
+    }
+    if (!isNewer(this.current.snapshot, snapshot)) return;
+    const previous = this.current.snapshot;
+    const active = snapshot.activeProjectId;
+    if (active && previous?.activeProjectId !== active) this.setProjectOpen(active, true);
+    this.patch({ snapshot });
+    this.past.setProject(snapshot.activeProjectId);
+    if (this.panelsTimer === undefined) this.patch({ sidebarWidth: snapshot.panels.sidebarWidth });
+
+    const tabs = new Set(snapshot.projects.flatMap((p) => p.tabs.map((t) => t.id)));
+    const notices = this.current.notices.filter((n) => !n.tabId || tabs.has(n.tabId));
+    if (notices.length !== this.current.notices.length) this.patch({ notices });
+    const closed = previous?.projects.flatMap((p) => p.tabs).filter((t) => !tabs.has(t.id)) ?? [];
+    if (closed.some((t) => this.current.statuses[t.id])) {
+      const statuses = { ...this.current.statuses };
+      for (const { id } of closed) delete statuses[id];
+      this.patch({ statuses });
+    }
+    for (const id of this.terminals.ids()) {
+      if (tabs.has(id)) continue;
+      this.terminals.dispose(id);
+      this.setRuntime(id, null);
+    }
+
+    for (const each of snapshot.projects) {
+      if (!each.missing) continue;
+      for (const { id } of each.tabs) {
+        if (this.current.runtime[id]?.status === "failed") this.discard(id);
+      }
+    }
+
+    this.dropStaleQuestions(snapshot);
+
+    const project = activeProject(snapshot);
+    if (project && !project.missing) this.shown.add(project.id);
+    const tab = activeTab(project);
+    const displayable = tab && (!project!.missing || this.terminals.get(tab.id));
+    const before = this.terminals.visibleId;
+    if (displayable) this.terminals.ensure(tab.id);
+    // The visible terminal goes first: the hidden ones start with its size.
+    this.terminals.show(displayable ? tab.id : null);
+    if (before !== this.terminals.visibleId) this.focusTerminal();
+
+    for (const each of snapshot.projects) {
+      if (!this.shown.has(each.id) || each.missing) continue;
+      for (const { id } of each.tabs) if (!this.current.runtime[id]) void this.start(id);
+    }
+  }
+
+  applyStatus(status: TabStatus): void {
+    this.patch({ statuses: { ...this.current.statuses, [status.tabId]: status } });
+  }
+
+  private async pollBusy(): Promise<void> {
+    const { snapshot, settings, runtime, busy } = this.current;
+    if (this.polling || !snapshot || !settings || document.visibilityState === "hidden") return;
+    const ids = snapshot.projects
+      .flatMap((p) => p.tabs)
+      .filter((t) => profileOf(settings.profiles, t.profileId)?.kind !== "claude")
+      .filter((t) => runtime[t.id]?.status === "running")
+      .map((t) => t.id);
+    this.polling = true;
+    try {
+      const found = ids.length ? await this.backend.ptyBusy(ids, true) : [];
+      const next: AppState["busy"] = Object.fromEntries(ids.map((id) => [id, []]));
+      for (const { tabId, processes } of found) next[tabId] = processes;
+      if (JSON.stringify(next) !== JSON.stringify(busy)) this.patch({ busy: next });
+    } catch {
+      // The next round asks again; a notice every few seconds would say nothing more.
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /** Forgets the terminal of a tab that never ran, so that it can be started afresh. */
+  private discard(tabId: string): void {
+    this.terminals?.dispose(tabId);
+    this.setRuntime(tabId, null);
+  }
+
+  private setRuntime(tabId: string, value: TabRuntime | null): void {
+    const runtime = { ...this.current.runtime };
+    if (value) runtime[tabId] = value;
+    else delete runtime[tabId];
+    this.patch({ runtime });
+  }
+
+  private async start(tabId: string): Promise<void> {
+    const tab = this.current.snapshot?.projects.flatMap((p) => p.tabs).find((t) => t.id === tabId);
+    if (!tab || !this.terminals) return;
+    const generation = ++this.generation;
+    const session = this.terminals.ensure(tabId);
+    // What was said about the shell that is being replaced no longer holds.
+    for (const code of ["resume_failed", "session_untracked", "session_elsewhere"]) {
+      this.onNoticeCleared({ code, tabId });
+    }
+    this.setRuntime(tabId, { status: "starting", generation });
+    const stillStarting = () => {
+      const now = this.current.runtime[tabId];
+      return now?.generation === generation && now.status === "starting";
+    };
+    try {
+      await session.start(generation);
+      if (stillStarting()) this.setRuntime(tabId, { status: "running", generation });
+    } catch (error) {
+      if (!stillStarting()) return;
+      const owner = this.current.snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
+      // The folder check finished while this start was waiting for the same folder.
+      if (owner?.missing) return this.discard(tabId);
+      this.setRuntime(tabId, { status: "failed", generation });
+      session.stop(`could not start: ${error}`);
+    }
+  }
+
+  private onExit({ tabId, generation, code }: PtyExit): void {
+    if (this.current.runtime[tabId]?.generation !== generation) return;
+    this.setRuntime(tabId, { status: "exited", generation, code });
+    if (code === 0) void this.command(this.backend.tabClose(tabId));
+    else this.terminals?.get(tabId)?.stop(`process exited with code ${code}`);
+  }
+
+  // Projects
+
+  async addProject(): Promise<void> {
+    const path = await this.guard(this.backend.pickFolder());
+    if (path) {
+      this.hideSessions();
+      await this.command(this.backend.projectAdd(path));
+    }
+    this.focusTerminal();
+  }
+
+  async activateProject(id: string): Promise<void> {
+    this.hideSessions();
+    await this.command(this.backend.projectActivate(id));
+    this.focusTerminal();
+  }
+
+  setProjectOpen(id: string, open: boolean): void {
+    this.patch({ openProjects: { ...this.current.openProjects, [id]: open } });
+  }
+
+  async renameProject(id: string, name: string): Promise<void> {
+    const trimmed = name.trim();
+    if (trimmed) await this.command(this.backend.projectRename(id, trimmed));
+  }
+
+  async moveProject(id: string, toIndex: number): Promise<void> {
+    const count = this.current.snapshot?.projects.length ?? 0;
+    if (toIndex >= 0 && toIndex < count) await this.command(this.backend.projectMove(id, toIndex));
+  }
+
+  async removeProject(id: string): Promise<void> {
+    const project = this.current.snapshot?.projects.find((p) => p.id === id);
+    if (!project) return;
+    await this.unlessBusy(
+      id,
+      project.tabs.map((t) => t.id),
+      (items) => ({ type: "removeProject", items }),
+      (snapshot) => snapshot.projects.some((p) => p.id === id),
+      async () => {
+        await this.command(this.backend.projectRemove(id));
+        this.focusTerminal();
+      },
+    );
+  }
+
+  // Tabs
+
+  private projectOfTab(tabId: string) {
+    return this.current.snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
+  }
+
+  private projectOfGroup(groupId: string) {
+    return this.current.snapshot?.projects.find((p) => p.groups.some((g) => g.id === groupId));
+  }
+
+  /** In the active project unless told otherwise; a group says which project by itself. */
+  async newTab(
+    profileId: string | null = null,
+    groupId: string | null = null,
+    projectId = groupId ? this.projectOfGroup(groupId)?.id : this.current.snapshot?.activeProjectId,
+  ): Promise<void> {
+    const project = this.current.snapshot?.projects.find((p) => p.id === projectId);
+    if (!project || project.missing) return;
+    this.hideSessions();
+    await this.command(this.backend.tabCreate(project.id, profileId, groupId));
+    if (this.current.snapshot?.activeProjectId !== project.id) {
+      await this.command(this.backend.projectActivate(project.id));
+    }
+    this.focusTerminal();
+  }
+
+  async activateTab(id: string): Promise<void> {
+    this.hideSessions();
+    await this.command(this.backend.tabActivate(id));
+    // In this order another project comes up with the tab already chosen.
+    const owner = this.projectOfTab(id);
+    if (owner && owner.id !== this.current.snapshot!.activeProjectId) {
+      await this.command(this.backend.projectActivate(owner.id));
+    }
+    this.focusTerminal();
+  }
+
+  async renameTab(id: string, title: string): Promise<void> {
+    await this.command(this.backend.tabRename(id, title.trim() || null));
+  }
+
+  async move(move: Move): Promise<void> {
+    if (move.type === "project") return this.moveProject(move.id, move.toIndex);
+    if (move.type === "group") return this.command(this.backend.groupMove(move.id, move.beforeTabId));
+    await this.command(this.backend.tabMove(move.id, move.groupId, move.beforeTabId));
+  }
+
+  /** One step left or right, or up or down in the tree. */
+  async stepTab(id: string, by: -1 | 1): Promise<void> {
+    const project = this.projectOfTab(id);
+    const move = project && stepTabMove(project, id, by);
+    if (move) await this.move(move);
+  }
+
+  async stepGroup(id: string, by: -1 | 1): Promise<void> {
+    const project = this.projectOfGroup(id);
+    const move = project && stepGroupMove(project, id, by);
+    if (move) await this.move(move);
+  }
+
+  // Groups
+
+  /** With a name and a colour of its own, to be renamed right away. Resolves with its id. */
+  async createGroup(projectId: string, tabIds: string[]): Promise<string | null> {
+    const project = () => this.current.snapshot?.projects.find((p) => p.id === projectId);
+    const before = project();
+    if (!before) return null;
+    const known = new Set(before.groups.map((g) => g.id));
+    await this.command(
+      this.backend.groupCreate(projectId, nextGroupName(before), nextColor(before), tabIds),
+    );
+    this.setProjectOpen(projectId, true);
+    return project()?.groups.find((g) => !known.has(g.id))?.id ?? null;
+  }
+
+  async renameGroup(id: string, name: string): Promise<void> {
+    const trimmed = name.trim();
+    if (trimmed) await this.command(this.backend.groupUpdate(id, { name: trimmed }));
+  }
+
+  async setGroupColor(id: string, color: string | null): Promise<void> {
+    await this.command(this.backend.groupUpdate(id, { color }));
+  }
+
+  async setGroupCollapsed(id: string, collapsed: boolean): Promise<void> {
+    await this.command(this.backend.groupUpdate(id, { collapsed }));
+  }
+
+  /** The tabs stay, in no group. */
+  async ungroup(id: string): Promise<void> {
+    await this.command(this.backend.groupDelete(id));
+    this.focusTerminal();
+  }
+
+  async closeGroup(id: string): Promise<void> {
+    await this.askToCloseGroup(id, false);
+  }
+
+  /** `again` asks even when nothing runs: the group changed after the user was asked. */
+  private async askToCloseGroup(id: string, again: boolean): Promise<void> {
+    const project = this.projectOfGroup(id);
+    const group = project?.groups.find((g) => g.id === id);
+    if (!project || !group) return;
+    const tabs = project.tabs.filter((t) => t.groupId === id).map((t) => t.id);
+    const question = (items: BusyItem[]): Dialog => ({
+      ...{ type: "closeGroup", name: group.name, tabs: tabs.length, items },
+      ...(again && { changed: true }),
+    });
+    const stands: Question["relevant"] = (snapshot) =>
+      snapshot.projects.some((p) => p.groups.some((g) => g.id === id));
+    let changed = false;
+    const close = async () => {
+      try {
+        this.apply(await this.backend.groupClose(id, tabs));
+        this.focusTerminal();
+      } catch (error) {
+        if (!String(error).includes(GROUP_CHANGED)) this.notify(String(error));
+        else changed = true;
+        // Confirmed in the dialog, nothing else is under way to ask from.
+        if (changed && !this.closing.has(id)) await this.askToCloseGroup(id, true);
+      }
+    };
+    await this.unlessBusy(id, tabs, question, stands, close, undefined, again);
+    // Closed without a question, and refused: that call is over now.
+    if (changed && !this.current.dialog) await this.askToCloseGroup(id, true);
+  }
+
+  async closeTab(id: string): Promise<void> {
+    await this.unlessBusy(
+      id,
+      [id],
+      (items) => ({ type: "closeTab", items }),
+      (snapshot) => hasTab(snapshot, id),
+      async () => {
+        await this.command(this.backend.tabClose(id));
+        // The button that was clicked or focused is gone with the tab.
+        this.focusTerminal();
+      },
+    );
+  }
+
+  // The Sessions view
+
+  showSessions(filter: SessionsFilter = "all"): void {
+    const { settingsOpen, dialog, sessionsOpen } = this.current;
+    if (settingsOpen || dialog || sessionsOpen) return;
+    this.patch({ sessionsOpen: true, sessionsFilter: filter, sessionsNote: "" });
+  }
+
+  setSessionsFilter(sessionsFilter: SessionsFilter): void {
+    this.patch({ sessionsFilter });
+  }
+
+  /**
+   * The head of the sidebar. To the one session that waits; to the list of them when there are
+   * more, or when that one is on screen already.
+   */
+  async goToWaiting(): Promise<void> {
+    const { sessionsOpen, settingsOpen, dialog, snapshot } = this.current;
+    if (sessionsOpen) return this.hideSessions();
+    if (settingsOpen || dialog) return;
+    const due = this.sessions().filter((row) => isDue(row.indicator));
+    if (due.length === 1 && due[0].id !== activeTab(activeProject(snapshot))?.id) {
+      await this.activateTab(due[0].id);
+    } else this.showSessions(due.length ? "waiting" : "all");
+  }
+
+  hideSessions(): void {
+    if (!this.current.sessionsOpen) return;
+    this.patch({ sessionsOpen: false });
+    this.focusTerminal();
+  }
+
+  toggleSessions(): void {
+    if (this.current.sessionsOpen) this.hideSessions();
+    else this.showSessions();
+  }
+
+  private sessions(now = Date.now()): SessionRow[] {
+    const { snapshot, settings } = this.current;
+    return sessionRows(snapshot, settings?.profiles ?? [], this.current, now);
+  }
+
+  private showBadge(now: number): void {
+    const { waiting, asking } = countsOf(this.sessions(now));
+    const badge = `${waiting} ${asking > 0}`;
+    if (badge === this.badge) return;
+    this.badge = badge;
+    void this.guard(this.backend.windowBadge(waiting, asking > 0));
+  }
+
+  /**
+   * The one click of the view. A session that only waits for the next message goes without a
+   * question: its conversation stays in Past sessions. One that works or asks never does.
+   */
+  async closeSession(id: string): Promise<void> {
+    await this.unlessBusy(
+      id,
+      [id],
+      (items) => ({ type: "closeTab", items }),
+      (snapshot) => hasTab(snapshot, id),
+      async () => void (await this.command(this.backend.tabClose(id))),
+      (busy) => {
+        const row = this.sessions().find((r) => r.id === id);
+        if (!row) return busy;
+        if (kindOf(row.indicator) !== "rests") {
+          return busy.length ? busy : [{ tabId: id, processes: ["claude"] }];
+        }
+        return isWaiting(row.indicator) ? busy.filter((b) => runsACommand(b.processes)) : busy;
+      },
+    );
+  }
+
+  /** `ids` in the order they are listed. */
+  async closeSelected(ids: string[]): Promise<void> {
+    await this.askToCloseSessions(ids, null);
+  }
+
+  async closeIdle(hours: number): Promise<void> {
+    const idle = sortRows(idleLonger(this.sessions(), hours, Date.now()), { by: "idle", reverse: false });
+    await this.askToCloseSessions(idle.map((r) => r.id), hours);
+  }
+
+  private async askToCloseSessions(ids: string[], hours: number | null): Promise<void> {
+    if (!ids.length || this.current.dialog || this.closing.has("sessions")) return;
+    this.closing.add("sessions");
+    try {
+      this.patch({ sessionsNote: "" });
+      const live = ids.filter((id) => this.isLive(id));
+      const found = live.length ? await this.guard(this.backend.ptyBusy(live)) : [];
+      const processes = new Map(
+        found?.map((b) => [b.tabId, b.processes]) ?? live.map((id) => [id, ["unknown process"]]),
+      );
+      const now = Date.now();
+      const rows = new Map(this.sessions().map((r) => [r.id, r]));
+      const items = ids.flatMap((id): ListedSession[] => {
+        const row = rows.get(id);
+        if (!row) return [];
+        const waited = idleFor(row, now);
+        const running = processes.get(id) ?? [];
+        // The state says what a session that works or asks loses; a waiting one has only Claude.
+        const told = kindOf(row.indicator) === "rests" && (!isWaiting(row.indicator) || runsACommand(running));
+        return [{ ...row, idle: waited === null ? null : idleText(waited), processes: told ? running : [] }];
+      });
+      if (!items.length) return;
+      this.ask({
+        dialog: { type: "closeSessions", hours, items },
+        confirm: () => this.closeListed(items, hours),
+        relevant: (snapshot) => items.some((i) => hasTab(snapshot, i.id)),
+      });
+    } finally {
+      this.closing.delete("sessions");
+    }
+  }
+
+  /** The sessions went on while the dialog was open: only what still qualifies is closed. */
+  private async closeListed(items: ListedSession[], hours: number | null): Promise<void> {
+    const rows = new Map(this.sessions().map((r) => [r.id, r]));
+    const now = Date.now();
+    const close: string[] = [];
+    const left: SessionRow[] = [];
+    for (const asked of items) {
+      const row = rows.get(asked.id);
+      if (!row) continue;
+      if (stillQualifies(row, asked, hours, now)) close.push(row.id);
+      else left.push(row);
+    }
+    if (close.length) await this.command(this.backend.tabsClose(close));
+    if (!left.length) return;
+    const names = left.map((r) => `${r.name} in ${r.project} (${r.label})`).join(", ");
+    const closed = `Closed ${close.length} ${close.length === 1 ? "session" : "sessions"}.`;
+    this.patch({ sessionsNote: `${closed} Left open, changed while you were asked: ${names}.` });
+  }
+
+  private isLive(tabId: string): boolean {
+    const status = this.current.runtime[tabId]?.status;
+    return status === "running" || status === "starting";
+  }
+
+  /** Runs `action` at once when nothing is busy in the tabs, otherwise after a confirmation. */
+  private async unlessBusy(
+    key: string,
+    tabIds: string[],
+    dialog: (items: BusyItem[]) => Dialog,
+    relevant: Question["relevant"],
+    action: () => Promise<void>,
+    /** Of what runs, what is worth a question; it may also add to it. */
+    worthAsking: (busy: BusyTab[]) => BusyTab[] = (busy) => busy,
+    /** Ask even when nothing is busy. */
+    always = false,
+  ): Promise<void> {
+    if (this.current.dialog || this.closing.has(key)) return;
+    this.closing.add(key);
+    try {
+      const live = tabIds.filter((id) => this.isLive(id));
+      let busy: BusyTab[] = [];
+      if (live.length) {
+        const found = await this.guard(this.backend.ptyBusy(live));
+        // If the question cannot be answered, ask the user rather than kill something.
+        busy = found ? worthAsking(found) : live.map((tabId) => ({ tabId, processes: ["unknown process"] }));
+      }
+      // The shell may have ended, taking the tab with it, while the question was out.
+      if (!relevant(this.current.snapshot!)) return;
+      if (busy.length || always) {
+        this.ask({ dialog: dialog(this.describe(busy)), confirm: action, relevant });
+      } else await action();
+    } finally {
+      this.closing.delete(key);
+    }
+  }
+
+  private describe(busy: BusyTab[]): BusyItem[] {
+    const { snapshot, settings } = this.current;
+    return busy.map(({ tabId, processes }) => {
+      const project = snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
+      const label = project
+        ? `${project.name}: ${tabTitles(project, settings!.profiles)[tabId]}`
+        : "Terminal";
+      return { label, processes };
+    });
+  }
+
+  private onCloseRequested({ busy }: CloseRequested): void {
+    void this.guard(this.backend.closeAck());
+    this.ask({
+      dialog: { type: "closeApp", items: this.describe(busy) },
+      confirm: () => void this.guard(this.backend.closeConfirm()),
+      cancel: () => void this.guard(this.backend.closeCancel()),
+      relevant: () => true,
+    });
+  }
+
+  // Dialogs
+
+  /** Questions wait their turn, except that closing the application goes first. */
+  private ask(question: Question): void {
+    if (question.dialog.type === "closeApp") {
+      const others = this.questions.filter((q) => q.dialog.type !== "closeApp");
+      this.questions = [question, ...others];
+    } else this.questions.push(question);
+    this.showQuestion();
+  }
+
+  private showQuestion(): void {
+    const dialog = this.questions[0]?.dialog ?? null;
+    if (dialog !== this.current.dialog) this.patch({ dialog });
+  }
+
+  private dropStaleQuestions(snapshot: Snapshot): void {
+    const shown = this.questions[0];
+    this.questions = this.questions.filter((q) => q.relevant(snapshot));
+    if (this.questions[0] === shown) return;
+    this.showQuestion();
+    this.focusTerminal();
+  }
+
+  private answer(): Question | undefined {
+    const question = this.questions.shift();
+    this.showQuestion();
+    this.focusTerminal();
+    return question;
+  }
+
+  async confirmDialog(): Promise<void> {
+    const question = this.answer();
+    // Nothing else is worth asking while the application closes.
+    if (question?.dialog.type === "closeApp") {
+      this.questions = [];
+      this.showQuestion();
+    }
+    await question?.confirm();
+  }
+
+  cancelDialog(): void {
+    this.answer()?.cancel?.();
+  }
+
+  /** Deferred, so that the page has finished removing whatever had the focus. */
+  focusTerminal(): void {
+    setTimeout(() => {
+      const page = typeof document === "undefined" ? null : document;
+      // An open menu keeps the keyboard until it is closed.
+      if (page?.querySelector("[role='menu']")) return;
+      const typing = page?.activeElement?.matches("input, select") ?? false;
+      const { dialog, settingsOpen, sessionsOpen } = this.current;
+      if (!typing && !dialog && !settingsOpen && !sessionsOpen) this.terminals?.focusVisible();
+    });
+  }
+
+  // Settings and Claude sessions
+
+  openSettings(): void {
+    this.patch({ settingsOpen: true });
+  }
+
+  closeSettings(): void {
+    if (!this.current.settingsOpen) return;
+    this.patch({ settingsOpen: false });
+    this.focusTerminal();
+  }
+
+  /** Null once saved, otherwise why the backend refused. */
+  async saveSettings(next: Settings): Promise<string | null> {
+    try {
+      const settings = await this.backend.settingsSave(next);
+      this.onSettings(settings);
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  }
+
+  /** Asks first. Resolves with whether the profile was removed. */
+  deleteProfile(id: string): Promise<boolean> {
+    const { settings, snapshot, dialog } = this.current;
+    const profile = settings?.profiles.find((p) => p.id === id);
+    if (!profile || id === SHELL_ID || dialog) return Promise.resolve(false);
+    const tabs = snapshot?.projects.flatMap((p) => p.tabs).filter((t) => t.profileId === id).length ?? 0;
+    return new Promise((done) => {
+      this.ask({
+        dialog: { type: "deleteProfile", name: profile.name, tabs, isDefault: settings!.defaultProfileId === id },
+        confirm: async () => done(await this.settingsForms.remove(id)),
+        cancel: () => done(false),
+        relevant: () => true,
+      });
+    });
+  }
+
+  async shellsAvailable(): Promise<string[]> {
+    return (await this.guard(this.backend.shellsAvailable())) ?? [];
+  }
+
+  /** One for as long as the page: what an action led to survives closing Settings. */
+  hookPanel(): HookPanel {
+    return (this.hooks ??= new HookPanel(this.backend));
+  }
+
+  async openSession(projectId: string, profileId: string, sessionId: string): Promise<void> {
+    // A second click before the answer would ask for a second tab.
+    if (this.openingSession) return;
+    this.openingSession = true;
+    this.hideSessions();
+    try {
+      await this.command(this.backend.sessionOpen(projectId, profileId, sessionId));
+    } finally {
+      this.openingSession = false;
+    }
+    this.focusTerminal();
+  }
+
+  // Copy and paste
+
+  private isClaudeTab(tabId: string): boolean {
+    const { snapshot, settings } = this.current;
+    const tab = snapshot?.projects.flatMap((p) => p.tabs).find((t) => t.id === tabId);
+    return !!tab && !!settings && profileOf(settings.profiles, tab.profileId)?.kind === "claude";
+  }
+
+  private async pasteClipboard(tabId: string): Promise<void> {
+    const found = await this.guard(readClipboard(navigator.clipboard));
+    if (found) this.onPaste(tabId, found.text, found.hasImage);
+  }
+
+  private onPaste(tabId: string, raw: string, hasImage: boolean): void {
+    const session = this.terminals?.get(tabId);
+    const { snapshot, settings, dialog } = this.current;
+    const tab = snapshot?.projects.flatMap((p) => p.tabs).find((t) => t.id === tabId);
+    if (!session || session.stopped || !settings || !tab || dialog) return;
+    const bracketed = session.view.bracketedPaste;
+    const text = trimPaste(sanitizePaste(raw), bracketed);
+    const decision = decidePaste({ text, hasImage, confirmSetting: settings.confirmMultilinePaste, bracketed });
+    if (decision === "image") session.input(IMAGE_PASTE);
+    else if (decision === "paste") session.paste(text);
+    else if (decision === "confirm") {
+      const generation = session.generation;
+      this.ask({
+        dialog: { type: "paste", ...preview(text) },
+        confirm: () => {
+          // Not into a shell that was restarted while the question was open.
+          if (session.generation === generation) session.paste(text);
+        },
+        relevant: (next) => hasTab(next, tabId),
+      });
+    }
+  }
+
+  /** What Windows Terminal has, for the settings screen to show before it is applied. */
+  async previewImport(): Promise<{ found: AppearanceImport | null } | { error: string }> {
+    try {
+      return { found: await this.backend.appearanceImportPreview() };
+    } catch (error) {
+      return { error: String(error) };
+    }
+  }
+
+  // Zoom
+
+  /** For every terminal of the window, until Ctrl+0 or another saved size. */
+  zoom(zoom: Zoom): void {
+    const { settings, settingsOpen, sessionsOpen, dialog } = this.current;
+    if (!settings || settingsOpen || sessionsOpen || dialog) return;
+    if (this.fontZoom.step(settings.fontSize, zoom)) this.terminals?.configure(this.fontZoom.over(settings));
+  }
+
+  // Shortcuts that change what is shown
+
+  async run(shortcut: Shortcut): Promise<void> {
+    const { snapshot, sessionsOpen } = this.current;
+    const project = activeProject(snapshot);
+    // Behind the Sessions view there is no tab the user means to close.
+    const tab = shortcut.type === "closeTab" && sessionsOpen ? undefined : activeTab(project);
+    if (shortcut.type === "zoom") this.zoom(shortcut.zoom);
+    else if (shortcut.type === "newTab") await this.newTab();
+    else if (shortcut.type === "closeTab" && tab) await this.closeTab(tab.id);
+    else if (shortcut.type === "stepTab" && project && tab) {
+      // Through what the bar shows: the hidden tabs of a collapsed group are passed over.
+      const shown = visibleTabs(project, tab.id);
+      const count = shown.length;
+      const next = shown[(shown.indexOf(tab) + shortcut.by + count) % count];
+      await this.activateTab(next.id);
+    } else if (shortcut.type === "project") {
+      const target = snapshot?.projects[shortcut.index];
+      if (target) await this.activateProject(target.id);
+    }
+  }
+
+  resizeSidebar(width: number): void {
+    const sidebarWidth = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
+    this.patch({ sidebarWidth });
+    clearTimeout(this.panelsTimer);
+    this.panelsTimer = setTimeout(() => {
+      this.panelsTimer = undefined;
+      const panels = this.current.snapshot?.panels;
+      if (panels) void this.command(this.backend.panelsSet({ ...panels, sidebarWidth }));
+    }, PANELS_DEBOUNCE_MS);
+  }
+}

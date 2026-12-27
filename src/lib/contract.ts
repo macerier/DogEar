@@ -1,0 +1,392 @@
+// The boundary with the Rust backend. No other file may call `invoke` or `listen`.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface Tab {
+  id: string;
+  profileId: string;
+  cwd: string;
+  title: string | null;
+  claudeSessionId: string | null;
+  /** The name given to the Claude session with /rename. */
+  sessionTitle: string | null;
+  /** The session's transcript has been seen at least once. */
+  hadConversation: boolean;
+  groupId: string | null;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  color: string | null;
+  collapsed: boolean;
+}
+
+/** What to change of a group; a field that is left out stays, `color: null` clears it. */
+export interface GroupPatch {
+  name?: string;
+  color?: string | null;
+  collapsed?: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  activeTabId: string | null;
+  /** In the order shown; the tabs of a group are always next to each other. */
+  tabs: Tab[];
+  /** An empty group stays until deleted, and is shown after everything else, in this order. */
+  groups: Group[];
+  lastClaudeProfileId: string | null;
+  /** The project folder does not exist. */
+  missing: boolean;
+}
+
+/** Sizes are whole pixels. */
+export interface Panels {
+  sidebarWidth: number;
+  bottomVisible: boolean;
+  bottomHeight: number;
+}
+
+export interface Snapshot {
+  /** Grows with every mutation; a lower revision than the one shown is out of date. */
+  revision: number;
+  version: number;
+  activeProjectId: string | null;
+  projects: Project[];
+  panels: Panels;
+}
+
+export type ProfileKind = "command" | "claude";
+
+export interface Profile {
+  id: string;
+  name: string;
+  command: string | null;
+  kind: ProfileKind;
+  /** Claude profiles only; null stands for the default. */
+  launchTemplate: string | null;
+  resumeTemplate: string | null;
+  color: string | null;
+  icon: string | null;
+  env: Record<string, string>;
+}
+
+export type CursorShape = "block" | "bar" | "underline";
+
+/** Colors are `#rrggbb`. */
+export interface ColorScheme {
+  name: string;
+  background: string;
+  foreground: string;
+  cursor: string;
+  selection: string;
+  black: string;
+  red: string;
+  green: string;
+  yellow: string;
+  blue: string;
+  purple: string;
+  cyan: string;
+  white: string;
+  brightBlack: string;
+  brightRed: string;
+  brightGreen: string;
+  brightYellow: string;
+  brightBlue: string;
+  brightPurple: string;
+  brightCyan: string;
+  brightWhite: string;
+}
+
+export interface Settings {
+  version: number;
+  shell: string | null;
+  defaultProfileId: string;
+  scrollback: number;
+  webglLimit: number;
+  fontFamily: string;
+  fontSize: number;
+  /** `normal`, `bold` or `100` to `900`. */
+  fontWeight: string;
+  /** Looked up in `customSchemes`, then in the built-in ones; unknown shows as `DogEar`. */
+  colorScheme: string;
+  customSchemes: ColorScheme[];
+  cursorShape: CursorShape;
+  copyOnSelect: boolean;
+  /** What is copied from a Claude tab loses the indentation its answers are printed with. */
+  trimClaudeIndent: boolean;
+  /** The import from Windows Terminal at the first start was done or tried. */
+  appearanceImported: boolean;
+  confirmMultilinePaste: boolean;
+  /** The text of shell tabs is written to disk and shown again after a restart. */
+  saveTerminalHistory: boolean;
+  /** After this long a session that waits for the next message is idle and no longer counted. */
+  idleAfterMinutes: number;
+  profiles: Profile[];
+}
+
+/** What an import from Windows Terminal would set. */
+export interface Appearance
+  extends Pick<
+    Settings,
+    "fontFamily" | "fontSize" | "fontWeight" | "colorScheme" | "cursorShape" | "copyOnSelect"
+  > {
+  /** To be put in `customSchemes`, in place of one of its name; null for a built-in scheme. */
+  scheme: ColorScheme | null;
+}
+
+export interface AppearanceImport {
+  path: string;
+  appearance: Appearance;
+}
+
+export interface Notice {
+  code: string;
+  detail: string;
+  /** Set when the notice is about one tab. */
+  tabId?: string;
+}
+
+export interface NoticeCleared {
+  code: string;
+  /** Unset for a notice that is not about one tab. */
+  tabId?: string;
+}
+
+export type HookState = "missing" | "installed" | "outdated" | "unreadable";
+
+export interface HookStatus {
+  state: HookState;
+  settingsPath: string;
+  detail: string;
+  hooksDisabled: boolean;
+}
+
+export type HookAction = "install" | "uninstall";
+
+export interface DiffLine {
+  kind: "same" | "add" | "remove";
+  text: string;
+}
+
+export interface HookPreview {
+  action: HookAction;
+  settingsPath: string;
+  /** The file does not exist yet. */
+  creates: boolean;
+  /** Of the content the preview was made from; applying checks it. */
+  fingerprint: string;
+  lines: DiffLine[];
+}
+
+export interface HookApplied {
+  status: HookStatus;
+  backupPath: string | null;
+}
+
+export interface PastSession {
+  id: string;
+  title: string | null;
+  lastActivity: string | null;
+  tabId: string | null;
+}
+
+export type SessionState = "unknown" | "working" | "waiting" | "ended";
+
+/** What the Claude session of a tab is doing; a tab without one reads as `unknown`. */
+export interface TabStatus {
+  tabId: string;
+  state: SessionState;
+  /** Waiting for an answer to a permission or a question, not only for the next message. */
+  attention: boolean;
+  /** The main turn is over but subagents still run. */
+  background: boolean;
+  /** When this state began, Unix ms; null while unknown. */
+  since: number | null;
+}
+
+export const GROUP_CHANGED = "the tabs of the group have changed";
+
+export interface Bootstrap {
+  snapshot: Snapshot;
+  settings: Settings;
+  windowsBuild: number;
+  notices: Notice[];
+  /** The first one, `DogEar`, is the default. */
+  builtinSchemes: ColorScheme[];
+  statuses: TabStatus[];
+}
+
+/** Identifies one start of a tab; messages of an older generation are ignored. */
+export interface PtyRef {
+  tabId: string;
+  generation: number;
+}
+
+export interface BusyTab {
+  tabId: string;
+  processes: string[];
+}
+
+export interface PtyExit extends PtyRef {
+  code: number;
+}
+
+/** What a start runs: the shell alone, the command of a profile, or Claude. */
+export type StartKind = "plain" | "command" | "claude";
+
+export interface SavedHistory {
+  text: string;
+  /** When the session it comes from ended, Unix ms. */
+  savedAt: number;
+}
+
+export interface CloseRequested {
+  busy: BusyTab[];
+}
+
+export type Unlisten = () => void;
+
+export interface Backend {
+  appBootstrap(): Promise<Bootstrap>;
+  pickFolder(): Promise<string | null>;
+  projectAdd(path: string): Promise<Snapshot>;
+  projectRename(id: string, name: string): Promise<Snapshot>;
+  projectRemove(id: string): Promise<Snapshot>;
+  projectActivate(id: string): Promise<Snapshot>;
+  projectMove(id: string, toIndex: number): Promise<Snapshot>;
+  /** At the end of the group, or of the project. */
+  tabCreate(projectId: string, profileId: string | null, groupId: string | null): Promise<Snapshot>;
+  tabClose(id: string): Promise<Snapshot>;
+  tabActivate(id: string): Promise<Snapshot>;
+  tabRename(id: string, title: string | null): Promise<Snapshot>;
+  /** Into the group (or none), just before that tab; null is the end of the group, or of the project. */
+  tabMove(id: string, groupId: string | null, beforeTabId: string | null): Promise<Snapshot>;
+  tabsClose(ids: string[]): Promise<Snapshot>;
+  /** The tabs move together to where the first of them is. */
+  groupCreate(projectId: string, name: string, color: string | null, tabIds: string[]): Promise<Snapshot>;
+  groupUpdate(id: string, patch: GroupPatch): Promise<Snapshot>;
+  /** The tabs stay, in no group. */
+  groupDelete(id: string): Promise<Snapshot>;
+  /** Closes the tabs of the group and removes it. */
+  /** `tabIds` are the members the user was told of; with others now, it fails with `GROUP_CHANGED`. */
+  groupClose(id: string, tabIds: string[]): Promise<Snapshot>;
+  /** Before that tab, or before its group; null is the end. */
+  groupMove(id: string, beforeTabId: string | null): Promise<Snapshot>;
+  /** Null when Windows Terminal has no settings that can be read. Applying is a `settingsSave`. */
+  appearanceImportPreview(): Promise<AppearanceImport | null>;
+  panelsSet(panels: Panels): Promise<Snapshot>;
+  /** How many sessions wait, for the title and the taskbar icon; `asking`: one needs an answer. */
+  windowBadge(waiting: number, asking: boolean): Promise<void>;
+  ptyStart(pty: PtyRef, cols: number, rows: number, onData: (chunk: Uint8Array) => void): Promise<StartKind>;
+  /** Null when the tab has none, or saving is off. */
+  historyLoad(tabId: string): Promise<SavedHistory | null>;
+  historySave(tabId: string, text: string): Promise<void>;
+  historyClear(): Promise<void>;
+  /** The answer to `onHistoryFlush`, once everything is saved. */
+  historyFlushed(): Promise<void>;
+  /** The application is about to exit and waits, shortly, for the histories. */
+  onHistoryFlush(handler: () => void): Promise<Unlisten>;
+  ptyWrite(pty: PtyRef, data: Uint8Array): Promise<void>;
+  ptyResize(pty: PtyRef, cols: number, rows: number): Promise<void>;
+  ptyAck(pty: PtyRef, bytes: number): Promise<void>;
+  /** `poll`: the regular look, which may repeat the last answer while the processes are the same. */
+  ptyBusy(tabIds: string[], poll?: boolean): Promise<BusyTab[]>;
+  openUrl(url: string): Promise<void>;
+  closeAck(): Promise<void>;
+  closeConfirm(): Promise<void>;
+  closeCancel(): Promise<void>;
+  /** Resolves with the settings as saved; rejects with why they were not. */
+  settingsSave(settings: Settings): Promise<Settings>;
+  shellsAvailable(): Promise<string[]>;
+  hookStatus(): Promise<HookStatus>;
+  hookPreview(action: HookAction): Promise<HookPreview>;
+  hookApply(action: HookAction, fingerprint: string): Promise<HookApplied>;
+  /** Newest first. */
+  sessionsList(projectId: string): Promise<PastSession[]>;
+  sessionOpen(projectId: string, profileId: string, sessionId: string): Promise<Snapshot>;
+  /** The page has drawn its first state; the window may be shown. */
+  appReady(): Promise<void>;
+  onPtyExit(handler: (exit: PtyExit) => void): Promise<Unlisten>;
+  onCloseRequested(handler: (request: CloseRequested) => void): Promise<Unlisten>;
+  /** A snapshot no command asked for, such as the result of a folder check. */
+  onSnapshot(handler: (snapshot: Snapshot) => void): Promise<Unlisten>;
+  onNotice(handler: (notice: Notice) => void): Promise<Unlisten>;
+  onNoticeCleared(handler: (cleared: NoticeCleared) => void): Promise<Unlisten>;
+  /** The settings file was loaded again, after it had been changed outside. */
+  onSettings(handler: (settings: Settings) => void): Promise<Unlisten>;
+  /** One for each change. */
+  onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
+}
+
+function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export const tauriBackend: Backend = {
+  appBootstrap: () => invoke("app_bootstrap"),
+  pickFolder: () => invoke("pick_folder"),
+  projectAdd: (path) => invoke("project_add", { path }),
+  projectRename: (id, name) => invoke("project_rename", { id, name }),
+  projectRemove: (id) => invoke("project_remove", { id }),
+  projectActivate: (id) => invoke("project_activate", { id }),
+  projectMove: (id, toIndex) => invoke("project_move", { id, toIndex }),
+  tabCreate: (projectId, profileId, groupId) =>
+    invoke("tab_create", { projectId, profileId, groupId }),
+  tabClose: (id) => invoke("tab_close", { id }),
+  tabActivate: (id) => invoke("tab_activate", { id }),
+  tabRename: (id, title) => invoke("tab_rename", { id, title }),
+  tabMove: (id, groupId, beforeTabId) => invoke("tab_move", { id, groupId, beforeTabId }),
+  tabsClose: (ids) => invoke("tabs_close", { ids }),
+  groupCreate: (projectId, name, color, tabIds) =>
+    invoke("group_create", { projectId, name, color, tabIds }),
+  groupUpdate: (id, patch) => invoke("group_update", { id, patch }),
+  groupDelete: (id) => invoke("group_delete", { id }),
+  groupClose: (id, tabIds) => invoke("group_close", { id, tabIds }),
+  groupMove: (id, beforeTabId) => invoke("group_move", { id, beforeTabId }),
+  appearanceImportPreview: () => invoke("appearance_import_preview"),
+  panelsSet: (panels) => invoke("panels_set", { panels }),
+  windowBadge: (waiting, asking) => invoke("window_badge", { waiting, asking }),
+  ptyStart: ({ tabId, generation }, cols, rows, onData) => {
+    const channel = new Channel<ArrayBuffer>();
+    channel.onmessage = (buffer) => onData(new Uint8Array(buffer));
+    return invoke("pty_start", { tabId, generation, cols, rows, onData: channel });
+  },
+  // The bytes are the raw request body, so the identifiers travel as headers.
+  ptyWrite: ({ tabId, generation }, data) =>
+    invoke("pty_write", data, { headers: { "x-tab": tabId, "x-generation": String(generation) } }),
+  ptyResize: ({ tabId, generation }, cols, rows) =>
+    invoke("pty_resize", { tabId, generation, cols, rows }),
+  ptyAck: ({ tabId, generation }, bytes) => invoke("pty_ack", { tabId, generation, bytes }),
+  ptyBusy: (tabIds, poll) => invoke("pty_busy", { tabIds, poll }),
+  openUrl: (url) => invoke("open_url", { url }),
+  closeAck: () => invoke("close_ack"),
+  closeConfirm: () => invoke("close_confirm"),
+  closeCancel: () => invoke("close_cancel"),
+  settingsSave: (settings) => invoke("settings_save", { settings }),
+  shellsAvailable: () => invoke("shells_available"),
+  hookStatus: () => invoke("hook_status"),
+  hookPreview: (action) => invoke("hook_preview", { action }),
+  hookApply: (action, fingerprint) => invoke("hook_apply", { action, fingerprint }),
+  sessionsList: (projectId) => invoke("sessions_list", { projectId }),
+  sessionOpen: (projectId, profileId, sessionId) =>
+    invoke("session_open", { projectId, profileId, sessionId }),
+  historyLoad: (tabId) => invoke("history_load", { tabId }),
+  // As the raw body: the text is long and full of escape characters.
+  historySave: (tabId, text) =>
+    invoke("history_save", new TextEncoder().encode(text), { headers: { "x-tab": tabId } }),
+  historyClear: () => invoke("history_clear"),
+  historyFlushed: () => invoke("history_flushed"),
+  onHistoryFlush: (handler) => subscribe("history-flush", handler),
+  appReady: () => invoke("app_ready"),
+  onPtyExit: (handler) => subscribe("pty-exit", handler),
+  onCloseRequested: (handler) => subscribe("close-requested", handler),
+  onSnapshot: (handler) => subscribe("snapshot", handler),
+  onNotice: (handler) => subscribe("notice", handler),
+  onNoticeCleared: (handler) => subscribe("notice-cleared", handler),
+  onSettings: (handler) => subscribe("settings", handler),
+  onTabStatus: (handler) => subscribe("tab-status", handler),
+};

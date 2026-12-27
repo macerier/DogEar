@@ -1,0 +1,163 @@
+<script lang="ts">
+  import { clock } from "../lib/state/clock";
+  import { SIDEBAR_MAX, SIDEBAR_MIN, type AppController } from "../lib/state/controller";
+  import { sessionRows } from "../lib/state/sessions";
+  import { countsOf, isDue } from "../lib/state/status";
+  import Marks from "./Marks.svelte";
+  import { activeProject, activeTab } from "../lib/state/snapshot";
+  import PastSessions from "./PastSessions.svelte";
+  import Tree from "./Tree.svelte";
+
+  let { app }: { app: AppController } = $props();
+  const ui = $derived(app.state);
+  const sessions = $derived(sessionRows($ui.snapshot, $ui.settings?.profiles ?? [], $ui, $clock));
+  const counts = $derived(countsOf(sessions));
+  /** What a click does: see `goToWaiting`. */
+  const hint = $derived.by(() => {
+    const due = sessions.filter((s) => isDue(s.indicator));
+    if ($ui.sessionsOpen || !due.length) return "All Claude sessions (Ctrl+Shift+A)";
+    const one = due.length === 1 && due[0].id !== activeTab(activeProject($ui.snapshot))?.id;
+    const first = one ? `Go to ${due[0].name} in ${due[0].project}` : "Show the sessions that wait for you";
+    return `${first}\nAll Claude sessions: Ctrl+Shift+A`;
+  });
+
+  function resize(event: PointerEvent) {
+    event.preventDefault();
+    const move = (e: PointerEvent) => app.resizeSidebar(e.clientX);
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      app.focusTerminal();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+  }
+</script>
+
+<nav class="sidebar" style:width="{$ui.sidebarWidth}px" aria-label="Projects">
+  <button
+    class="sessions"
+    aria-pressed={$ui.sessionsOpen}
+    aria-keyshortcuts="Control+Shift+A"
+    title={hint}
+    onclick={() => void app.goToWaiting()}
+  >
+    <span class="word">Sessions</span>
+    <Marks {counts} numbered />
+  </button>
+  <div class="head">
+    <h2>Projects</h2>
+    <button
+      class="gear"
+      aria-label="Settings"
+      aria-haspopup="dialog"
+      title="Settings"
+      onclick={() => app.openSettings()}>⚙</button
+    >
+  </div>
+  <Tree {app} />
+  <button class="add" onclick={() => void app.addProject()}>+ Add project</button>
+  <PastSessions {app} />
+  <!-- Reserved for the git status and Pull / Push. -->
+  <section class="git" aria-label="Git" hidden></section>
+  <div
+    class="resize"
+    role="slider"
+    tabindex="0"
+    aria-label="Sidebar width"
+    aria-orientation="horizontal"
+    aria-valuemin={SIDEBAR_MIN}
+    aria-valuemax={SIDEBAR_MAX}
+    aria-valuenow={$ui.sidebarWidth}
+    onpointerdown={resize}
+    onkeydown={(e) => {
+      const step = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+      if (step) {
+        e.preventDefault();
+        app.resizeSidebar($ui.sidebarWidth + step);
+      }
+    }}
+  ></div>
+</nav>
+
+<style>
+  .sidebar {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    /* However wide it was left, a terminal stays beside it. */
+    max-width: calc(100vw - 260px);
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+  .sessions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    /* Level with the tab bar and its line. */
+    height: 33px;
+    padding: 0 8px 0 12px;
+    border-bottom: 1px solid var(--line);
+    font-weight: 600;
+    text-align: left;
+  }
+  .sessions:hover {
+    background: var(--hover);
+  }
+  .sessions[aria-pressed="true"] {
+    background: var(--selected);
+  }
+  .word {
+    flex: 1;
+  }
+  .head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    padding-right: 4px;
+  }
+  .gear {
+    width: 22px;
+    color: var(--dim);
+    font-size: 14px;
+  }
+  .gear:hover {
+    color: var(--text);
+  }
+  h2 {
+    margin: 0;
+    padding: 10px 12px 6px;
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .add {
+    flex: none;
+    margin: 4px 8px 8px;
+    padding: 4px 12px;
+    color: var(--dim);
+    text-align: left;
+  }
+  .add:hover {
+    color: var(--text);
+  }
+  .resize {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    z-index: 5;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+  }
+  .resize:hover,
+  .resize:focus-visible {
+    background: var(--accent);
+    opacity: 0.6;
+  }
+</style>

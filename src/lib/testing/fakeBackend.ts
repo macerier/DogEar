@@ -1,0 +1,628 @@
+// An in-memory stand-in for the Rust side, used by the tests and by the `?fake` dev page.
+import type {
+  AppearanceImport,
+  Backend,
+  Bootstrap,
+  BusyTab,
+  CloseRequested,
+  ColorScheme,
+  Group,
+  GroupPatch,
+  HookAction,
+  HookApplied,
+  HookPreview,
+  HookStatus,
+  Notice,
+  NoticeCleared,
+  PastSession,
+  Panels,
+  Project,
+  PtyExit,
+  PtyRef,
+  Settings,
+  StartKind,
+  Snapshot,
+  Tab,
+  TabStatus,
+} from "../contract";
+import { GROUP_CHANGED } from "../contract";
+
+export function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
+  return {
+    id,
+    profileId: "shell",
+    cwd: "C:\\work",
+    title: null,
+    claudeSessionId: null,
+    sessionTitle: null,
+    hadConversation: false,
+    groupId: null,
+    ...extra,
+  };
+}
+
+export function makeProject(id: string, tabs: Tab[] = [], extra: Partial<Project> = {}): Project {
+  return {
+    id,
+    name: id,
+    path: `C:\\work\\${id}`,
+    activeTabId: tabs[0]?.id ?? null,
+    tabs,
+    groups: [],
+    missing: false,
+    lastClaudeProfileId: null,
+    ...extra,
+  };
+}
+
+export function makeGroup(id: string, extra: Partial<Group> = {}): Group {
+  return { id, name: id, color: null, collapsed: false, ...extra };
+}
+
+/** An invented scheme; the real ones come from the backend. */
+export function makeScheme(name: string, background = "#101114", foreground = "#d6d7db"): ColorScheme {
+  const colors = { black: "#000000", red: "#cc0000", green: "#4e9a06", yellow: "#c4a000" };
+  const more = { blue: "#3465a4", purple: "#75507b", cyan: "#06989a", white: "#d3d7cf" };
+  const bright = {
+    brightBlack: "#555753",
+    brightRed: "#ef2929",
+    brightGreen: "#8ae234",
+    brightYellow: "#fce94f",
+    brightBlue: "#729fcf",
+    brightPurple: "#ad7fa8",
+    brightCyan: "#34e2e2",
+    brightWhite: "#eeeeec",
+  };
+  const own = { name, background, foreground, cursor: foreground, selection: "#3a4a6b" };
+  return { ...own, ...colors, ...more, ...bright };
+}
+
+export function makeSettings(extra: Partial<Settings> = {}): Settings {
+  const profile = { command: null, launchTemplate: null, resumeTemplate: null, color: null, icon: null, env: {} };
+  return {
+    version: 3,
+    shell: null,
+    defaultProfileId: "shell",
+    scrollback: 5000,
+    webglLimit: 8,
+    fontFamily: "Cascadia Mono, Consolas, monospace",
+    fontSize: 14,
+    fontWeight: "normal",
+    colorScheme: "DogEar",
+    customSchemes: [],
+    cursorShape: "block",
+    copyOnSelect: false,
+    trimClaudeIndent: true,
+    appearanceImported: true,
+    confirmMultilinePaste: true,
+    saveTerminalHistory: true,
+    idleAfterMinutes: 60,
+    profiles: [
+      { ...profile, id: "shell", name: "Shell", kind: "command" },
+      {
+        ...profile,
+        id: "claude",
+        name: "Claude",
+        command: "claude",
+        kind: "claude",
+      },
+    ],
+    ...extra,
+  };
+}
+
+const HOOK_ENTRY = `      { "hooks": [{ "type": "command", "command": "C:/DogEar/hook/dogear-hook.exe", "args": [], "timeout": 5 }] }`;
+
+/** Puts the tabs of each group together, where the first of them is, as the backend does. */
+function regroup(project: Project): void {
+  for (const tab of project.tabs) {
+    if (tab.groupId && !project.groups.some((g) => g.id === tab.groupId)) tab.groupId = null;
+  }
+  const tabs: Tab[] = [];
+  for (const tab of project.tabs) {
+    if (!tab.groupId) tabs.push(tab);
+    else if (!tabs.includes(tab)) tabs.push(...project.tabs.filter((t) => t.groupId === tab.groupId));
+  }
+  project.tabs = tabs;
+}
+
+/** Where a tab added to the group goes; the end of the tabs without one. */
+function endOf(project: Project, groupId: string | null): number {
+  const last = groupId ? project.tabs.map((t) => t.groupId).lastIndexOf(groupId) : -1;
+  return last < 0 ? project.tabs.length : last + 1;
+}
+
+/** The first tab of the group that the tab at `at` is in, or `at`. */
+function startOfBlock(project: Project, at: number): number {
+  const { groupId } = project.tabs[at];
+  return groupId ? project.tabs.findIndex((t) => t.groupId === groupId) : at;
+}
+
+function tabIndex(project: Project, id: string): number {
+  const index = project.tabs.findIndex((t) => t.id === id);
+  if (index < 0) throw new Error("unknown tab");
+  return index;
+}
+
+function requireGroup(project: Project, id: string | null): void {
+  if (id && !project.groups.some((g) => g.id === id)) throw new Error("unknown group");
+}
+
+/** The next tab that stays takes over from a closed active one, else the one before. */
+function removeTabs(project: Project, ids: string[]): void {
+  const gone = (tab: Tab) => ids.includes(tab.id);
+  const active = project.tabs.findIndex((t) => t.id === project.activeTabId && gone(t));
+  const keptBefore = project.tabs.slice(0, Math.max(active, 0)).filter((t) => !gone(t)).length;
+  project.tabs = project.tabs.filter((t) => !gone(t));
+  if (active >= 0) {
+    project.activeTabId = project.tabs[Math.min(keptBefore, project.tabs.length - 1)]?.id ?? null;
+  }
+}
+
+/** The part of the backend's validation the interface can run into. */
+function invalid({ profiles, customSchemes }: Settings): string | null {
+  const names = customSchemes.map((s) => s.name.trim());
+  if (names.includes("")) return "a color scheme has no name";
+  if (new Set(names).size < names.length) return "more than one color scheme has the same name";
+  for (const { name, ...colors } of customSchemes) {
+    if (!Object.values(colors).every((c) => /^#[0-9a-f]{6}$/i.test(c))) {
+      return `the colors of the scheme "${name}" must look like #rrggbb`;
+    }
+  }
+  if (new Set(profiles.map((p) => p.id)).size < profiles.length) return "Two profiles have the same id.";
+  for (const p of profiles) {
+    if (!p.name.trim()) return "A profile needs a name.";
+    if (p.kind !== "claude") continue;
+    if (!p.command?.trim()) return `Profile "${p.name}" needs a command to start Claude Code.`;
+    if (p.resumeTemplate && !p.resumeTemplate.includes("{session_id}")) {
+      return `The resume command of "${p.name}" must contain {session_id}.`;
+    }
+  }
+  return null;
+}
+
+export interface FakePty extends PtyRef {
+  cols: number;
+  rows: number;
+  send(text: string | Uint8Array): void;
+}
+
+export class FakeBackend implements Backend {
+  snapshot: Snapshot;
+  settings: Settings;
+  notices: Bootstrap["notices"] = [];
+  calls: [string, ...unknown[]][] = [];
+  ptys: FakePty[] = [];
+  writes: { tabId: string; generation: number; text: string }[] = [];
+  acks: { tabId: string; generation: number; bytes: number }[] = [];
+  busy: Record<string, string[]> = {};
+  picked: string | null = "C:\\work\\picked";
+  hook: HookStatus = {
+    state: "missing",
+    settingsPath: "C:\\Users\\you\\.claude\\settings.json",
+    detail: "",
+    hooksDisabled: false,
+  };
+  builtinSchemes: ColorScheme[] = [makeScheme("DogEar")];
+  /** What the bootstrap says. */
+  statuses: TabStatus[] = [];
+  private statusHandlers: ((status: TabStatus) => void)[] = [];
+  /** What an import from Windows Terminal would find. */
+  importPreview: AppearanceImport | null = null;
+  /** By project id. */
+  sessions: Record<string, PastSession[]> = {};
+  private hookFile = 1;
+  private settingsHandlers: ((settings: Settings) => void)[] = [];
+  /** What `settings.json` holds after someone else changed it. */
+  changedOnDisk: Settings | null = null;
+  private noticeClearedHandlers: ((cleared: NoticeCleared) => void)[] = [];
+  /** Command names that reject. */
+  failing = new Set<string>();
+  private counter = 0;
+  private exitHandlers: ((exit: PtyExit) => void)[] = [];
+  private closeHandlers: ((request: CloseRequested) => void)[] = [];
+  private snapshotHandlers: ((snapshot: Snapshot) => void)[] = [];
+  private noticeHandlers: ((notice: Notice) => void)[] = [];
+
+  constructor(projects: Project[] = [], settings: Settings = makeSettings()) {
+    this.settings = settings;
+    this.snapshot = {
+      revision: 1,
+      version: 2,
+      activeProjectId: projects[0]?.id ?? null,
+      projects,
+      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200 },
+    };
+  }
+
+  private call(name: string, ...args: unknown[]): void {
+    this.calls.push([name, ...args]);
+    if (this.failing.has(name)) throw new Error(`${name} failed`);
+  }
+
+  private async mutate(name: string, args: unknown[], change: (s: Snapshot) => void): Promise<Snapshot> {
+    this.call(name, ...args);
+    change(this.snapshot);
+    this.snapshot.revision += 1;
+    return structuredClone(this.snapshot);
+  }
+
+  private find(tabId: string) {
+    for (const project of this.snapshot.projects) {
+      const index = project.tabs.findIndex((t) => t.id === tabId);
+      if (index >= 0) return { project, index, tab: project.tabs[index] };
+    }
+    throw new Error("unknown tab");
+  }
+
+  private project(id: string): Project {
+    const found = this.snapshot.projects.find((p) => p.id === id);
+    if (!found) throw new Error("unknown project");
+    return found;
+  }
+
+  async appBootstrap(): Promise<Bootstrap> {
+    this.call("appBootstrap");
+    return structuredClone({
+      snapshot: this.snapshot,
+      settings: this.settings,
+      windowsBuild: 26100,
+      notices: this.notices,
+      builtinSchemes: this.builtinSchemes,
+      statuses: this.statuses,
+    });
+  }
+  async pickFolder() {
+    this.call("pickFolder");
+    return this.picked;
+  }
+  projectAdd(path: string) {
+    return this.mutate("projectAdd", [path], (s) => {
+      const id = `p${++this.counter}-new`;
+      s.projects.push(makeProject(id, [], { path, name: path.split("\\").pop() ?? path }));
+      s.activeProjectId = id;
+    });
+  }
+  projectRename(id: string, name: string) {
+    return this.mutate("projectRename", [id, name], () => (this.project(id).name = name));
+  }
+  projectRemove(id: string) {
+    return this.mutate("projectRemove", [id], (s) => {
+      s.projects = s.projects.filter((p) => p.id !== id);
+      if (s.activeProjectId === id) s.activeProjectId = s.projects[0]?.id ?? null;
+    });
+  }
+  projectActivate(id: string) {
+    return this.mutate("projectActivate", [id], (s) => (s.activeProjectId = id));
+  }
+  projectMove(id: string, toIndex: number) {
+    return this.mutate("projectMove", [id, toIndex], (s) => {
+      const project = this.project(id);
+      s.projects.splice(s.projects.indexOf(project), 1);
+      s.projects.splice(toIndex, 0, project);
+    });
+  }
+  tabCreate(projectId: string, profileId: string | null, groupId: string | null) {
+    return this.mutate("tabCreate", [projectId, profileId, groupId], () => {
+      const project = this.project(projectId);
+      requireGroup(project, groupId);
+      const id = `t${++this.counter}-new`;
+      const tab = makeTab(id, { profileId: profileId ?? this.settings.defaultProfileId, groupId });
+      project.tabs.splice(endOf(project, groupId), 0, tab);
+      project.activeTabId = id;
+    });
+  }
+  tabClose(id: string) {
+    return this.mutate("tabClose", [id], () => removeTabs(this.find(id).project, [id]));
+  }
+  tabsClose(ids: string[]) {
+    return this.mutate("tabsClose", [ids], (s) => {
+      for (const id of ids) this.find(id);
+      for (const project of s.projects) removeTabs(project, ids);
+    });
+  }
+  tabActivate(id: string) {
+    return this.mutate("tabActivate", [id], () => (this.find(id).project.activeTabId = id));
+  }
+  tabRename(id: string, title: string | null) {
+    return this.mutate("tabRename", [id, title], () => (this.find(id).tab.title = title));
+  }
+  tabMove(id: string, groupId: string | null, beforeTabId: string | null) {
+    return this.mutate("tabMove", [id, groupId, beforeTabId], () => {
+      const { project, index, tab } = this.find(id);
+      requireGroup(project, groupId);
+      if (beforeTabId) tabIndex(project, beforeTabId);
+      // Before itself means where it is.
+      const before = beforeTabId === id ? (project.tabs[index + 1]?.id ?? null) : beforeTabId;
+      project.tabs.splice(index, 1);
+      tab.groupId = groupId;
+      const members = !!groupId && project.tabs.some((t) => t.groupId === groupId);
+      let at = endOf(project, groupId);
+      if (before) {
+        const found = tabIndex(project, before);
+        // A tab outside a group says nothing about the place inside it.
+        if (!members) at = startOfBlock(project, found);
+        else if (project.tabs[found].groupId === groupId) at = found;
+      }
+      project.tabs.splice(at, 0, tab);
+      regroup(project);
+    });
+  }
+  private group(id: string) {
+    for (const project of this.snapshot.projects) {
+      const group = project.groups.find((g) => g.id === id);
+      if (group) return { project, group };
+    }
+    throw new Error("unknown group");
+  }
+  groupCreate(projectId: string, name: string, color: string | null, tabIds: string[]) {
+    return this.mutate("groupCreate", [projectId, name, color, tabIds], () => {
+      const project = this.project(projectId);
+      if (!name.trim()) throw new Error("the name is empty");
+      for (const id of tabIds) tabIndex(project, id);
+      const id = `g${++this.counter}-new`;
+      project.groups.push(makeGroup(id, { name: name.trim(), color: color?.trim() || null }));
+      const first = project.tabs.findIndex((t) => tabIds.includes(t.id));
+      if (first < 0) return;
+      const block = project.tabs.filter((t) => tabIds.includes(t.id));
+      for (const tab of block) tab.groupId = id;
+      project.tabs = project.tabs.filter((t) => !tabIds.includes(t.id));
+      project.tabs.splice(first, 0, ...block);
+      regroup(project);
+    });
+  }
+  groupUpdate(id: string, patch: GroupPatch) {
+    return this.mutate("groupUpdate", [id, patch], () => {
+      const { group } = this.group(id);
+      if (patch.name !== undefined && !patch.name.trim()) throw new Error("the name is empty");
+      if (patch.name !== undefined) group.name = patch.name.trim();
+      if (patch.color !== undefined) group.color = patch.color?.trim() || null;
+      group.collapsed = patch.collapsed ?? group.collapsed;
+    });
+  }
+  groupDelete(id: string) {
+    return this.mutate("groupDelete", [id], () => {
+      const { project } = this.group(id);
+      project.groups = project.groups.filter((g) => g.id !== id);
+      regroup(project);
+    });
+  }
+  groupClose(id: string, tabIds: string[]) {
+    return this.mutate("groupClose", [id, tabIds], () => {
+      const { project } = this.group(id);
+      const members = project.tabs.filter((t) => t.groupId === id).map((t) => t.id);
+      if ([...members].sort().join() !== [...tabIds].sort().join()) throw new Error(GROUP_CHANGED);
+      removeTabs(project, members);
+      project.groups = project.groups.filter((g) => g.id !== id);
+    });
+  }
+  groupMove(id: string, beforeTabId: string | null) {
+    return this.mutate("groupMove", [id, beforeTabId], () => {
+      const { project } = this.group(id);
+      if (beforeTabId && project.tabs[tabIndex(project, beforeTabId)].groupId === id) return;
+      const block = project.tabs.filter((t) => t.groupId === id);
+      project.tabs = project.tabs.filter((t) => t.groupId !== id);
+      const at = beforeTabId
+        ? startOfBlock(project, tabIndex(project, beforeTabId))
+        : project.tabs.length;
+      project.tabs.splice(at, 0, ...block);
+    });
+  }
+  async appearanceImportPreview() {
+    this.call("appearanceImportPreview");
+    return structuredClone(this.importPreview);
+  }
+  panelsSet(panels: Panels) {
+    return this.mutate("panelsSet", [panels], (s) => (s.panels = panels));
+  }
+
+  async ptyStart(pty: PtyRef, cols: number, rows: number, onData: (chunk: Uint8Array) => void) {
+    this.call("ptyStart", pty, cols, rows);
+    const tab = this.snapshot.projects.flatMap((p) => p.tabs).find((t) => t.id === pty.tabId);
+    if (tab && !this.settings.profiles.some((p) => p.id === tab.profileId)) {
+      this.emitNotice({ code: "profile_missing", detail: "", tabId: tab.id });
+    }
+    this.ptys.push({
+      ...pty,
+      cols,
+      rows,
+      send: (data) => onData(typeof data === "string" ? new TextEncoder().encode(data) : data),
+    });
+    return this.startKinds[pty.tabId] ?? "plain";
+  }
+  /** The latest start of a tab. */
+  pty(tabId: string): FakePty | undefined {
+    return [...this.ptys].reverse().find((p) => p.tabId === tabId);
+  }
+  async ptyWrite({ tabId, generation }: PtyRef, data: Uint8Array) {
+    this.call("ptyWrite", tabId);
+    this.writes.push({ tabId, generation, text: new TextDecoder().decode(data) });
+  }
+  async ptyResize(pty: PtyRef, cols: number, rows: number) {
+    this.call("ptyResize", pty, cols, rows);
+  }
+  async ptyAck({ tabId, generation }: PtyRef, bytes: number) {
+    this.acks.push({ tabId, generation, bytes });
+  }
+  async ptyBusy(tabIds: string[]): Promise<BusyTab[]> {
+    this.call("ptyBusy", tabIds);
+    return tabIds.filter((id) => this.busy[id]).map((tabId) => ({ tabId, processes: this.busy[tabId] }));
+  }
+  async openUrl(url: string) {
+    this.call("openUrl", url);
+  }
+  async closeAck() {
+    this.call("closeAck");
+  }
+  async closeConfirm() {
+    this.call("closeConfirm");
+  }
+  async closeCancel() {
+    this.call("closeCancel");
+  }
+  async onPtyExit(handler: (exit: PtyExit) => void) {
+    this.exitHandlers.push(handler);
+    return () => {};
+  }
+  async onCloseRequested(handler: (request: CloseRequested) => void) {
+    this.closeHandlers.push(handler);
+    return () => {};
+  }
+  async settingsSave(settings: Settings) {
+    this.call("settingsSave", settings);
+    if (this.changedOnDisk) {
+      this.settings = this.changedOnDisk;
+      this.changedOnDisk = null;
+      for (const handler of this.settingsHandlers) handler(structuredClone(this.settings));
+      throw "settings.json was changed outside DogEar. It has been loaded again; repeat the change.";
+    }
+    const error = invalid(settings);
+    if (error) throw error;
+    this.settings = structuredClone(settings);
+    return structuredClone(settings);
+  }
+  async onSettings(handler: (settings: Settings) => void) {
+    this.settingsHandlers.push(handler);
+    return () => {};
+  }
+  async shellsAvailable() {
+    this.call("shellsAvailable");
+    return ["pwsh", "powershell", "cmd"];
+  }
+  async hookStatus() {
+    this.call("hookStatus");
+    return { ...this.hook };
+  }
+  /** Something else edits Claude's settings file. */
+  hookFileChanged(): void {
+    this.hookFile += 1;
+  }
+  async hookPreview(action: HookAction): Promise<HookPreview> {
+    this.call("hookPreview", action);
+    const kind = action === "install" ? "add" : "remove";
+    const same = (text: string) => ({ kind: "same" as const, text });
+    return {
+      action,
+      settingsPath: this.hook.settingsPath,
+      creates: false,
+      fingerprint: String(this.hookFile),
+      lines: [
+        same("{"),
+        same(`  "hooks": {`),
+        same(`    "SessionStart": [`),
+        { kind, text: HOOK_ENTRY },
+        same("    ],"),
+        same(`    "SessionEnd": [`),
+        { kind, text: HOOK_ENTRY },
+        same("    ]"),
+        same("  }"),
+        same("}"),
+      ],
+    };
+  }
+  async hookApply(action: HookAction, fingerprint: string): Promise<HookApplied> {
+    this.call("hookApply", action, fingerprint);
+    if (fingerprint !== String(this.hookFile)) throw "The file has changed since the preview.";
+    this.hookFile += 1;
+    this.hook = { ...this.hook, state: action === "install" ? "installed" : "missing" };
+    return {
+      status: { ...this.hook },
+      backupPath: `${this.hook.settingsPath}.dogear-backup-20261227-120000`,
+    };
+  }
+  async sessionsList(projectId: string) {
+    this.call("sessionsList", projectId);
+    const tabs = this.snapshot.projects.flatMap((p) => p.tabs);
+    return (this.sessions[projectId] ?? []).map((s) => ({
+      ...s,
+      tabId: tabs.find((t) => t.claudeSessionId === s.id)?.id ?? null,
+    }));
+  }
+  sessionOpen(projectId: string, profileId: string, sessionId: string) {
+    return this.mutate("sessionOpen", [projectId, profileId, sessionId], (s) => {
+      for (const project of s.projects) {
+        const open = project.tabs.find((t) => t.claudeSessionId === sessionId);
+        if (!open) continue;
+        project.activeTabId = open.id;
+        s.activeProjectId = project.id;
+        return;
+      }
+      const project = this.project(projectId);
+      const id = `t${++this.counter}-new`;
+      const title = this.sessions[projectId]?.find((p) => p.id === sessionId)?.title ?? null;
+      project.tabs.push(
+        makeTab(id, { profileId, claudeSessionId: sessionId, sessionTitle: title, hadConversation: true }),
+      );
+      project.activeTabId = id;
+      project.lastClaudeProfileId = profileId;
+    });
+  }
+  /** What is stored for each tab, and what a start of a tab says it runs. */
+  histories: Record<string, { text: string; savedAt: number }> = {};
+  startKinds: Record<string, StartKind> = {};
+  flushed = 0;
+  private flushHandlers: (() => void)[] = [];
+  async historyLoad(tabId: string) {
+    this.call("historyLoad", tabId);
+    return this.histories[tabId] ?? null;
+  }
+  async historySave(tabId: string, text: string) {
+    this.call("historySave", tabId, text);
+    this.histories[tabId] = { text, savedAt: Date.now() };
+  }
+  async historyClear() {
+    this.call("historyClear");
+    this.histories = {};
+  }
+  async historyFlushed() {
+    this.call("historyFlushed");
+    this.flushed += 1;
+  }
+  async onHistoryFlush(handler: () => void) {
+    this.flushHandlers.push(handler);
+    return () => {};
+  }
+  emitHistoryFlush() {
+    for (const handler of this.flushHandlers) handler();
+  }
+  async appReady() {
+    this.call("appReady");
+  }
+  async windowBadge(waiting: number, asking: boolean) {
+    this.call("windowBadge", waiting, asking);
+  }
+  async onTabStatus(handler: (status: TabStatus) => void) {
+    this.statusHandlers.push(handler);
+    return () => {};
+  }
+  emitStatus(status: TabStatus) {
+    for (const handler of this.statusHandlers) handler(status);
+  }
+  async onSnapshot(handler: (snapshot: Snapshot) => void) {
+    this.snapshotHandlers.push(handler);
+    return () => {};
+  }
+  async onNotice(handler: (notice: Notice) => void) {
+    this.noticeHandlers.push(handler);
+    return () => {};
+  }
+  async onNoticeCleared(handler: (cleared: NoticeCleared) => void) {
+    this.noticeClearedHandlers.push(handler);
+    return () => {};
+  }
+  emitNoticeCleared(cleared: NoticeCleared) {
+    for (const handler of this.noticeClearedHandlers) handler(cleared);
+  }
+  emitSnapshot(snapshot: Snapshot) {
+    for (const handler of this.snapshotHandlers) handler(snapshot);
+  }
+  emitNotice(notice: Notice) {
+    for (const handler of this.noticeHandlers) handler(notice);
+  }
+  emitExit(tabId: string, code: number, generation = this.pty(tabId)?.generation ?? 0) {
+    for (const handler of this.exitHandlers) handler({ tabId, generation, code });
+  }
+  emitClose(request: CloseRequested) {
+    for (const handler of this.closeHandlers) handler(request);
+  }
+}

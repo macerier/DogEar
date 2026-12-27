@@ -1,0 +1,35 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "DogEar",
+  "version": "0.1.0",
+  "identifier": "app.dogear.desktop",
+  "build": {
+    "beforeDevCommand": "npm run build:hook -- --debug && npm run dev",
+    "beforeBuildCommand": "npm run build:hook && npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "macerier",
+    "copyright": "Copyright (c) 2026 Mihai Tudor",
+    "license": "MIT",
+    "homepage": "https://github.com/macerier/DogEar",
+    "shortDescription": "A terminal workspace for Windows. Tabs are grouped by project, and Claude Code sessions come back after a restart.",
+    "longDescription": "A terminal workspace for Windows. Tabs are grouped by project, and Claude Code sessions come back after a restart.",
+    "resources": {
+      "vendor/conpty/conpty.dll": "conpty.dll",
+      "vendor/conpty/OpenConsole.exe": "OpenConsole.exe",
+      "vendor/conpty/LICENSE": "licenses/conpty-LICENSE",
+      "vendor/conpty/LICENSE.node-pty": "licenses/conpty-LICENSE.node-pty"
+    },
+    "icon": ["icons/icon.png", "icons/icon.ico"]
+  }
+}

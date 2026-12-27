@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # The oldest Rust that builds the project is 1.89 (see the README); CI uses stable.
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # Tauri's build script and `generate_context!` need the hook and `dist`.
+      - run: npm run build:hook
+      - run: npm run build
+
+      - name: Format
+        working-directory: src-tauri
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # No test is skipped: none opens a window or needs an interactive desktop. The terminal
+      # tests run on the vendored ConPTY, and their helper programs have no window. They need
+      # cmd, PowerShell and Node, which the runner has.
+      # The end-to-end suite (`npm run e2e`) opens real windows and is not run here.
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test --workspace --locked -- --test-threads=2
+
+      - name: Third-party notices are up to date
+        run: node scripts/third-party-notices.mjs --check

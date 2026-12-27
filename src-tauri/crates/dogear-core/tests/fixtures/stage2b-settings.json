@@ -1,0 +1,15 @@
+{
+  "confirmMultilinePaste": true,
+  "defaultProfileId": "shell",
+  "fontFamily": "Cascadia Mono, Consolas, monospace",
+  "fontSize": 14.0,
+  "profiles": [
+    { "color": null, "command": null, "env": {}, "icon": null, "id": "shell", "kind": "command", "launchTemplate": null, "name": "Shell", "resumeTemplate": null },
+    { "color": null, "command": "claude", "env": {}, "icon": null, "id": "claude", "kind": "claude", "launchTemplate": null, "name": "Claude", "resumeTemplate": "{command} --resume {session_id} {claude_args}" },
+    { "color": "#aa3355", "command": "myclaude", "env": {}, "icon": null, "id": "dddddddd-0000-4000-8000-000000000001", "kind": "claude", "launchTemplate": null, "name": "Invented", "resumeTemplate": null }
+  ],
+  "scrollback": 5000,
+  "shell": null,
+  "version": 2,
+  "webglLimit": 8
+}

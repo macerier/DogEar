@@ -1,0 +1,45 @@
+// End-to-end tests of the release build. Build first: `npm run app` and `npm run app:e2e`.
+//   node scripts/e2e/run.mjs [part of a test name ...] [--opener]
+import { check, E2E_EXE, RELEASE_EXE, run } from "./lib/harness.mjs";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import appearance from "./suites/appearance.mjs";
+import basic from "./suites/basic.mjs";
+import claude from "./suites/claude.mjs";
+import claudeHook from "./suites/claude-hook.mjs";
+import claudePast from "./suites/claude-past.mjs";
+import claudePlugin from "./suites/claude-plugin.mjs";
+import claudeRestart from "./suites/claude-restart.mjs";
+import claudeSessions from "./suites/claude-sessions.mjs";
+import claudeStatus from "./suites/claude-status.mjs";
+import claudeUntracked from "./suites/claude-untracked.mjs";
+import closing from "./suites/closing.mjs";
+import counters from "./suites/counters.mjs";
+import tabGroups from "./suites/groups.mjs";
+import history from "./suites/history.mjs";
+import input from "./suites/input.mjs";
+import instances from "./suites/instances.mjs";
+import platform from "./suites/platform.mjs";
+import sessionsView from "./suites/sessions-view.mjs";
+import settings from "./suites/settings.mjs";
+import terminal from "./suites/terminal.mjs";
+import upgrade from "./suites/upgrade.mjs";
+
+// A run has four minutes, so the suite goes in parts, one after the other.
+const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [appearance], [history], [upgrade]];
+
+const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const part = process.argv.find((a) => a.startsWith("--part="));
+for (const exe of [E2E_EXE, RELEASE_EXE]) check(existsSync(exe), `missing ${exe}`);
+if (wanted.length || part) {
+  const groups = part ? PARTS[Number(part.slice("--part=".length))] : PARTS.flat();
+  await run(groups.flat().filter(([name]) => !wanted.length || wanted.some((w) => name.includes(w))));
+} else {
+  let failed = false;
+  for (const i of PARTS.keys()) {
+    const args = [fileURLToPath(import.meta.url), ...process.argv.slice(2), `--part=${i}`];
+    failed = spawnSync(process.execPath, args, { stdio: "inherit" }).status !== 0 || failed;
+  }
+  process.exit(failed ? 1 : 0);
+}

@@ -1,0 +1,14 @@
+{
+  "confirmMultilinePaste": true,
+  "defaultProfileId": "shell",
+  "fontFamily": "Cascadia Mono, Consolas, monospace",
+  "fontSize": 14.0,
+  "profiles": [
+    { "color": null, "command": null, "env": {}, "icon": null, "id": "shell", "kind": "command", "name": "Shell", "resumeTemplate": null },
+    { "color": null, "command": "claude", "env": {}, "icon": null, "id": "claude", "kind": "claude", "name": "Claude", "resumeTemplate": "{command} --resume {session_id}" }
+  ],
+  "scrollback": 5000,
+  "shell": null,
+  "version": 2,
+  "webglLimit": 8
+}

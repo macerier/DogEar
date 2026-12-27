@@ -1,0 +1,33 @@
+[package]
+name = "dogear-pty"
+version = "0.1.0"
+edition = "2021"
+description = "The terminals of DogEar, on Windows ConPTY."
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+dogear-core = { path = "../dogear-core" }
+portable-pty = "0.9"
+thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+# Read-only lookup of the user's own environment variables.
+winreg = "0.56"
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }

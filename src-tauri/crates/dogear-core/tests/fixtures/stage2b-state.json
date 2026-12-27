@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "activeProjectId": "aaaaaaaa-0000-4000-8000-000000000001",
+  "projects": [
+    { "id": "aaaaaaaa-0000-4000-8000-000000000001", "name": "gamma", "path": "C:\\work\\gamma", "activeTabId": null, "tabs": [], "lastClaudeProfileId": null }
+  ],
+  "window": { "x": 0, "y": 0, "width": 1400, "height": 900, "maximized": true },
+  "panels": { "sidebarWidth": 240, "bottomVisible": false, "bottomHeight": 200 }
+}

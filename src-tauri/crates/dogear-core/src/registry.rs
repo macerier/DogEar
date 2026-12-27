@@ -1,0 +1,490 @@
+//! Operations on projects, tabs and groups. A failed operation changes nothing.
+
+use std::collections::HashSet;
+use uuid::Uuid;
+
+use crate::model::{Group, GroupPatch, Panels, Project, State, Tab, WindowState};
+use crate::paths::{folder_name, normalize_path, path_key};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RegistryError {
+    #[error("unknown project: {0}")]
+    UnknownProject(Uuid),
+    #[error("unknown tab: {0}")]
+    UnknownTab(Uuid),
+    #[error("unknown group: {0}")]
+    UnknownGroup(Uuid),
+    #[error("the tabs of the group have changed")]
+    GroupChanged,
+    #[error("the name is empty")]
+    EmptyName,
+    #[error("not an absolute folder path: {0}")]
+    InvalidPath(String),
+}
+
+impl State {
+    /// Adds a project and activates it. A folder already listed is only activated.
+    pub fn add_project(&mut self, path: &str) -> Result<Uuid, RegistryError> {
+        let path =
+            normalize_path(path).ok_or_else(|| RegistryError::InvalidPath(path.to_string()))?;
+        let key = path_key(&path);
+        let id = match self.projects.iter().find(|p| path_key(&p.path) == key) {
+            Some(existing) => existing.id,
+            None => {
+                let project = Project {
+                    name: folder_name(&path),
+                    path,
+                    ..Project::default()
+                };
+                let id = project.id;
+                self.projects.push(project);
+                id
+            }
+        };
+        self.active_project_id = Some(id);
+        Ok(id)
+    }
+
+    pub fn rename_project(&mut self, id: Uuid, name: &str) -> Result<(), RegistryError> {
+        let index = self.project_index(id)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        self.projects[index].name = name.to_string();
+        Ok(())
+    }
+
+    /// Returns the removed project, so that its terminals can be stopped.
+    pub fn remove_project(&mut self, id: Uuid) -> Result<Project, RegistryError> {
+        let index = self.project_index(id)?;
+        let removed = self.projects.remove(index);
+        if self.active_project_id == Some(id) {
+            self.active_project_id = neighbour(&self.projects, index).map(|p| p.id);
+        }
+        Ok(removed)
+    }
+
+    pub fn move_project(&mut self, id: Uuid, to_index: usize) -> Result<(), RegistryError> {
+        let index = self.project_index(id)?;
+        move_item(&mut self.projects, index, to_index);
+        Ok(())
+    }
+
+    pub fn activate_project(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        self.project_index(id)?;
+        self.active_project_id = Some(id);
+        Ok(())
+    }
+
+    /// The new tab becomes the active one of its project. The active project
+    /// does not change.
+    pub fn create_tab(
+        &mut self,
+        project_id: Uuid,
+        profile_id: Option<&str>,
+        default_profile_id: &str,
+    ) -> Result<Uuid, RegistryError> {
+        self.create_tab_in(project_id, profile_id, default_profile_id, None)
+    }
+
+    /// As [`State::create_tab`], at the end of a group of the project.
+    pub fn create_tab_in(
+        &mut self,
+        project_id: Uuid,
+        profile_id: Option<&str>,
+        default_profile_id: &str,
+        group_id: Option<Uuid>,
+    ) -> Result<Uuid, RegistryError> {
+        let index = self.project_index(project_id)?;
+        let project = &mut self.projects[index];
+        if let Some(group) = group_id {
+            project.group_index(group)?;
+        }
+        let tab = Tab {
+            profile_id: profile_id.unwrap_or(default_profile_id).to_string(),
+            cwd: project.path.clone(),
+            group_id,
+            ..Tab::default()
+        };
+        let id = tab.id;
+        project.tabs.insert(project.end_of(group_id), tab);
+        project.active_tab_id = Some(id);
+        Ok(id)
+    }
+
+    /// Shows the tab that already holds the session, wherever it is; otherwise
+    /// adds one for it to the project. Either way it ends up on screen.
+    pub fn open_session(
+        &mut self,
+        project_id: Uuid,
+        profile_id: &str,
+        session_id: &str,
+    ) -> Result<Uuid, RegistryError> {
+        let index = self.project_index(project_id)?;
+        let existing = self.projects.iter().enumerate().find_map(|(p, project)| {
+            let tab = project.tabs.iter().find(|tab| {
+                tab.claude_session_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(session_id))
+            })?;
+            Some((p, tab.id))
+        });
+        if let Some((project, tab)) = existing {
+            self.projects[project].active_tab_id = Some(tab);
+            self.active_project_id = Some(self.projects[project].id);
+            return Ok(tab);
+        }
+        let id = self.create_tab(project_id, Some(profile_id), profile_id)?;
+        let project = &mut self.projects[index];
+        if let Some(tab) = project.tabs.last_mut() {
+            tab.claude_session_id = Some(session_id.to_string());
+        }
+        project.last_claude_profile_id = Some(profile_id.to_string());
+        self.active_project_id = Some(project_id);
+        Ok(id)
+    }
+
+    /// To be called when a tab is created with a Claude profile.
+    pub fn record_claude_profile(
+        &mut self,
+        project_id: Uuid,
+        profile_id: &str,
+    ) -> Result<(), RegistryError> {
+        let index = self.project_index(project_id)?;
+        self.projects[index].last_claude_profile_id = Some(profile_id.to_string());
+        Ok(())
+    }
+
+    /// Replaces what is known about the Claude session of a tab. Without a
+    /// session there is no title and no conversation. Returns whether anything
+    /// changed.
+    pub fn set_tab_session(
+        &mut self,
+        tab_id: Uuid,
+        session_id: Option<String>,
+        title: Option<String>,
+        had_conversation: bool,
+    ) -> Result<bool, RegistryError> {
+        let (project, index) = self.tab_position(tab_id)?;
+        let tab = &mut self.projects[project].tabs[index];
+        let title = title
+            .filter(|_| session_id.is_some())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let had_conversation = had_conversation && session_id.is_some();
+        let changed = tab.claude_session_id != session_id
+            || tab.session_title != title
+            || tab.had_conversation != had_conversation;
+        tab.claude_session_id = session_id;
+        tab.session_title = title;
+        tab.had_conversation = had_conversation;
+        Ok(changed)
+    }
+
+    /// If the tab was active, its right neighbour takes over, else the left one.
+    pub fn close_tab(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        let (project, _) = self.tab_position(id)?;
+        self.projects[project].remove_tabs(|tab| tab.id == id);
+        Ok(())
+    }
+
+    /// Several tabs of any project; the rule for the active one is that of
+    /// [`State::close_tab`].
+    pub fn close_tabs(&mut self, ids: &[Uuid]) -> Result<(), RegistryError> {
+        for &id in ids {
+            self.tab_position(id)?;
+        }
+        for project in &mut self.projects {
+            project.remove_tabs(|tab| ids.contains(&tab.id));
+        }
+        Ok(())
+    }
+
+    /// Selects the tab within its project. The active project does not change.
+    pub fn activate_tab(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        let (project, _) = self.tab_position(id)?;
+        self.projects[project].active_tab_id = Some(id);
+        Ok(())
+    }
+
+    /// `None` or a blank title returns the tab to its automatic title.
+    pub fn rename_tab(&mut self, id: Uuid, title: Option<&str>) -> Result<(), RegistryError> {
+        let (project, index) = self.tab_position(id)?;
+        self.projects[project].tabs[index].title = title
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from);
+        Ok(())
+    }
+
+    /// Puts a tab into a group, or out of any, just before another tab of its
+    /// project; `None` is the end of the group, or of the project.
+    pub fn move_tab(
+        &mut self,
+        id: Uuid,
+        group_id: Option<Uuid>,
+        before: Option<Uuid>,
+    ) -> Result<(), RegistryError> {
+        let (project, index) = self.tab_position(id)?;
+        let project = &mut self.projects[project];
+        if let Some(group) = group_id {
+            project.group_index(group)?;
+        }
+        if let Some(before) = before {
+            project.tab_index(before)?;
+        }
+        // Before itself means where it is.
+        let before = match before {
+            Some(before) if before == id => project.tabs.get(index + 1).map(|t| t.id),
+            before => before,
+        };
+        let mut tab = project.tabs.remove(index);
+        tab.group_id = group_id;
+        let members = group_id.is_some() && project.tabs.iter().any(|t| t.group_id == group_id);
+        let at = match before.map(|before| project.tab_index(before)).transpose()? {
+            // A tab outside a group says nothing about the place inside it.
+            Some(at) if members && project.tabs[at].group_id != group_id => {
+                project.end_of(group_id)
+            }
+            Some(at) if members => at,
+            Some(at) => project.start_of_block(at),
+            None => project.end_of(group_id),
+        };
+        project.tabs.insert(at, tab);
+        project.regroup();
+        Ok(())
+    }
+
+    /// The given tabs move together to where the first of them is.
+    pub fn create_group(
+        &mut self,
+        project_id: Uuid,
+        name: &str,
+        color: Option<&str>,
+        tab_ids: &[Uuid],
+    ) -> Result<Uuid, RegistryError> {
+        let index = self.project_index(project_id)?;
+        let project = &mut self.projects[index];
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        for &tab in tab_ids {
+            project.tab_index(tab)?;
+        }
+        let group = Group {
+            name: name.to_string(),
+            color: non_blank(color),
+            ..Group::default()
+        };
+        let id = group.id;
+        project.groups.push(group);
+        let chosen = |tab: &Tab| tab_ids.contains(&tab.id);
+        if let Some(at) = project.tabs.iter().position(chosen) {
+            let (mut block, rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut project.tabs)
+                .into_iter()
+                .partition(chosen);
+            for tab in &mut block {
+                tab.group_id = Some(id);
+            }
+            project.tabs = rest;
+            project.tabs.splice(at..at, block);
+            project.regroup();
+        }
+        Ok(id)
+    }
+
+    pub fn update_group(&mut self, id: Uuid, patch: GroupPatch) -> Result<(), RegistryError> {
+        let (project, index) = self.group_position(id)?;
+        let group = &mut self.projects[project].groups[index];
+        if let Some(name) = patch.name {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(RegistryError::EmptyName);
+            }
+            group.name = name.to_string();
+        }
+        if let Some(color) = patch.color {
+            group.color = non_blank(color.as_deref());
+        }
+        group.collapsed = patch.collapsed.unwrap_or(group.collapsed);
+        Ok(())
+    }
+
+    /// The tabs stay where they are, in no group.
+    pub fn delete_group(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        let (project, index) = self.group_position(id)?;
+        let project = &mut self.projects[project];
+        project.groups.remove(index);
+        project.regroup();
+        Ok(())
+    }
+
+    /// Removes the group with its tabs and returns their ids, so that their
+    /// terminals can be stopped. `shown` are the tabs the user was told of:
+    /// with others in the group now, nothing is closed.
+    pub fn close_group(&mut self, id: Uuid, shown: &[Uuid]) -> Result<Vec<Uuid>, RegistryError> {
+        let (project, index) = self.group_position(id)?;
+        let project = &mut self.projects[project];
+        let members = project.tabs.iter().filter(|tab| tab.group_id == Some(id));
+        let members: HashSet<Uuid> = members.map(|tab| tab.id).collect();
+        if members != shown.iter().copied().collect() {
+            return Err(RegistryError::GroupChanged);
+        }
+        let closed = project.remove_tabs(|tab| tab.group_id == Some(id));
+        project.groups.remove(index);
+        Ok(closed)
+    }
+
+    /// Moves the tabs of a group together before a tab, or before its group if
+    /// it has one; `None` is the end. An empty group has no place to change.
+    pub fn move_group(&mut self, id: Uuid, before: Option<Uuid>) -> Result<(), RegistryError> {
+        let (project, _) = self.group_position(id)?;
+        let project = &mut self.projects[project];
+        if let Some(before) = before {
+            let at = project.tab_index(before)?;
+            if project.tabs[at].group_id == Some(id) {
+                return Ok(());
+            }
+        }
+        let (block, rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut project.tabs)
+            .into_iter()
+            .partition(|tab| tab.group_id == Some(id));
+        project.tabs = rest;
+        let at = match before {
+            Some(before) => project.start_of_block(project.tab_index(before)?),
+            None => project.tabs.len(),
+        };
+        project.tabs.splice(at..at, block);
+        Ok(())
+    }
+
+    pub fn set_panels(&mut self, panels: Panels) {
+        self.panels = Panels {
+            sidebar_width: panels.sidebar_width.clamp(160, 720),
+            bottom_height: panels.bottom_height.clamp(80, 1200),
+            ..panels
+        };
+    }
+
+    /// A window without a positive size is not worth restoring.
+    pub fn set_window(&mut self, window: Option<WindowState>) {
+        self.window = window.filter(|w| w.width > 0 && w.height > 0);
+    }
+
+    fn project_index(&self, id: Uuid) -> Result<usize, RegistryError> {
+        self.projects
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or(RegistryError::UnknownProject(id))
+    }
+
+    fn group_position(&self, id: Uuid) -> Result<(usize, usize), RegistryError> {
+        self.projects
+            .iter()
+            .enumerate()
+            .find_map(|(p, project)| Some((p, project.group_index(id).ok()?)))
+            .ok_or(RegistryError::UnknownGroup(id))
+    }
+
+    fn tab_position(&self, id: Uuid) -> Result<(usize, usize), RegistryError> {
+        self.projects
+            .iter()
+            .enumerate()
+            .find_map(|(p, project)| Some((p, project.tabs.iter().position(|t| t.id == id)?)))
+            .ok_or(RegistryError::UnknownTab(id))
+    }
+}
+
+impl Project {
+    /// Puts the tabs of each group together, where the first of them is, and
+    /// takes out of any group the tabs of one that does not exist.
+    pub(crate) fn regroup(&mut self) {
+        for tab in &mut self.tabs {
+            if tab
+                .group_id
+                .is_some_and(|id| !self.groups.iter().any(|g| g.id == id))
+            {
+                tab.group_id = None;
+            }
+        }
+        let mut rest = std::mem::take(&mut self.tabs);
+        while !rest.is_empty() {
+            let group = rest[0].group_id;
+            if group.is_none() {
+                self.tabs.push(rest.remove(0));
+                continue;
+            }
+            let (block, others): (Vec<Tab>, Vec<Tab>) =
+                rest.into_iter().partition(|tab| tab.group_id == group);
+            self.tabs.extend(block);
+            rest = others;
+        }
+    }
+
+    fn group_index(&self, id: Uuid) -> Result<usize, RegistryError> {
+        self.groups
+            .iter()
+            .position(|g| g.id == id)
+            .ok_or(RegistryError::UnknownGroup(id))
+    }
+
+    fn tab_index(&self, id: Uuid) -> Result<usize, RegistryError> {
+        self.tabs
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or(RegistryError::UnknownTab(id))
+    }
+
+    /// Where a tab added to the group goes; the end of the tabs without one.
+    fn end_of(&self, group_id: Option<Uuid>) -> usize {
+        group_id
+            .and_then(|id| self.tabs.iter().rposition(|t| t.group_id == Some(id)))
+            .map_or(self.tabs.len(), |last| last + 1)
+    }
+
+    /// The first tab of the group that the tab at `at` is in, or `at`.
+    fn start_of_block(&self, at: usize) -> usize {
+        let group = self.tabs[at].group_id;
+        if group.is_none() {
+            return at;
+        }
+        self.tabs
+            .iter()
+            .position(|t| t.group_id == group)
+            .unwrap_or(at)
+    }
+
+    /// Returns the ids of the removed tabs. If the active one is among them, the
+    /// next one that stays takes over, else the one before.
+    fn remove_tabs(&mut self, gone: impl Fn(&Tab) -> bool) -> Vec<Uuid> {
+        let active = self
+            .tabs
+            .iter()
+            .position(|t| Some(t.id) == self.active_tab_id && gone(t));
+        let kept_before = active.map(|at| self.tabs[..at].iter().filter(|t| !gone(t)).count());
+        let removed = self.tabs.iter().filter(|t| gone(t)).map(|t| t.id).collect();
+        self.tabs.retain(|t| !gone(t));
+        if let Some(at) = kept_before {
+            self.active_tab_id = neighbour(&self.tabs, at).map(|t| t.id);
+        }
+        removed
+    }
+}
+
+fn non_blank(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+}
+
+/// The item that takes the place of the one removed at `index`.
+fn neighbour<T>(items: &[T], index: usize) -> Option<&T> {
+    items.get(index).or_else(|| items.last())
+}
+
+fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    let item = items.remove(from);
+    items.insert(to.min(items.len()), item);
+}

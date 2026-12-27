@@ -1,0 +1,550 @@
+//! What the running application owns.
+
+use std::ffi::OsString;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, RwLock};
+use std::thread;
+use std::time::Duration;
+use std::{convert::Infallible, path::PathBuf};
+
+use dogear_claude::{events, record};
+use dogear_core::model::{Settings, State, Tab};
+use dogear_core::{
+    clear_history, keep_history_of, load_settings, load_state, save_settings, LoadOutcome,
+    LoadedSettings, LoadedState, Notice, SettingsError, Snapshot, StateLock, StateStore,
+    StoreOptions,
+};
+use dogear_pty::env::Sources;
+use dogear_pty::PtyManager;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use uuid::Uuid;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+
+use crate::appearance::{import_at_first_start, WtSettings};
+use crate::claude::Claude;
+use crate::close::CloseFlow;
+use crate::folders::Folders;
+use crate::history::History;
+use crate::sessions::{self, TabSession};
+use crate::tracker::{self, Tracker};
+
+/// Longest the exit waits for the terminals; their job objects kill what is left anyway.
+const TEARDOWN_MAX: Duration = Duration::from_secs(5);
+/// How long the last save waits for a program that holds the state file.
+const SAVE_PATIENCE: Duration = Duration::from_secs(3);
+
+/// Tells page loads apart, so that a terminal asked for by a page that is gone does not start.
+#[derive(Default)]
+pub struct PageGate {
+    loads: AtomicU64,
+    /// Held for reading while a terminal starts, so that a reload can not miss one.
+    starting: RwLock<()>,
+}
+
+impl PageGate {
+    /// Never blocks.
+    pub fn current(&self) -> u64 {
+        self.loads.load(Ordering::SeqCst)
+    }
+
+    /// Runs `start` unless a newer page than `page` has loaded.
+    pub fn if_current<T>(&self, page: u64, start: impl FnOnce() -> T) -> Option<T> {
+        let _starting = self.starting.read().unwrap_or_else(PoisonError::into_inner);
+        (self.current() == page).then(start)
+    }
+
+    /// A new page: waits for the starts in flight, then runs `clear`.
+    pub fn next(&self, clear: impl FnOnce()) {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        let _starting = self
+            .starting
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        clear();
+    }
+}
+
+/// Windows is shutting down or signing the user out.
+pub fn session_ending() -> bool {
+    // SAFETY: a plain call without pointers.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+
+/// The settings in use and the content of the file they came from.
+struct SettingsInUse {
+    settings: Arc<Settings>,
+    content: Option<Vec<u8>>,
+}
+
+pub enum SaveFailure {
+    /// The file had been changed by someone else; this is what it holds now.
+    Reloaded(Box<LoadedSettings>),
+    Failed(SettingsError),
+}
+
+/// What loading says about a file that can not be understood, and what is said
+/// instead when the settings in use stay.
+const INVALID: &str = "settings_invalid";
+pub const INVALID_KEPT: &str = "settings_invalid_kept";
+
+/// Saves, or takes over what the file holds when it was changed meanwhile.
+fn save_or_reload(
+    folder: &std::path::Path,
+    current: &mut SettingsInUse,
+    settings: &Settings,
+) -> Result<Settings, SaveFailure> {
+    match save_settings(folder, settings, &mut current.content) {
+        Ok(saved) => {
+            current.settings = Arc::new(saved.clone());
+            Ok(saved)
+        }
+        Err(SettingsError::Changed) => {
+            let mut loaded = load_settings(folder);
+            // A file that can not be read now replaces nothing.
+            if loaded.content.is_none() {
+                return Err(SaveFailure::Failed(SettingsError::Changed));
+            }
+            // Neither does a broken one: the defaults it reads as would be saved next.
+            if let Some(notice) = loaded.notices.iter_mut().find(|n| n.code == INVALID) {
+                notice.code = INVALID_KEPT.into();
+                loaded.settings = (*current.settings).clone();
+            }
+            current.settings = Arc::new(loaded.settings.clone());
+            current.content = loaded.content.clone();
+            Err(SaveFailure::Reloaded(Box::new(loaded)))
+        }
+        Err(error) => Err(SaveFailure::Failed(error)),
+    }
+}
+
+pub struct App {
+    pub store: StateStore,
+    /// Replaced as a whole when saved or loaded again; locked across the save.
+    settings: Mutex<SettingsInUse>,
+    pub claude: Claude,
+    pub wt: WtSettings,
+    pub tracker: Tracker,
+    pub history: History,
+    /// The environment the process was started with.
+    pub inherited: Vec<(OsString, OsString)>,
+    pub ptys: Arc<PtyManager>,
+    pub folders: Folders,
+    pub state_dir: PathBuf,
+    pub close: Mutex<CloseFlow>,
+    pub page: PageGate,
+    /// The window was shown.
+    pub shown: AtomicBool,
+    /// Problems to tell every page that loads.
+    notices: Arc<Mutex<Vec<Notice>>>,
+    exit: Once,
+    _lock: StateLock,
+}
+
+pub type Shared = Arc<App>;
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl App {
+    /// `inherited` is the environment terminals start from; `claude_dir` is `--claude-dir`.
+    pub fn load(
+        handle: &AppHandle,
+        state_dir: PathBuf,
+        state_lock: StateLock,
+        inherited: Vec<(OsString, OsString)>,
+        claude_dir: Option<PathBuf>,
+        wt: WtSettings,
+        not_copied: Option<Notice>,
+    ) -> Shared {
+        let mut settings = load_settings(&state_dir);
+        // Before the page can ask for the settings.
+        import_at_first_start(&state_dir, &wt, &mut settings);
+        let mut loaded = load_state(&state_dir);
+        let understood = settings.understood();
+        take_records(&state_dir, &settings.settings, understood, &mut loaded);
+        let claude = Claude::new(claude_dir, &state_dir, &inherited);
+        let environment = inherited.clone();
+        let mut notices: Vec<Notice> = not_copied.into_iter().collect();
+        notices.extend(settings.notices);
+        notices.extend(loaded.notices.clone());
+        if !loaded.saving_enabled {
+            notices.push(Notice {
+                code: "state_saving_disabled".into(),
+                detail: "changes made now will be lost when the application closes".into(),
+            });
+        }
+        let notices = Arc::new(Mutex::new(notices));
+        let (kept, events) = (notices.clone(), handle.clone());
+        let store = StateStore::new(&state_dir, loaded, StoreOptions::default(), move |notice| {
+            let _ = events.emit("notice", &notice);
+            lock(&kept).push(notice);
+        });
+        let events = handle.clone();
+        let folders = Folders::new(
+            |path| std::path::Path::new(path).is_dir(),
+            move || {
+                if let Some(app) = events.try_state::<Shared>() {
+                    let _ = events.emit("snapshot", app.publish());
+                }
+            },
+        );
+        let app = Arc::new(App {
+            store,
+            settings: Mutex::new(SettingsInUse {
+                settings: Arc::new(settings.settings),
+                content: settings.content,
+            }),
+            claude,
+            wt,
+            tracker: Tracker::default(),
+            history: History::new(!understood),
+            inherited: environment,
+            ptys: Arc::new(PtyManager::with_env_source(move || {
+                Sources::with_inherited(inherited.clone())
+            })),
+            folders,
+            state_dir,
+            close: Mutex::default(),
+            page: PageGate::default(),
+            shown: AtomicBool::new(false),
+            notices,
+            exit: Once::new(),
+            _lock: state_lock,
+        });
+        let early = app.clone();
+        thread::spawn(move || early.claude.prepare(&early.ptys.environment(&[])));
+        app
+    }
+
+    pub fn settings(&self) -> Arc<Settings> {
+        lock(&self.settings).settings.clone()
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<Settings, SaveFailure> {
+        let saved = save_or_reload(&self.state_dir, &mut lock(&self.settings), settings);
+        // Switched off, here or in the file: what was saved goes.
+        if !self.settings().save_terminal_history {
+            let _ = self.history_clear();
+        }
+        // What later pages are told about the file is what holds now.
+        let found = match &saved {
+            Ok(_) => Vec::new(),
+            Err(SaveFailure::Reloaded(loaded)) => loaded.notices.clone(),
+            Err(SaveFailure::Failed(_)) => return saved,
+        };
+        let mut notices = lock(&self.notices);
+        notices.retain(|n| !n.code.starts_with("settings_"));
+        notices.extend(found);
+        drop(notices);
+        saved
+    }
+
+    /// Whether the tab runs something in a shell it was started with.
+    pub fn is_busy_tab(&self, id: Uuid) -> bool {
+        self.tracker.running(id) && !self.ptys.busy(&[id.to_string()]).is_empty()
+    }
+
+    /// The tab that has the session `id` in place of `tab_id`.
+    pub fn session_holder(&self, tab_id: Uuid, id: &str) -> Option<Uuid> {
+        let settings = self.settings();
+        // A copy, so that the store is not held while processes are looked at.
+        let state = self.store.read(State::clone);
+        sessions::holder(
+            &state,
+            &settings,
+            tab_id,
+            id,
+            |tab| record::read(&self.state_dir, &tab.to_string()),
+            |tab| self.is_busy_tab(tab),
+        )
+    }
+
+    pub fn tab(&self, id: Uuid) -> Option<Tab> {
+        self.store.read(|state| {
+            state
+                .projects
+                .iter()
+                .flat_map(|project| &project.tabs)
+                .find(|tab| tab.id == id)
+                .cloned()
+        })
+    }
+
+    /// The new snapshot, if the tab exists and holds something else.
+    pub fn set_session(&self, tab_id: Uuid, session: &TabSession) -> Option<Snapshot> {
+        if TabSession::of(&self.tab(tab_id)?) == *session {
+            return None;
+        }
+        let TabSession {
+            id,
+            title,
+            had_conversation,
+        } = session.clone();
+        self.change(|state| {
+            state
+                .set_tab_session(tab_id, id, title, had_conversation)
+                .map(drop)
+        })
+        .ok()
+    }
+
+    /// A closed tab: no more tracking, no record, no events.
+    pub fn forget_tab(&self, id: Uuid) {
+        self.tracker.forget(id);
+        self.history_remove(id);
+        // A file that stays is removed at the next start.
+        let _ = record::remove(&self.state_dir, &id.to_string());
+        let _ = events::remove(&self.state_dir, &id.to_string());
+    }
+
+    pub fn notices(&self) -> Vec<Notice> {
+        lock(&self.notices).clone()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.store.snapshot(|path| self.folders.is_missing(path))
+    }
+
+    /// A snapshot with a new revision, for a change that is not in the stored state.
+    fn publish(&self) -> Snapshot {
+        match self.change(|_| Ok::<_, Infallible>(())) {
+            Ok(snapshot) => snapshot,
+            Err(never) => match never {},
+        }
+    }
+
+    pub fn change<E>(&self, f: impl FnOnce(&mut State) -> Result<(), E>) -> Result<Snapshot, E> {
+        self.store.mutate(|path| self.folders.is_missing(path), f)
+    }
+
+    pub fn tab_ids(&self) -> Vec<String> {
+        self.store.read(|state| {
+            state
+                .projects
+                .iter()
+                .flat_map(|project| project.tabs.iter().map(|tab| tab.id.to_string()))
+                .collect()
+        })
+    }
+
+    /// A new page takes over: what the old one started would run unseen.
+    pub fn reset_page(&self) {
+        self.page.next(|| {
+            self.ptys.kill_all();
+            self.tracker.clear();
+            lock(&self.close).reset();
+        });
+    }
+
+    /// Saves the state, then ends the terminals. The order matters: a hanging teardown must not
+    /// cost the save.
+    pub fn shutdown(self: &Arc<Self>) {
+        self.exit.call_once(|| {
+            tracker::finish(self);
+            self.history_end();
+            // A failure is reported through the store; there is nobody left to tell.
+            let _ = self.store.flush_patiently(SAVE_PATIENCE);
+            let ptys = self.ptys.clone();
+            let (done, wait) = mpsc::channel();
+            thread::spawn(move || {
+                ptys.kill_all();
+                let _ = done.send(());
+            });
+            let _ = wait.recv_timeout(TEARDOWN_MAX);
+        });
+    }
+}
+
+/// Before the first snapshot: what the hook recorded while the application was away wins,
+/// and the records of tabs that are gone are removed.
+fn take_records(
+    state_dir: &std::path::Path,
+    settings: &Settings,
+    understood: bool,
+    loaded: &mut LoadedState,
+) {
+    // Only a state read as it was written tells which tabs are gone.
+    let clean = loaded.outcome == LoadOutcome::Ok && !loaded.repaired && loaded.saving_enabled;
+    if clean {
+        let files = std::fs::read_dir(state_dir.join(record::SESSIONS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok());
+        for tab in sessions::orphan_records(&loaded.state, files) {
+            let _ = record::remove(state_dir, &tab);
+            let _ = events::remove(state_dir, &tab);
+        }
+    }
+    if understood && !settings.save_terminal_history {
+        let _ = clear_history(state_dir);
+    } else if clean {
+        let tabs: Vec<Uuid> = loaded
+            .state
+            .projects
+            .iter()
+            .flat_map(|p| &p.tabs)
+            .map(|t| t.id)
+            .collect();
+        let _ = keep_history_of(state_dir, &tabs);
+    }
+    let changed = sessions::reconcile(&mut loaded.state, settings, |tab| {
+        record::read(state_dir, &tab.to_string())
+    });
+    // Makes the store save it.
+    loaded.repaired |= changed;
+}
+
+/// Ends the application, asking first if the last changes can not be saved. Blocks; not for
+/// the UI thread.
+pub fn exit(handle: &AppHandle) {
+    let app = handle.state::<Shared>().inner().clone();
+    tracker::finish(&app);
+    // While the terminals still run.
+    app.history_flush(handle);
+    while let Err(error) = app.store.flush_patiently(SAVE_PATIENCE) {
+        if session_ending() || close_without_saving(handle, &error) {
+            break;
+        }
+    }
+    app.shutdown();
+    handle.exit(0);
+}
+
+/// `false` to try saving again, which is also what dismissing the dialog does.
+fn close_without_saving(handle: &AppHandle, error: &std::io::Error) -> bool {
+    let mut dialog = handle
+        .dialog()
+        .message(format!(
+            "The latest changes could not be saved: {error}\nClose anyway and lose them?"
+        ))
+        .title("DogEar")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Close anyway".into(),
+            "Retry".into(),
+        ));
+    if let Some(window) = handle.get_webview_window(crate::window::LABEL) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.blocking_show()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_settings_file_not_understood_clears_no_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"version":3,"saveTerminalHistory":false,"scrollback":"x"}"#,
+        )
+        .unwrap();
+        let settings = load_settings(dir.path());
+        assert!(!settings.understood());
+        let mut state = load_state(dir.path());
+        let kept = dir.path().join("history").join("kept.ans");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, "text").unwrap();
+        // Even were the defaults to say off, and the tabs of the file not known.
+        state.repaired = true;
+        let off = Settings {
+            save_terminal_history: false,
+            ..settings.settings
+        };
+        take_records(dir.path(), &off, false, &mut state);
+        assert!(kept.exists());
+        take_records(dir.path(), &off, true, &mut state);
+        assert!(!kept.exists());
+    }
+
+    #[test]
+    fn a_save_over_a_file_changed_outside_takes_over_what_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = load_settings(dir.path());
+        let mut current = SettingsInUse {
+            settings: Arc::new(loaded.settings.clone()),
+            content: loaded.content,
+        };
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, r#"{"version":3,"scrollback":11}"#).unwrap();
+        let typed = Settings {
+            scrollback: 22,
+            ..loaded.settings
+        };
+        let failed = save_or_reload(dir.path(), &mut current, &typed);
+        let Err(SaveFailure::Reloaded(found)) = failed else {
+            panic!("saved over the file");
+        };
+        assert_eq!(found.settings.scrollback, 11);
+        assert_eq!(current.settings.scrollback, 11);
+        // Repeating the change works.
+        assert!(save_or_reload(dir.path(), &mut current, &typed).is_ok());
+        assert_eq!(current.settings.scrollback, 22);
+    }
+
+    #[test]
+    fn a_file_broken_by_hand_does_not_replace_the_settings_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let mine = r#"{"version":3,"profiles":[{"id":"mine","name":"Mine","command":"run"}]}"#;
+        std::fs::write(&file, mine).unwrap();
+        let loaded = load_settings(dir.path());
+        let mut current = SettingsInUse {
+            settings: Arc::new(loaded.settings.clone()),
+            content: loaded.content,
+        };
+        std::fs::write(&file, "{oops").unwrap();
+        let typed = Settings {
+            scrollback: 22,
+            ..loaded.settings
+        };
+        let failed = save_or_reload(dir.path(), &mut current, &typed);
+        let Err(SaveFailure::Reloaded(found)) = failed else {
+            panic!("saved over the file");
+        };
+        assert_eq!(std::fs::read(&file).unwrap(), b"{oops");
+        let has_mine = |s: &Settings| s.profiles.iter().any(|p| p.id == "mine");
+        assert!(has_mine(&found.settings) && has_mine(&current.settings));
+        assert_eq!(found.notices[0].code, "settings_invalid_kept");
+        // Repeating the change replaces the broken file, after a copy.
+        assert!(save_or_reload(dir.path(), &mut current, &typed).is_ok());
+        assert!(has_mine(&load_settings(dir.path()).settings));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_hanging_start_delays_the_reload_but_not_new_requests() {
+        let gate = Arc::new(PageGate::default());
+        let old = gate.current();
+        let (started, hanging) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let starting = gate.clone();
+        let start = thread::spawn(move || {
+            starting.if_current(old, move || {
+                started.send(()).unwrap();
+                released.recv_timeout(Duration::from_secs(10)).unwrap();
+            })
+        });
+        hanging.recv().unwrap();
+        let reloading = gate.clone();
+        let (done, reloaded) = mpsc::channel();
+        let reload = thread::spawn(move || reloading.next(|| done.send(()).unwrap()));
+        while gate.current() == old {
+            thread::yield_now();
+        }
+        // The reload waits for the start in flight; reading the page number does not.
+        assert!(reloaded.recv_timeout(Duration::from_millis(100)).is_err());
+        release.send(()).unwrap();
+        assert!(start.join().unwrap().is_some());
+        reload.join().unwrap();
+        assert!(gate.if_current(old, || ()).is_none(), "that page is gone");
+        assert!(gate.if_current(gate.current(), || ()).is_some());
+    }
+}

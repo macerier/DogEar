@@ -1,0 +1,138 @@
+# DogEar
+
+DogEar is a terminal workspace for Windows. It groups terminal tabs by project and brings each Claude Code tab back into the same session after a restart. It is for developers who spend the day in Claude Code, or another command-line agent, and work on several projects at once.
+
+It was written to replace heavy IDEs that were kept open only for their terminal. The name comes from the folded corner of a page, which marks where you stopped.
+
+![DogEar with a sidebar of projects and grouped Claude Code sessions, tabs above, and a terminal where Claude asks permission to run tests](assets/screenshot-main.png)
+
+## What it does
+
+- A project is any folder. Each project has its own terminal tabs, which keep running while you look at another project.
+- When you start the app again, the projects, tabs, groups and window come back. A Claude Code tab resumes the exact session it was in.
+- Each tab starts from a launch profile, which is a shell or any command. A script or alias of your own that starts Claude Code works too, as long as it passes its arguments on.
+- Every Claude tab shows whether Claude is working, waits for your next message or needs an answer. Groups and projects count the sessions that work or wait, and the taskbar icon shows how many wait for you.
+- The Sessions view lists the Claude sessions of all projects and closes the ones you no longer need.
+- Tabs can be put in named groups with a colour. The sidebar shows projects, groups and tabs as a tree.
+- Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab.
+- Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
+- The font, colour scheme and cursor can be imported from Windows Terminal.
+
+![DogEar's Sessions view listing seven Claude Code sessions with their status, project, group and elapsed time](assets/screenshot-sessions.png)
+
+The [guide](GUIDE.md) describes all of this in detail.
+
+## What it does not do
+
+DogEar is not an IDE. It has no editor and no Git features. A small editor for quick fixes, terminal file paths that open in it, and buttons for pull and push are planned, without a date.
+
+It runs only on Windows. DogEar is an independent project and is not affiliated with Anthropic.
+
+## Requirements
+
+- Windows on x64. It has been tested only on Windows 11.
+- The WebView2 runtime, which Windows 11 includes. The installer downloads it if it is missing.
+- Claude Code 2.1.139 or newer, if you want sessions to resume and show their state. It has been tested with 2.1.358. With an older version Claude tabs still open, but may not return to their session. Claude Code is installed separately, and has to start from your shell.
+
+PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerShell, then `cmd`.
+
+## Install
+
+Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
+
+- `DogEar_0.1.0_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
+- `DogEar_0.1.0_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+
+The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
+
+**Close DogEar before you install a new version.** If the installed copy is running, the installer asks and then ends it, along with every terminal and Claude session open in it. In silent mode (`/S`) it does so without asking.
+
+### Build from source
+
+You need Node.js 22, Rust 1.89 or newer, and the Visual Studio Build Tools with the C++ workload and a Windows SDK.
+
+```
+git clone https://github.com/macerier/DogEar.git
+cd DogEar
+npm ci
+npm run app
+src-tauri\target\release\dogear.exe
+```
+
+The build puts `conpty.dll`, `OpenConsole.exe` and `dogear-hook.exe` next to `dogear.exe`. If you move the app, move all four.
+
+## First steps
+
+1. Click "+ Add project" and choose a folder.
+2. Open the + menu in the tab bar and pick a profile. Shell and Claude are there from the start.
+3. To add your own, open Settings with the gear above the project list and click "+ Add profile". Enter a name and a command, for example `claude --model opus` or the name of your script. Tick "This starts Claude Code" if it does.
+4. Close the app and start it again. The tabs come back, and the Claude tabs that had a conversation continue it. Terminals of the other projects start when you first open those projects.
+
+Open Claude from a Claude profile. If you type `claude` in a Shell tab, the tab comes back as a shell, and you will find the session under "Past sessions".
+
+![DogEar's Settings screen listing launch profiles, including a custom launcher, with the Claude (review) profile open for editing](assets/screenshot-profiles.png)
+
+## How resuming works, and what it touches
+
+When DogEar starts Claude Code from a profile, it adds one option to the command: `--plugin-dir`, with the path of a small plugin in DogEar's own folder. The plugin contains only hooks. They tell the app which session the tab is in and whether Claude is working or waiting, and they record no text from the conversation. After a restart, the tab runs the profile's resume command, by default `claude --resume <session id>` with the same option.
+
+DogEar does not change Claude Code's settings, and your own hooks, plugins, permissions and MCP servers keep working. It reads Claude's transcripts to find titles and past sessions, and never writes to them.
+
+There is one optional exception. If you type `claude` by hand in a Claude tab, or your launcher does not pass its arguments on, the session is not recorded. "Track sessions started by hand" in Settings adds two hooks to Claude's `settings.json`, so that such a session is recorded too, though its state is not shown. DogEar shows the change first, makes a backup, and can remove the hooks again.
+
+## Your data
+
+Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session records, the plugin and the saved terminal text. WebView2 keeps its own profile in `%LOCALAPPDATA%\app.dogear.desktop`.
+
+**The saved terminal text is not encrypted.** It holds whatever the terminal showed, which may include tokens or passwords. It covers shell tabs and other tabs whose profile does not start Claude, including a `claude` you typed in one by hand. Closing a tab deletes its text. In Settings, "Clear saved terminal history" deletes all of it. To turn the feature off, untick "Keep the text of tabs that do not run Claude between restarts" and save.
+
+Uninstalling leaves `%APPDATA%\DogEar` in place, even if you tick "Delete the application data" in the uninstaller. Delete the folder yourself to remove everything. If you turned on tracking of sessions started by hand, turn it off before you uninstall.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+W | Close tab |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
+| Ctrl+1 to Ctrl+9 | Switch to that project |
+| Ctrl+Shift+A | Show or hide the Sessions view |
+| F6 | Move from the terminal to the project list, and back |
+| Ctrl+C | Copy if text is selected, otherwise interrupt |
+| Ctrl+Shift+C | Copy |
+| Ctrl+V, Ctrl+Shift+V | Paste |
+| Shift+Enter | New line in Claude Code |
+| Ctrl+plus, Ctrl+minus, Ctrl+0 | Zoom in, zoom out, back to the saved size |
+| Ctrl+click on a URL | Open it in the default browser |
+
+Nearly all other keys go to the program in the terminal.
+
+## Memory use
+
+Measured with 8 terminals whose scrollback was full, one minute after the output ended. The figures are for the app and its WebView2 processes, as Task Manager shows them. Shells and Claude Code itself come on top.
+
+| Lines of scrollback | 1200x800 window | Maximized, 2560x1440 |
+|---|---|---|
+| 2000 | 184 MB | 243 MB |
+| 5000 (default) | 247 to 252 MB | 355 MB |
+| 10000 | 349 MB | 538 MB |
+
+These were measured without saved terminal text. With it, at the default setting, two runs in the smaller window gave 256 and 306 MB, and maximized runs gave 378 to 379 MB. Right after a lot of output the app uses more for a short time, up to about 430 MB in the smaller window and 530 MB maximized.
+
+## Known limitations
+
+- When the window gets narrower while a program redraws its output, some rows can appear twice in the scrollback.
+- If DogEar crashes or is killed, programs with a window that you started from its tabs are closed too. When you close a tab normally, most of them stay open.
+- The state of a Claude session is wrong in a few cases. During `/compact`, and while a `!` command you queued is running, the tab says that Claude waits for you. A `claude` typed by hand after `/exit` is not followed, so the tab still shows that Claude has exited. Before Claude Code 2.1.335, pressing Esc is not noticed until your next message.
+- Files copied in Explorer cannot be pasted into a terminal as paths.
+- Some emoji put the cursor in the wrong column.
+
+The [guide](GUIDE.md#known-limitations) lists more of them.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test.
+
+## License and credits
+
+DogEar is under the [MIT license](LICENSE). It is built with [Tauri](https://tauri.app), [Svelte](https://svelte.dev), [xterm.js](https://xtermjs.org) and [portable-pty](https://github.com/wezterm/wezterm). It ships ConPTY from Microsoft's [Windows Terminal](https://github.com/microsoft/terminal), as packaged by [node-pty](https://github.com/microsoft/node-pty). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every component with its license.

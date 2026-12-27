@@ -1,0 +1,175 @@
+# DogEar guide
+
+The [README](README.md) says what DogEar is and how to install it. This guide covers each feature and setting in detail.
+
+## Groups
+
+The sidebar is a tree of projects, their groups and their terminals. The tab bar shows the terminals of the active project, with each group's tabs after its label. A group belongs to one project and has a name and an optional colour.
+
+To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the terminals stay) or closes it together with its terminals. A collapsed group hides its tabs, except the one on screen. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
+
+## Claude Code sessions
+
+Session restore works out of the box. Open a tab with the Claude profile, or with any profile marked "This starts Claude Code", and after a restart the tab returns to the session it was in.
+
+The app does this by adding one option to the command that starts Claude Code: `--plugin-dir`, pointing at a small plugin in the app's own folder. The plugin contains hooks and nothing else. They run `dogear-hook.exe` on `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop` and `Notification`, and on `Interrupt` with Claude Code 2.1.257 or newer. This tells the app which session a tab is in and what that session is doing. Your own hooks, plugins, permissions, MCP servers and model keep working as before, and the app changes nothing in `~/.claude`.
+
+What the app writes, all in `%APPDATA%\DogEar`:
+
+- `claude-plugin\`, `claude-plugin-interrupt\` and `hook\dogear-hook.exe`, the plugin (in two variants, one with `Interrupt`) and the hook program. The app checks them at every start and restores them if they are missing or out of date.
+- `sessions\<tab id>.json`, written by the hook when a session starts or ends in a tab: the session ID, the transcript path, the folder, the event and its source, and the time.
+- `sessions\<tab id>.events`, one line for each hook event that bears on the state: the time, the session ID, the kind of event and, where there is one, the tool's name, the ID of the prompt or subagent and a few flags. It starts empty each time the tab's terminal starts.
+
+Neither file holds text of the conversation: no prompts, no answers, nothing a tool was given or returned. The hook looks at how a prompt begins to tell a background task's report from a message of yours, and records only which of the two it was.
+
+### The state of a session
+
+Each tab has a mark in the tree and in the tab bar, and hovering it says the same in words. These are the marks of Claude tabs; the last two can show on any tab:
+
+| Mark | Meaning |
+|---|---|
+| Orange disc with an exclamation mark | Claude needs your answer to a permission or a question |
+| Amber dot | Claude waits for your next message |
+| Small, dim amber dot | It has been idle: waiting for 60 minutes or more, a time you can change in Settings |
+| Blue ring | Working |
+| Blue ring with a dot inside | Its turn is over and subagents are still working |
+| Grey dashed ring | State not known yet |
+| Grey square | Claude has exited and the shell remains |
+| Grey dash | The terminal is not started yet |
+| Red cross | The terminal failed to start or has exited |
+
+The tree also shows how long a session has been waiting for you. A command that Claude leaves running in the background, such as a dev server, does not count as work.
+
+Projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions are not counted as waiting.
+
+The same two counts stand on the Sessions button at the top of the sidebar. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the window title, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
+
+A tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
+
+### The Sessions view
+
+Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Click a row to go to its tab; Escape goes back to the terminal.
+
+The × on a row, or Delete, closes one session. A session that only waits for your next message closes without a question, unless Claude left a shell command running; its conversation stays in Past sessions. One that works or needs an answer asks first.
+
+"Close selected" closes the rows you ticked. "Close idle" closes the sessions that have been waiting for your next message for more than the number of hours you set, 4 by default. It looks at all sessions, whatever the list is showing, and never includes one that needs an answer, is working or has subagents running. Both buttons list the sessions before closing them and name a command that a waiting session has left running. A session that moves on while the list is open can be left open, and the view then says which.
+
+### Launchers and the added option
+
+The option goes where the profile's commands have `{claude_args}`, by default at the end. A script or alias that starts Claude Code works as a profile command if it passes its arguments on. If yours rejects extra arguments, remove `{claude_args}` from both commands under "Advanced" in the profile. Its tabs then open normally, but the app cannot tell which session they are in.
+
+### Resuming
+
+A Claude tab that has a session starts with the profile's resume command, by default `{command} --resume {session_id} {claude_args}`. After `/exit` the tab is an ordinary shell, and at the next start it begins a new session. If the saved session no longer exists, or Claude does not resume it, the app says so; in the second case the session is kept and tried again at the next start. A name given with `/rename` becomes the tab title, unless you renamed the tab yourself.
+
+If Claude has run in a tab for about 30 seconds and the hook has not reported a session, the app says that the tab may not return to it, and why. The usual cause is a launcher that does not pass its arguments on to Claude Code.
+
+The app reads Claude Code's transcripts for titles, for Past sessions and, when you sent a message while Claude was working, to see whether it is still waiting to run. It does not change them.
+
+### Sessions started by hand
+
+The app adds its option only to the command of a profile. If you leave Claude in a Claude tab and type `claude` there again, or if your launcher does not pass its arguments on, the new session is not recorded. "Track sessions started by hand" in Settings covers both cases. This is optional, and it is the only feature that changes a file of Claude Code: it adds one entry under `SessionStart` and one under `SessionEnd` in Claude's `settings.json` (in the folder named by `CLAUDE_CONFIG_DIR`, otherwise `%USERPROFILE%\.claude`).
+
+The changes are shown first and written only after you confirm. The rest of the file stays byte for byte as it was, and a copy is made next to it as `settings.json.dogear-backup-<time>`. A file that is not valid, or has an unexpected shape, is left alone. Outside DogEar's terminals the hook does nothing.
+
+These two entries tell which session a tab is in and when it ends, and nothing about what it is doing, so the tab of a session followed only through them says that its state is not known.
+
+Uninstall, in the same place, removes only DogEar's entries. The backups stay. Sessions started from a profile are followed either way.
+
+A Shell tab always comes back as a shell. A Claude session you ran in one is listed under Past sessions, with or without this option.
+
+### Past sessions
+
+The section at the bottom of the sidebar lists the sessions of the active project, newest first. Clicking one opens it in a new tab with the profile chosen under "Open with", by default the last one used in that project. A session that is already in a tab is shown instead of being opened twice. Sessions without messages and runs made only through the SDK are not listed.
+
+## Saved terminal history
+
+After a restart, a Shell tab, or a tab of another profile that does not run Claude, shows the text it held before, then a line with the date that session ended, then the new program's output. Only the text comes back. Programs that were running are not started again. Claude tabs are not saved, because resuming shows the conversation.
+
+This is on by default. The text is saved every ten seconds while it changes and when you close the app, up to the scrollback limit, in `%APPDATA%\DogEar\history\`, one file per tab. Characters, colours and line breaks are kept; a link loses any address hidden behind its text, and the screen of a full-screen program such as an editor is not saved. The files are not encrypted and hold whatever the terminal showed, which may include tokens or passwords.
+
+Closing a tab deletes its file. The "Clear saved terminal history" button in Settings deletes all of them; open terminals keep what they show, and only what is run from then on is saved. Unticking "Keep the text of tabs that do not run Claude between restarts" and saving turns the feature off and deletes what was saved.
+
+## Appearance
+
+The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, the cursor shape (block, bar or underline) and two options for copying. The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
+
+"Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting, and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
+
+Ctrl with the mouse wheel over a terminal, or Ctrl+plus and Ctrl+minus, zooms the text of all terminals. Ctrl+0 returns to the saved size. A zoom is not saved.
+
+## Copying and pasting
+
+Copy on select is off by default, and a right click in a terminal then opens a context menu. With it on, a mouse selection is copied when you release the button and a right click pastes. In a program that takes the mouse, hold Shift for either.
+
+Claude Code prints its answers two columns in. While it runs in a Claude tab, copying drops the indentation that all selected lines share, so a command that starts with `!` still starts with it after pasting. Lines indented further keep the difference. You can turn this off under Appearance. Spaces at the ends of lines are dropped in every tab, and a block selection (Alt+drag) is copied as it is.
+
+## Settings
+
+The gear above the project list opens the settings screen: the launch profiles, the general options, the appearance and the optional tracking of sessions started by hand. What is typed there and not saved is kept until you save or cancel it, or close the app.
+
+### Launch profiles
+
+Profiles can be added, edited, deleted and reordered; their order is the order of the + menu. Each has a name, a command, whether it starts Claude Code, environment variables and an optional colour. The Shell profile cannot be deleted and has no command. A changed profile is used the next time a tab starts. Tabs of a deleted profile keep running and come back as Shell.
+
+### The settings file
+
+The same settings are in `%APPDATA%\DogEar\settings.json`, created on first start and read at every start.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `version` | `3` | Format of the file. A file of a newer version is read as far as possible and not changed. |
+| `shell` | `null` | Name or full path of the shell. `null` picks `pwsh`, `powershell` or `cmd`, in that order. Used by new terminals. |
+| `defaultProfileId` | `"shell"` | Profile of a new tab opened without choosing one. |
+| `scrollback` | `5000` | Lines kept per terminal, 0 to 100000. Applies at once when saved on the settings screen. This has the largest effect on memory use. |
+| `webglLimit` | `8` | How many terminals may use the GPU renderer at once. The most recently used ones get it. File only. |
+| `fontFamily` | Cascadia Mono, Consolas | Terminal font, a list separated by commas. The first one installed is used. |
+| `fontSize`, `fontWeight` | `14`, `"normal"` | Size in pixels, and `normal`, `bold` or `100` to `900`. |
+| `colorScheme` | `"DogEar"` | Name of a built-in scheme or of one in `customSchemes`. |
+| `customSchemes` | `[]` | Your own colour schemes. |
+| `cursorShape` | `"block"` | `block`, `bar` or `underline`. |
+| `copyOnSelect` | `false` | Copy what you select, and paste on right click. |
+| `trimClaudeIndent` | `true` | Drop Claude's indentation from copied text. |
+| `appearanceImported` | `false` | Set once the first-start import from Windows Terminal has been tried. |
+| `confirmMultilinePaste` | `true` | Ask before pasting several lines. |
+| `saveTerminalHistory` | `true` | Keep the text of tabs that do not run Claude between restarts. |
+| `idleAfterMinutes` | `60` | Minutes of waiting after which a Claude session is idle, 1 to 10080. |
+| `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`. |
+
+A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
+
+Projects, groups and tabs are stored in `state.json` in the same folder; a file written by a version without groups is copied to `state.v1.json` before it is rewritten. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`) and whether the session has had messages (`hadConversation`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
+
+Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
+
+The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APPDATA%\DogEar` does not, the first start copies the projects, tabs, settings and session records to the new folder and leaves the old one as it was.
+
+## Known limitations
+
+- Closing a tab stops the console programs started from it and leaves windowed applications open. If DogEar itself crashes or is killed, those windowed applications are closed too.
+- A console window opened from a tab, for example with `start cmd`, closes with the tab. So does a Java program with a window that was started with `java -jar`.
+- A browser started without a window by a script may keep running after its tab is closed.
+- A command that runs inside the shell itself, such as `Start-Sleep`, does not count as a running program, so closing the tab does not ask first.
+- If the WebView2 page crashes, the app reloads it and all terminals start again.
+- When the window gets narrower, a program that redraws a block of lines in place can leave repeated rows in the scrollback. The terminal rewraps the old lines into more rows, but the program moves up only as many lines as it printed, so the top of the old block stays.
+- Files copied in Explorer cannot be pasted into a terminal as paths.
+- With Claude Code older than 2.1.335, pressing Esc or refusing a permission is not reported. The tab can go on showing Claude as working or asking until your next message.
+- While `/compact` runs, the tab shows Claude as waiting for you. The same happens while a `Stop` hook of your own keeps Claude working.
+- Closing a waiting session from the Sessions view does not ask first, so text you typed in its prompt and did not send is lost.
+- If Explorer restarts, the number on the taskbar icon is missing until it next changes.
+- When Windows shuts down, the last ten seconds of a shell tab's saved text can be lost.
+- In PowerShell, after the window is made narrower and then wider, typed text can appear in the wrong place on the prompt line.
+- A `claude` typed by hand after `/exit` reports no state. The tab goes on showing that Claude has exited or, with tracking of sessions started by hand on, that the state is not known.
+- If you send a `!` command while Claude is working, the tab shows Claude as waiting for you while that command runs.
+- Some emoji made of several characters put the cursor in the wrong column.
+- A URL that a program breaks across two lines may open incomplete.
+- Past sessions lists only the default Claude folder, not the one of a profile that sets its own `CLAUDE_CONFIG_DIR`.
+- Sessions are not recorded while Claude's settings turn all hooks off (`disableAllHooks`).
+- If the path of the app's folder contains `&` but no space, a Claude profile that runs a `.cmd` launcher from PowerShell does not start. Use `--state-dir` to choose another folder.
+- Two tabs can end up in the same Claude session, for example after `/resume` inside Claude. The tab bar marks them, and after a restart only the first resumes it; the other opens as a shell.
+- A Claude Code run inside a program with its own window that was started from a tab, such as the terminal of an editor, is not recorded as the tab's session.
+- A session without any messages is not kept: the tab starts a new one without saying so.
+- A resume that fails may go unreported when the shell profile leaves a helper process running.
+- Turning the tracking of sessions started by hand on or off replaces `settings.json` with a new file, so a hard link to it is no longer linked.
+- The backups of Claude's `settings.json` are not removed automatically.
+
