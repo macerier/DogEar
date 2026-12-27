@@ -13,6 +13,14 @@ export interface Tab {
   /** The session's transcript has been seen at least once. */
   hadConversation: boolean;
   groupId: string | null;
+  seen?: Seen | null;
+}
+
+/** The last time the user saw what the Claude session of a tab waits with. */
+export interface Seen {
+  sessionId: string | null;
+  /** Unix ms. */
+  at: number;
 }
 
 export interface Group {
@@ -116,6 +124,8 @@ export interface Settings {
   customSchemes: ColorScheme[];
   cursorShape: CursorShape;
   copyOnSelect: boolean;
+  /** What is copied loses invisible characters, outer blank space and shared indentation. */
+  cleanCopiedText: boolean;
   /** What is copied from a Claude tab loses the indentation its answers are printed with. */
   trimClaudeIndent: boolean;
   /** The import from Windows Terminal at the first start was done or tried. */
@@ -194,6 +204,28 @@ export interface PastSession {
   tabId: string | null;
 }
 
+/** What deleting one past session would move to the Recycle Bin, and whether it may. */
+export interface DeletePlan {
+  id: string;
+  title: string | null;
+  lastActivity: string | null;
+  transcript: string | null;
+  /** The files and folders that go with the transcript. */
+  others: string[];
+  size: number;
+  /** Why it is left alone. */
+  blocked: string | null;
+  /** The tab that runs it, otherwise one that holds it. */
+  tabId: string | null;
+  /** A tab holds it without running it. */
+  heldByTab: boolean;
+}
+
+export interface DeleteResult {
+  id: string;
+  error: string | null;
+}
+
 export type SessionState = "unknown" | "working" | "waiting" | "ended";
 
 /** What the Claude session of a tab is doing; a tab without one reads as `unknown`. */
@@ -263,6 +295,8 @@ export interface Backend {
   tabClose(id: string): Promise<Snapshot>;
   tabActivate(id: string): Promise<Snapshot>;
   tabRename(id: string, title: string | null): Promise<Snapshot>;
+  /** null: not seen. */
+  tabSeen(id: string, seen: Seen | null): Promise<Snapshot>;
   /** Into the group (or none), just before that tab; null is the end of the group, or of the project. */
   tabMove(id: string, groupId: string | null, beforeTabId: string | null): Promise<Snapshot>;
   tabsClose(ids: string[]): Promise<Snapshot>;
@@ -308,6 +342,11 @@ export interface Backend {
   /** Newest first. */
   sessionsList(projectId: string): Promise<PastSession[]>;
   sessionOpen(projectId: string, profileId: string, sessionId: string): Promise<Snapshot>;
+  sessionsDeletePlan(ids: string[]): Promise<DeletePlan[]>;
+  /** Moves them to the Recycle Bin; an error is of one session. */
+  sessionsDelete(ids: string[]): Promise<DeleteResult[]>;
+  /** Explorer with the transcript selected. */
+  sessionReveal(id: string): Promise<void>;
   /** The page has drawn its first state; the window may be shown. */
   appReady(): Promise<void>;
   onPtyExit(handler: (exit: PtyExit) => void): Promise<Unlisten>;
@@ -320,6 +359,7 @@ export interface Backend {
   onSettings(handler: (settings: Settings) => void): Promise<Unlisten>;
   /** One for each change. */
   onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
+  onMinimised(handler: (minimised: boolean) => void): Promise<Unlisten>;
 }
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
@@ -339,6 +379,7 @@ export const tauriBackend: Backend = {
   tabClose: (id) => invoke("tab_close", { id }),
   tabActivate: (id) => invoke("tab_activate", { id }),
   tabRename: (id, title) => invoke("tab_rename", { id, title }),
+  tabSeen: (id, seen) => invoke("tab_seen", { id, seen }),
   tabMove: (id, groupId, beforeTabId) => invoke("tab_move", { id, groupId, beforeTabId }),
   tabsClose: (ids) => invoke("tabs_close", { ids }),
   groupCreate: (projectId, name, color, tabIds) =>
@@ -374,6 +415,9 @@ export const tauriBackend: Backend = {
   sessionsList: (projectId) => invoke("sessions_list", { projectId }),
   sessionOpen: (projectId, profileId, sessionId) =>
     invoke("session_open", { projectId, profileId, sessionId }),
+  sessionsDeletePlan: (ids) => invoke("sessions_delete_plan", { ids }),
+  sessionsDelete: (ids) => invoke("sessions_delete", { ids }),
+  sessionReveal: (id) => invoke("session_reveal", { id }),
   historyLoad: (tabId) => invoke("history_load", { tabId }),
   // As the raw body: the text is long and full of escape characters.
   historySave: (tabId, text) =>
@@ -389,4 +433,5 @@ export const tauriBackend: Backend = {
   onNoticeCleared: (handler) => subscribe("notice-cleared", handler),
   onSettings: (handler) => subscribe("settings", handler),
   onTabStatus: (handler) => subscribe("tab-status", handler),
+  onMinimised: (handler) => subscribe("minimised", handler),
 };

@@ -177,3 +177,12 @@ fn trimming_claude_indentation_is_on_unless_turned_off() {
     let written = fs::read_to_string(dir.path().join("settings.json")).unwrap();
     assert!(written.contains(r#""trimClaudeIndent": false"#));
 }
+
+#[test]
+fn cleaning_copied_text_is_on_unless_turned_off() {
+    let (dir, mut loaded) = load(r#"{"version":3}"#);
+    assert!(loaded.settings.clean_copied_text);
+    loaded.settings.clean_copied_text = false;
+    save_settings(dir.path(), &loaded.settings, &mut loaded.content).unwrap();
+    assert!(!load_settings(dir.path()).settings.clean_copied_text);
+}

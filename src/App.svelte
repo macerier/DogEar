@@ -34,6 +34,12 @@
     };
     // Only the mouse: keyboard users keep the focus where Tab took them.
     const onMouseUp = (event: MouseEvent) => handleMouseUp(event.target, app);
+    // Of the window itself: what was seen depends on it.
+    const onFocus = () => app.setFocused(true);
+    const onBlur = () => app.setFocused(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    app.setFocused(document.hasFocus());
     window.addEventListener("mouseup", onMouseUp, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("wheel", onWheel, { passive: false });
@@ -43,6 +49,8 @@
     if (import.meta.env.MODE === "e2e") Object.assign(window, { __dogear: app });
 
     return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("wheel", onWheel);

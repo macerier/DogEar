@@ -10,7 +10,7 @@ import { joinRows, markCleared, serializeRow } from "./history";
 import { isSystemKey } from "./keys";
 import { isWebUrl, LinkRegistry, openOnCtrlClick } from "./links";
 import { rightClick, SelectionGesture } from "./mouse";
-import { copiedText, selectionEdges } from "./selection";
+import { BLOCK_EDGES, copiedText, selectionEdges } from "./selection";
 import type { Size, TerminalView, ViewEvents } from "./view";
 import { WheelZoom, type Zoom } from "./zoom";
 
@@ -115,6 +115,25 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     },
     true,
   );
+
+  // xterm.js answers a copy (the menu of the page, Ctrl+Insert) with its own selection text, and
+  // the cut of that menu takes what a right click left in its text field.
+  const onCopy = (event: Event) => {
+    if (!env.settings.cleanCopiedText) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const field = event.target as HTMLTextAreaElement;
+    const text = terminal.hasSelection()
+      ? view.getSelection()
+      : copiedText(field.value?.slice(field.selectionStart, field.selectionEnd) ?? "", BLOCK_EDGES, {
+          trimIndent: false,
+          clean: true,
+        });
+    // With nothing set the clipboard keeps what it holds.
+    if (text) (event as ClipboardEvent).clipboardData?.setData("text/plain", text);
+  };
+  element.addEventListener("copy", onCopy, true);
+  element.addEventListener("cut", onCopy, true);
 
   /** The program asked for the mouse: xterm.js then selects only with Shift held. */
   const captured = () => terminal.modes.mouseTrackingMode !== "none";
@@ -273,11 +292,22 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     getSelection() {
       const text = terminal.getSelection();
       const range = terminal.getSelectionPosition();
-      if (!range || block) return text;
+      const clean = env.settings.cleanCopiedText;
+      if (!range || (block && !clean)) return text;
       // Bracketed paste is off in the shell that is left once Claude has ended.
       const trimIndent =
         env.settings.trimClaudeIndent && env.claudeTab() && terminal.modes.bracketedPasteMode;
-      return copiedText(text, selectionEdges(terminal.buffer.active, range, terminal.cols), { trimIndent });
+      const edges = block ? BLOCK_EDGES : selectionEdges(terminal.buffer.active, range, terminal.cols);
+      return copiedText(text, edges, { trimIndent, clean });
+    },
+    blankSelection() {
+      // A block of no width gives no text at all and is not seen either.
+      return (
+        env.settings.cleanCopiedText &&
+        terminal.hasSelection() &&
+        !(block && terminal.getSelection() === "") &&
+        view.getSelection() === ""
+      );
     },
     clearSelection: () => terminal.clearSelection(),
     attachWebgl(onContextLoss) {

@@ -20,6 +20,7 @@ import tabGroups from "./suites/groups.mjs";
 import history from "./suites/history.mjs";
 import input from "./suites/input.mjs";
 import instances from "./suites/instances.mjs";
+import marks from "./suites/marks.mjs";
 import platform from "./suites/platform.mjs";
 import sessionsView from "./suites/sessions-view.mjs";
 import settings from "./suites/settings.mjs";
@@ -27,7 +28,7 @@ import terminal from "./suites/terminal.mjs";
 import upgrade from "./suites/upgrade.mjs";
 
 // A run has four minutes, so the suite goes in parts, one after the other.
-const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [appearance], [history], [upgrade]];
+const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade]];
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const part = process.argv.find((a) => a.startsWith("--part="));

@@ -43,6 +43,13 @@ describe("handleKey", () => {
     expect(copy).toHaveBeenCalledWith("abc");
   });
 
+  it("copies nothing and interrupts nothing for a selection of blank space", async () => {
+    const { view, textarea, copy, press } = await setup();
+    view.blank = true;
+    expect(press(textarea, { code: "KeyC", ctrlKey: true })).toEqual({ prevented: true, reached: false });
+    expect(copy).not.toHaveBeenCalled();
+  });
+
   it("lets the webview paste, keeping the key away from xterm", async () => {
     const { view, textarea, button, press } = await setup();
     expect(press(textarea, { code: "KeyV", ctrlKey: true })).toEqual({ prevented: false, reached: false });

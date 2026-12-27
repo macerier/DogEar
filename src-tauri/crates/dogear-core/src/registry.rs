@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use uuid::Uuid;
 
-use crate::model::{Group, GroupPatch, Panels, Project, State, Tab, WindowState};
+use crate::model::{Group, GroupPatch, Panels, Project, Seen, State, Tab, WindowState};
 use crate::paths::{folder_name, normalize_path, path_key};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -180,6 +180,12 @@ impl State {
         tab.session_title = title;
         tab.had_conversation = had_conversation;
         Ok(changed)
+    }
+
+    pub fn set_tab_seen(&mut self, id: Uuid, seen: Option<Seen>) -> Result<(), RegistryError> {
+        let (project, index) = self.tab_position(id)?;
+        self.projects[project].tabs[index].seen = seen;
+        Ok(())
     }
 
     /// If the tab was active, its right neighbour takes over, else the left one.

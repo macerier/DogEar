@@ -30,9 +30,10 @@ Each tab has a mark in the tree and in the tab bar, and hovering it says the sam
 |---|---|
 | Orange disc with an exclamation mark | Claude needs your answer to a permission or a question |
 | Amber dot | Claude waits for your next message |
-| Small, dim amber dot | It has been idle: waiting for 60 minutes or more, a time you can change in Settings |
-| Blue ring | Working |
-| Blue ring with a dot inside | Its turn is over and subagents are still working |
+| Dimmer amber disc, half filled | The same, and you have already looked at it |
+| Small, dim amber dot | It has been idle: waiting for 60 minutes or more without you looking at it, a time you can change in Settings |
+| Blue ring that turns | Working |
+| Blue ring that turns around a dot | Its turn is over and subagents are still working |
 | Grey dashed ring | State not known yet |
 | Grey square | Claude has exited and the shell remains |
 | Grey dash | The terminal is not started yet |
@@ -40,15 +41,21 @@ Each tab has a mark in the tree and in the tab bar, and hovering it says the sam
 
 The tree also shows how long a session has been waiting for you. A command that Claude leaves running in the background, such as a dev server, does not count as work.
 
-Projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions are not counted as waiting.
+The rings stand still when animation effects are turned off in Windows.
+
+Projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions, and those you have already looked at, are not counted as waiting.
 
 The same two counts stand on the Sessions button at the top of the sidebar. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the window title, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
+
+A waiting session counts as looked at after its tab has been on screen for about a second, with the DogEar window in front. Going past it with Ctrl+Tab does not count. If it finishes while you are on its tab, it is never counted. A session that needs an answer leaves the counts in the same way but keeps its orange mark, because it is still blocked. Once Claude works again and stops, or asks something new, the session is counted again. The exception is a second question from a subagent that arrives while one you have seen is still open. A restart of DogEar changes nothing here.
+
+"Mark as unread" in a tab's menu puts the session back in the counts. If its tab is on screen, it stays there until you leave the tab or the window and come back.
 
 A tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
 
 ### The Sessions view
 
-Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Click a row to go to its tab; Escape goes back to the terminal.
+Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Waiting sessions you have looked at are marked "seen" and listed after the others; the filter shows their number separately. Click a row to go to its tab; Escape goes back to the terminal.
 
 The × on a row, or Delete, closes one session. A session that only waits for your next message closes without a question, unless Claude left a shell command running; its conversation stays in Past sessions. One that works or needs an answer asks first.
 
@@ -82,6 +89,12 @@ A Shell tab always comes back as a shell. A Claude session you ran in one is lis
 
 The section at the bottom of the sidebar lists the sessions of the active project, newest first. Clicking one opens it in a new tab with the profile chosen under "Open with", by default the last one used in that project. A session that is already in a tab is shown instead of being opened twice. Sessions without messages and runs made only through the SDK are not listed.
 
+A right click on a session, or the Menu key, opens a menu: open it, open it with a profile you choose, copy its ID, show its transcript in Explorer, or delete it. Ctrl+click and Shift+click select several sessions, as do Ctrl+Space and Shift with the arrow keys. Escape clears the selection, and the Delete key deletes what is selected.
+
+DogEar shows the title, the date and the file of what it is about to delete, and asks first. The transcript goes to the Recycle Bin together with the other files that carry the session's ID in Claude's folder: subagent transcripts and saved tool results, copies of edited files, the task list, the session's environment, its debug log and unsent telemetry. If the Recycle Bin cannot take a file, it stays where it is. Prompt history, plans, shell snapshots and the project's memory are shared between sessions, so they are left alone.
+
+A session that is running, in a tab or in another terminal, cannot be deleted; for one in a tab, the menu offers to go there. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
+
 ## Saved terminal history
 
 After a restart, a Shell tab, or a tab of another profile that does not run Claude, shows the text it held before, then a line with the date that session ended, then the new program's output. Only the text comes back. Programs that were running are not started again. Claude tabs are not saved, because resuming shows the conversation.
@@ -92,7 +105,7 @@ Closing a tab deletes its file. The "Clear saved terminal history" button in Set
 
 ## Appearance
 
-The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, the cursor shape (block, bar or underline) and two options for copying. The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
+The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, the cursor shape (block, bar or underline) and three options for copying. The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
 
 "Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting, and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
 
@@ -102,7 +115,17 @@ Ctrl with the mouse wheel over a terminal, or Ctrl+plus and Ctrl+minus, zooms th
 
 Copy on select is off by default, and a right click in a terminal then opens a context menu. With it on, a mouse selection is copied when you release the button and a right click pastes. In a program that takes the mouse, hold Shift for either.
 
-Claude Code prints its answers two columns in. While it runs in a Claude tab, copying drops the indentation that all selected lines share, so a command that starts with `!` still starts with it after pasting. Lines indented further keep the difference. You can turn this off under Appearance. Spaces at the ends of lines are dropped in every tab, and a block selection (Alt+drag) is copied as it is.
+"Clean copied text", under Appearance, is on by default and works in every tab, for block selections (Alt+drag) too. It drops:
+
+- blank lines and spaces around the selection, and spaces at the ends of lines;
+- the indentation that all selected lines share, while lines indented further keep the difference. Claude Code prints its answers two columns in, and without this a copied command that starts with `!` would no longer start with it;
+- zero-width characters, soft hyphens, text direction marks and control characters. Tabs stay, and so do the joiners inside emoji.
+
+No-break and other special spaces become plain ones. A selection of blanks only is not copied. Pasting is not affected.
+
+With this option off, "Trim Claude's indentation when copying" still drops the shared indentation while Claude runs in a Claude tab. Spaces at the ends of lines are dropped in every tab, and a block selection is copied as it is.
+
+In its fullscreen interface Claude Code takes the mouse and copies by itself, so DogEar does not clean that text. Hold Shift while you drag to select with DogEar instead.
 
 ## Settings
 
@@ -129,7 +152,8 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | `customSchemes` | `[]` | Your own colour schemes. |
 | `cursorShape` | `"block"` | `block`, `bar` or `underline`. |
 | `copyOnSelect` | `false` | Copy what you select, and paste on right click. |
-| `trimClaudeIndent` | `true` | Drop Claude's indentation from copied text. |
+| `cleanCopiedText` | `true` | Drop invisible characters, blank space around the selection and shared indentation from copied text. |
+| `trimClaudeIndent` | `true` | Drop Claude's indentation from copied text. Used when `cleanCopiedText` is off. |
 | `appearanceImported` | `false` | Set once the first-start import from Windows Terminal has been tried. |
 | `confirmMultilinePaste` | `true` | Ask before pasting several lines. |
 | `saveTerminalHistory` | `true` | Keep the text of tabs that do not run Claude between restarts. |
@@ -138,7 +162,7 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 
 A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
 
-Projects, groups and tabs are stored in `state.json` in the same folder; a file written by a version without groups is copied to `state.v1.json` before it is rewritten. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`) and whether the session has had messages (`hadConversation`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
+Projects, groups and tabs are stored in `state.json` in the same folder; a file written by a version without groups is copied to `state.v1.json` before it is rewritten. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
 Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 

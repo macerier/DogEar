@@ -11,6 +11,8 @@ const SHIFT = 8;
 export async function setup(dir) {
   const folder = claudeSetup(dir);
   const one = await startWith(folder);
+  // Nobody is looking, so that no wait counts as seen.
+  await app.windowFocus(one, false);
   const ids = {};
   const projects = {};
   for (const [path, letters] of [[folder.work, ["a", "b", "c"]], [folder.other, ["d", "e"]]]) {
@@ -99,6 +101,7 @@ async function listsAndJumps(dir) {
   await quit(one);
   const after = starts(folder).length;
   one = await startWith(folder);
+  await app.windowFocus(one, false);
   await started(one, folder, [a, b, c], after);
   await state(one, a, "waiting", 5);
   await state(one, b, "working");

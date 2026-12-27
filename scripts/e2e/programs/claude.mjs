@@ -16,6 +16,7 @@
 //   !ask <ms>       a tool asks for permission: 1 or Enter allow it, 3 or Esc refuse
 //   !agent <ms>     a subagent outlives the turn, then the session wakes by itself
 //   !agentask <ms>  that subagent asks for permission after the turn
+//   !agentpeer <ms> as !agent, and the turn takes a message from another session after its last tool
 //   !fail           the turn ends with an API error
 //   !die            gone without a word, as when killed
 // Every session start is added to `stand-in.log` in its folder. The session whose id is in the
@@ -224,14 +225,12 @@ function agentAsks(ms, agent, done) {
   );
 }
 
-function subagent(ms, asks) {
+function subagent(ms, asks, peer) {
   const agent = randomUUID().slice(0, 17);
   const named = { agent_id: agent, agent_type: "general-purpose" };
   runHooks("PostToolUse", { tool_name: "Agent" });
   runHooks("SubagentStart", named);
   runHooks("PostToolBatch", {});
-  stop([agent]);
-  say("agent running");
   const done = () => {
     runHooks("SubagentStop", { ...named, background_tasks: [] });
     // The session wakes a moment later by itself.
@@ -243,7 +242,26 @@ function subagent(ms, asks) {
       });
     }, THINKS);
   };
-  setTimeout(() => (asks ? agentAsks(ms, agent, done) : done()), ms);
+  const end = () => {
+    stop([agent]);
+    if (peer) hooksDone();
+    say("agent running");
+    setTimeout(() => (asks ? agentAsks(ms, agent, done) : done()), ms);
+  };
+  if (peer) takePeerMessage(end);
+  else end();
+}
+
+/** Such a message waits for a tool to end; its hook runs only when the turn takes it. */
+function takePeerMessage(end) {
+  queueLine("enqueue", "from another session");
+  work(1500, () => {
+    runHooks("PostToolUse", { tool_name: "Bash" });
+    runHooks("PostToolBatch", {});
+    submit("from another session");
+    queueLine("remove", "from another session");
+    work(1000, end);
+  });
 }
 
 /** Before it does anything: long enough for the application to see the turn begin. */
@@ -284,6 +302,7 @@ const scenarios = {
   ),
   "!agent": after((ms) => subagent(ms, false)),
   "!agentask": after((ms) => subagent(ms, true)),
+  "!agentpeer": after((ms) => subagent(ms, false, true)),
   "!fail": after(() => {
     runHooks("StopFailure", { error: "server_error" });
     say("failed");

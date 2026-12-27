@@ -14,7 +14,7 @@
   const counts = $derived(countsOf(sessions));
   /** What a click does: see `goToWaiting`. */
   const hint = $derived.by(() => {
-    const due = sessions.filter((s) => isDue(s.indicator));
+    const due = sessions.filter(isDue);
     if ($ui.sessionsOpen || !due.length) return "All Claude sessions (Ctrl+Shift+A)";
     const one = due.length === 1 && due[0].id !== activeTab(activeProject($ui.snapshot))?.id;
     const first = one ? `Go to ${due[0].name} in ${due[0].project}` : "Show the sessions that wait for you";

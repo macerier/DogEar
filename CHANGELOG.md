@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+- Past sessions can be deleted. A right click on one offers this, along with opening it with another profile, copying its ID and showing its transcript in Explorer. Ctrl+click and Shift+click select several. Deleted sessions go to the Recycle Bin.
+- Copied text is cleaned: invisible characters, blank space around the selection and shared indentation are dropped, in every kind of tab. "Clean copied text" under Appearance turns this off. It is on after the update too.
+- A waiting session you have looked at is no longer counted on groups, projects, the window title and the taskbar icon. "Mark as unread" in the tab's menu counts it again.
+- The ring of a working session turns.
+- Fixed: a session that took a message from another session near the end of its turn went on showing that it was working, although only its subagents were.
+- The checkbox in the uninstaller now says what it deletes and what stays.
+
 ## 0.1.0
 
 First public version.

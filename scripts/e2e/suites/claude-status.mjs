@@ -116,6 +116,9 @@ async function throughASession(dir) {
 
   await step(type("!agent 1500"), "working", "background", "waiting", "working", "waiting");
 
+  // The same with a message from another session taken late into the turn.
+  await step(type("!agentpeer 2500"), "working", "background", "waiting", "working", "waiting");
+
   await step(type("!agentask 1200"), "working", "background", "attention+background");
   // The answer, the agent's end, the session waking by itself.
   await step(press("1"), "background", "waiting", "working", "waiting");
@@ -201,6 +204,43 @@ async function acrossARestart(dir) {
   await quit(one);
 }
 
+const counted = (one) =>
+  app.evaluate(one, `document.querySelector(".sidebar button.sessions [role=img]:not(.status)")?.getAttribute("aria-label") ?? ""`);
+
+async function seenAcrossARestart(dir) {
+  const folder = claudeSetup(dir);
+  let one = await startWith(folder);
+  await app.windowFocus(one, false);
+  const project = await addProject(one, folder.work, 0);
+  const looked = await newClaudeTab(one, folder, project);
+  const unseen = await newClaudeTab(one, folder, project);
+  const last = await newClaudeTab(one, folder, project);
+  for (const { tab } of [looked, unseen, last]) {
+    await app.command(one, "tabActivate", tab);
+    await say(one, tab, "before the restart");
+    await reads(one, tab, "waiting");
+  }
+  await app.windowFocus(one, true);
+  for (const tab of [looked.tab, last.tab]) {
+    await app.command(one, "tabActivate", tab);
+    await until("the wait to be seen", async () => !!(await app.ui(one)).seen[tab], 5000);
+  }
+  await until("one left to count", async () => (await counted(one)) === "1 waiting for you", 5000);
+  await quit(one);
+  const saved = JSON.parse(readFileSync(join(folder.state, "state.json"), "utf8")).projects[0].tabs;
+  const mark = saved.find((t) => t.id === looked.tab).seen;
+  check(mark?.sessionId === looked.id && mark.at > 0, JSON.stringify(mark));
+
+  one = await startWith(folder);
+  await app.windowFocus(one, false);
+  await app.running(one, [looked.tab, unseen.tab, last.tab]);
+  for (const { tab } of [looked, unseen, last]) await reads(one, tab, "waiting", 30_000);
+  await sleep(1500);
+  const words = await counted(one);
+  check(words === "1 waiting for you", `after the restart: ${words}`);
+  await quit(one);
+}
+
 /** A version that would drop a whole plugin over an unknown event gets the one without. */
 async function anOlderClaude(dir) {
   const folder = claudeSetup(dir);
@@ -219,5 +259,6 @@ export default [
   ["the page follows a session through turns, dialogs, Esc, subagents, /clear and /exit", throughASession],
   ["a killed Claude reads as ended, and a closed tab leaves no files", goneAndClosed],
   ["after a restart a resumed session waits since its last activity", acrossARestart],
+  ["after a restart a seen wait stays seen and an unseen one unseen", seenAcrossARestart],
   ["an older Claude is followed with the smaller plugin", anOlderClaude],
 ];

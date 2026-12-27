@@ -27,6 +27,8 @@
   const byId = $derived(new Map(rows.map((r) => [r.id, r])));
   const onScreen = $derived(activeTab(activeProject($ui.snapshot))?.id);
   const counts = $derived(countsOf(rows));
+  /** Listed under "waiting" but not counted as such. */
+  const seen = $derived(rows.filter((r) => r.seen && matches("waiting", r.indicator)).length);
   const filter = $derived($ui.sessionsFilter);
   const filters = $derived<{ by: SessionsFilter; label: string; count: number }[]>([
     { by: "all", label: "All", count: rows.length },
@@ -214,6 +216,7 @@
       {#each filters as each (each.by)}
         <button aria-pressed={filter === each.by} onclick={() => filterBy(each.by)}>
           {each.label} <span>{each.count}</span>
+          {#if each.by === "waiting" && seen}<span>+{seen} seen</span>{/if}
         </button>
       {/each}
     </div>
@@ -621,6 +624,7 @@
     text-align: right;
   }
   .waiting .time.waits,
+  .seen .time.waits,
   .attention .time.waits {
     color: var(--text);
   }

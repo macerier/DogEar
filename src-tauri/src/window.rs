@@ -1,7 +1,7 @@
 //! The main window: where it opens, what is remembered, when it appears, and what happens when
 //! its web view dies.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use dogear_core::model::WindowState;
 use tauri::image::Image;
 use tauri::webview::Color;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -223,6 +223,16 @@ fn remember(window: &Window) {
     }
 }
 
+/// The webview keeps calling a minimised window visible, so the page is told.
+fn report_minimised(window: &Window) {
+    static LAST: AtomicBool = AtomicBool::new(false);
+    if let Ok(now) = window.is_minimized() {
+        if LAST.swap(now, Ordering::Relaxed) != now {
+            let _ = window.emit("minimised", now);
+        }
+    }
+}
+
 pub fn on_event(window: &Window, event: &WindowEvent) {
     if window.label() != LABEL {
         return;
@@ -232,7 +242,11 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             api.prevent_close();
             close::requested(window.app_handle().clone());
         }
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) => remember(window),
+        WindowEvent::Moved(_) => remember(window),
+        WindowEvent::Resized(_) => {
+            report_minimised(window);
+            remember(window);
+        }
         _ => {}
     }
 }

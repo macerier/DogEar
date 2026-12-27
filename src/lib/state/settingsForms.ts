@@ -25,6 +25,7 @@ export interface AppearanceDraft {
   colorScheme: string;
   cursorShape: CursorShape;
   copyOnSelect: boolean;
+  cleanCopiedText: boolean;
   trimClaudeIndent: boolean;
 }
 
@@ -32,9 +33,11 @@ export interface AppearanceDraft {
 const shownSize = (size: number) => String(Math.round(size * 100) / 100);
 
 export function appearanceFrom(settings: Settings): AppearanceDraft {
-  const { fontFamily, fontWeight, colorScheme, cursorShape, copyOnSelect, trimClaudeIndent } = settings;
+  const { fontFamily, fontWeight, colorScheme, cursorShape } = settings;
+  const { copyOnSelect, cleanCopiedText, trimClaudeIndent } = settings;
   const fontSize = shownSize(settings.fontSize);
-  return { fontFamily, fontSize, fontWeight, colorScheme, cursorShape, copyOnSelect, trimClaudeIndent };
+  const look = { fontFamily, fontSize, fontWeight, colorScheme, cursorShape };
+  return { ...look, copyOnSelect, cleanCopiedText, trimClaudeIndent };
 }
 
 /** Only what differs from `base` is written, so that a size shown rounded is not saved rounded. */

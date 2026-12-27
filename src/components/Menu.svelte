@@ -69,6 +69,7 @@
   <div
     class="menu"
     role="menu"
+    aria-describedby={$menu.items.some((i) => i.note) ? "menu-note" : undefined}
     tabindex="-1"
     bind:this={element}
     style:left="{position.x}px"
@@ -98,6 +99,7 @@
           {/if}
           <span class="label">{item.label}</span>
         </button>
+        {#if item.note}<p class="note" id="menu-note">{item.note}</p>{/if}
       {/if}
     {/each}
   </div>
@@ -133,6 +135,12 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .note {
+    margin: 0;
+    padding: 0 10px 5px;
+    color: var(--dim);
+    font-size: 11px;
   }
   hr {
     margin: 4px 0;

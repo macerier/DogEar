@@ -82,6 +82,10 @@ export class FakeView implements TerminalView {
   getSelection(): string {
     return this.selection;
   }
+  blank = false;
+  blankSelection(): boolean {
+    return this.blank;
+  }
   clearSelection(): void {
     this.selection = "";
   }

@@ -171,10 +171,20 @@
     </p>
 
     <label class="check">
-      <input type="checkbox" checked={values.trimClaudeIndent} onchange={(e) => set({ trimClaudeIndent: e.currentTarget.checked })} />
+      <input type="checkbox" checked={values.cleanCopiedText} onchange={(e) => set({ cleanCopiedText: e.currentTarget.checked })} />
+      Clean copied text
+    </label>
+    <p class="dim hint">
+      Drops invisible characters, blank space around the selection and the indentation that all its
+      lines share.
+    </p>
+
+    <label class="check">
+      <input type="checkbox" checked={values.trimClaudeIndent} disabled={values.cleanCopiedText} onchange={(e) => set({ trimClaudeIndent: e.currentTarget.checked })} />
       Trim Claude's indentation when copying
     </label>
     <p class="dim hint">
+      {#if values.cleanCopiedText}Covered by "Clean copied text".{/if}
       Claude prints its answers two columns in. Without the margin a copied command still starts with
       its "!".
     </p>

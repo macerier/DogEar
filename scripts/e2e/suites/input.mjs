@@ -216,6 +216,8 @@ async function copying(dir) {
   const one = await app.start(state);
   await app.evaluate(one, "window.__copied = []; navigator.clipboard.writeText = async (text) => { __copied.push(text); }; 0");
   const { id } = await addProject(one, work, 0);
+  // What 0.1.0 did, which "Clean copied text" turned off gives again.
+  await app.evaluate(one, "__dogear.saveSettings({ ...__ui().settings, cleanCopiedText: false })");
   const wrong = [];
   const copies = async (name, wanted, ...gesture) => {
     await select(one, ...gesture);

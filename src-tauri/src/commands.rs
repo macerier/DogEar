@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dogear_claude::record;
-use dogear_core::model::{ColorScheme, GroupPatch, Panels, Settings, Tab};
+use dogear_core::model::{ColorScheme, GroupPatch, Panels, Seen, Settings, Tab};
 use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
 use dogear_pty::{StartRequest, TabBusy};
 use serde::Serialize;
@@ -204,6 +204,11 @@ pub async fn tab_activate(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
 #[tauri::command]
 pub async fn tab_rename(app: Store<'_>, id: Uuid, title: Option<String>) -> Answer<Snapshot> {
     changed(&app, |s| s.rename_tab(id, title.as_deref()))
+}
+
+#[tauri::command]
+pub async fn tab_seen(app: Store<'_>, id: Uuid, seen: Option<Seen>) -> Answer<Snapshot> {
+    changed(&app, |s| s.set_tab_seen(id, seen))
 }
 
 #[tauri::command]

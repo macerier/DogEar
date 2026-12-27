@@ -41,6 +41,8 @@ const ANSWER_SETTLE_MS: u64 = 150;
 const DOUBT_FOR: Duration = Duration::from_secs(5);
 /// A line this much older than the start of the tab is of the terminal before.
 const STALE_MS: u64 = 1000;
+/// How long a new terminal may take to show the Claude it starts.
+const STARTING: Duration = Duration::from_secs(10);
 /// Longest the last pass may hold up the exit.
 const LAST_PASS_MAX: Duration = Duration::from_secs(1);
 
@@ -242,6 +244,14 @@ impl Tracker {
             .tabs
             .get(&tab_id)
             .is_some_and(|t| !t.ended.load(Ordering::SeqCst))
+    }
+
+    /// A tab so freshly started that its Claude may not be seen yet.
+    pub fn starting(&self, tab_id: Uuid) -> bool {
+        lock(&self.inner)
+            .tabs
+            .get(&tab_id)
+            .is_some_and(|t| t.started.elapsed() < STARTING && !t.ended.load(Ordering::SeqCst))
     }
 
     pub fn clear(&self) {

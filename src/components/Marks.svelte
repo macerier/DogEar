@@ -2,7 +2,7 @@
   import { countText, type Counts } from "../lib/state/status";
 
   // Work is a ring, what waits for the user is filled, with "!" when an answer is needed: told
-  // apart by shape as well as colour. Nothing here moves.
+  // apart by shape as well as colour. Only the ring of work moves, fainter than on a tab.
   let {
     counts,
     column = false,
@@ -67,6 +67,12 @@
     height: 9px;
     border: 1.6px solid currentColor;
     border-radius: 50%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global(:root:not([data-minimised])) .ring {
+      background: url("../assets/ring-count.png") center / 9px 9px no-repeat border-box;
+      border-color: transparent;
+    }
   }
   .waits {
     display: inline-flex;

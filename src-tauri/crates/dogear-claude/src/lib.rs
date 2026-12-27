@@ -9,6 +9,7 @@ pub mod hook_config;
 pub mod launch;
 pub mod record;
 pub mod resume_watch;
+pub mod session_files;
 pub mod status;
 pub mod transcripts;
 pub mod version;

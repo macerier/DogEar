@@ -32,6 +32,8 @@ export interface TerminalView extends Size {
   configure(settings: Settings): void;
   /** The selected text as it should be copied. */
   getSelection(): string;
+  /** Something is selected, and cleaning leaves nothing of it to copy. */
+  blankSelection(): boolean;
   clearSelection(): void;
   /**
    * The main screen and its scrollback as they are kept between restarts; null while there is

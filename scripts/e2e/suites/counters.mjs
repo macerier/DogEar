@@ -153,7 +153,78 @@ async function filtered(dir) {
   await quit(one);
 }
 
+const dot = (name) => `${treeRow(name)}.querySelector(".status").classList`;
+const marked = (one, name, kind) =>
+  until(`${name} marked ${kind}`, () => app.evaluate(one, `${dot(name)}.contains("${kind}")`), 5000);
+
+async function seen(dir) {
+  const { one, ids, projects } = await grouped(dir);
+  const { a, b, c } = ids;
+  const activate = (id) => app.evaluate(one, `__dogear.activateTab("${id}")`);
+  const unread = () =>
+    app.evaluate(
+      one,
+      `(${treeRow("session a")}.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })),
+        new Promise((r) => setTimeout(r, 50)).then(() => {
+          const item = [...document.querySelectorAll("[role=menu] button")].find((e) => e.textContent.trim() === "Mark as unread");
+          item?.click();
+          return !!item;
+        }))`,
+    );
+  await app.command(one, "projectActivate", projects.work);
+  await activate(c);
+  await state(one, a, "waiting");
+  await state(one, b, "waiting", 0, ASKS);
+  await titled(one, "(2) DogEar");
+
+  // Without the focus a tab on screen stays counted; passing over it does not count as a look.
+  await activate(a);
+  await sleep(1500);
+  await titled(one, "(2) DogEar");
+  await activate(c);
+  await app.windowFocus(one, true);
+  await activate(a);
+  await sleep(300);
+  await activate(c);
+  await sleep(1500);
+  await marked(one, "session a", "waiting");
+
+  await activate(a);
+  await marked(one, "session a", "seen");
+  await activate(b);
+  await titled(one, "DogEar");
+  // Seen, and still marked as a question.
+  await marked(one, "session b", "attention");
+  await marks(one, { work: "", group: "", other: "", label: "", head: "" });
+  await app.evaluate(one, `__dogear.showSessions("waiting")`);
+  await until("the two seen", async () => (await listed(one)).length === 2);
+  const labels = await app.evaluate(one, `[...document.querySelectorAll(".sessions tbody .label")].map((e) => e.textContent)`);
+  check(labels.join() === "Needs your answer (seen),Waiting for you (seen)", labels.join());
+  await app.evaluate(one, `__dogear.hideSessions()`);
+
+  // The tab on screen stays unread until it has been left.
+  await activate(a);
+  check(await unread(), "no menu item on a seen tab");
+  await titled(one, "(1) DogEar");
+  await sleep(1500);
+  await marked(one, "session a", "waiting");
+  check(!(await unread()), "the menu item on an unseen tab");
+  await app.evaluate(one, `document.body.click()`);
+  await activate(c);
+  await activate(a);
+  await titled(one, "DogEar");
+
+  // What finishes under the user's eyes is never counted.
+  await state(one, a, "working", 0, { since: Date.now() });
+  await state(one, a, "waiting", 0, { since: Date.now() + 100 });
+  await marked(one, "session a", "seen");
+  const counted = await app.evaluate(one, `${treeRow("work")}.querySelector("[role=img]:not(.status)")?.getAttribute("aria-label") ?? ""`);
+  check(!counted, counted);
+  await quit(one);
+}
+
 export default [
+  ["counters: a session that was looked at leaves the numbers, shown as seen", seen],
   ["counters: groups and projects count what waits and works, folded or open", counted],
   ["counters: a session that waits too long leaves the numbers by itself", passes],
   ["counters: the head of the sidebar leads to what waits", filtered],

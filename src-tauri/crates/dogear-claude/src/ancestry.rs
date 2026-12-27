@@ -62,6 +62,14 @@ pub fn started_by_the_tab(app: u32) -> bool {
     )
 }
 
+/// Whether a process has this PID, and when it was created as far as that can be told.
+#[cfg(windows)]
+pub(crate) fn look_up(pid: u32) -> Option<Option<u64>> {
+    system::parents()
+        .contains_key(&pid)
+        .then(|| system::creation_time(pid))
+}
+
 #[cfg(windows)]
 mod system {
     use std::collections::HashMap;

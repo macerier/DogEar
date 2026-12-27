@@ -1,11 +1,14 @@
 // What a tab is doing, as one thing to draw and one sentence to say. Pure: the clock is passed in.
-import type { Profile, Tab, TabStatus } from "../contract";
+import type { Profile, Seen, Tab, TabStatus } from "../contract";
 import type { TabRuntime } from "./runtime";
+import { hasSeen } from "./seen";
 import { profileOf } from "./snapshot";
 
 export type Indicator =
   | "attention"
   | "waiting"
+  /** Waiting, and the user has looked at it. */
+  | "seen"
   /** Waiting for an hour or more. */
   | "idle"
   | "working"
@@ -25,6 +28,8 @@ export interface Condition {
   text: string;
   /** Since when the session waits for the user; null when it does not. */
   since: number | null;
+  /** The user has looked at what it waits with. */
+  seen?: boolean;
 }
 
 /** The default of the setting `idleAfterMinutes`, for as long as the settings are not there. */
@@ -49,6 +54,8 @@ export interface Subject {
   processes: string[] | undefined;
   /** After this long a session that waits for the next message is idle. */
   idleAfterMinutes?: number;
+  /** Whether the user has seen what began then. */
+  seen?: (since: number | null) => boolean;
 }
 
 export function conditionOf(subject: Subject, now: number): Condition {
@@ -71,9 +78,13 @@ export function conditionOf(subject: Subject, now: number): Condition {
   // The clock ticks slower than events arrive.
   const waited = status.since === null ? 0 : Math.max(0, now - status.since);
   const time = status.since === null ? "" : `, ${idleText(waited)}`;
-  if (status.attention) return is("attention", `Needs your answer${time}`, status.since);
+  const seen = !!subject.seen?.(status.since);
+  const said = seen ? `, seen${time}` : time;
+  // It stays marked as a question: the session is blocked, seen or not.
+  if (status.attention) return { ...is("attention", `Needs your answer${said}`, status.since), seen };
   if (status.background) return is("background", "Working in the background");
   if (status.state === "working") return is("working", "Working");
+  if (seen) return { ...is("seen", `Waiting for you${said}`, status.since), seen };
   return waited >= (subject.idleAfterMinutes ?? IDLE_AFTER_MINUTES) * 60_000
     ? is("idle", `Idle for ${idleText(waited)}`, status.since)
     : is("waiting", `Waiting for you${time}`, status.since);
@@ -84,7 +95,14 @@ export interface TabSources {
   statuses: Record<string, TabStatus>;
   busy: Record<string, string[]>;
   settings?: { idleAfterMinutes: number } | null;
+  /** What was marked in this page; where it says nothing, the tab's own mark holds. */
+  seen?: Record<string, Seen | null>;
 }
+
+export const seenOf = (tab: Tab, sources: TabSources) => (since: number | null) => {
+  const mine = sources.seen?.[tab.id];
+  return hasSeen(mine === undefined ? tab.seen : mine, tab, since);
+};
 
 export function conditions(tabs: Tab[], profiles: Profile[], sources: TabSources, now: number) {
   return Object.fromEntries(
@@ -98,6 +116,7 @@ export function conditions(tabs: Tab[], profiles: Profile[], sources: TabSources
           status: sources.statuses[tab.id],
           processes: sources.busy[tab.id],
           idleAfterMinutes: sources.settings?.idleAfterMinutes,
+          seen: seenOf(tab, sources),
         },
         now,
       ),
@@ -105,8 +124,12 @@ export function conditions(tabs: Tab[], profiles: Profile[], sources: TabSources
   );
 }
 
-/** Waits for the user: for an answer, or for the next message and not yet long enough to be idle. */
-export const isDue = (indicator: Indicator) => indicator === "attention" || indicator === "waiting";
+/**
+ * What every count, the title and the taskbar icon mean by waiting: for an answer, or for the
+ * next message and not yet long enough to be idle, and not seen.
+ */
+export const isDue = ({ indicator, seen }: { indicator: Indicator; seen?: boolean }) =>
+  !seen && (indicator === "attention" || indicator === "waiting");
 
 export const isBusy = (indicator: Indicator) => indicator === "working" || indicator === "background";
 
@@ -118,9 +141,13 @@ export interface Counts {
   working: number;
 }
 
-export function countsOf(all: { indicator: Indicator }[]): Counts {
-  const count = (test: (indicator: Indicator) => boolean) => all.filter((c) => test(c.indicator)).length;
-  return { waiting: count(isDue), asking: count((i) => i === "attention"), working: count(isBusy) };
+export function countsOf(all: { indicator: Indicator; seen?: boolean }[]): Counts {
+  const due = all.filter(isDue);
+  return {
+    waiting: due.length,
+    asking: due.filter((c) => c.indicator === "attention").length,
+    working: all.filter((c) => isBusy(c.indicator)).length,
+  };
 }
 
 /** Empty when nothing waits or works. */

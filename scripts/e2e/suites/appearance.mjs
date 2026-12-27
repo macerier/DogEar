@@ -11,6 +11,7 @@ import { select } from "./input.mjs";
 
 const CTRL = 2;
 const SHIFT = 8;
+const ALT = 1;
 /** Where to put screenshots, when some are wanted. */
 const CAPTURES = process.env.DOGEAR_E2E_CAPTURES;
 
@@ -351,7 +352,7 @@ async function rightClick(one, modifiers = 0) {
 const PATH = "C:\\synthetic\\my dir\\fișier ă.txt";
 
 async function copyOnSelect(dir) {
-  const state = stateWith(dir, { copyOnSelect: true });
+  const state = stateWith(dir, { copyOnSelect: true, cleanCopiedText: false });
   const [work] = folders(dir, "work");
   const one = await app.start(state);
   await stubClipboard(one);
@@ -406,6 +407,67 @@ async function copyOnSelect(dir) {
   await program.end();
   await gone(await app.quit(one));
   return "drag, double and triple click; right click pastes a path, asks for lines, sends Alt+V";
+}
+
+/** What a copy from the menu of the page puts on the clipboard; the real one is not written. */
+const menuCopy = (one, type = "copy") =>
+  app.onTerminal(
+    one,
+    `const data = new DataTransfer();
+     const event = new ClipboardEvent("${type}", { clipboardData: data, bubbles: true, cancelable: true });
+     terminal.textarea.dispatchEvent(event);
+     return { prevented: event.defaultPrevented, types: data.types.length, text: data.getData("text/plain") };`,
+  );
+
+async function cleanCopy(dir) {
+  const state = stateWith(dir, { copyOnSelect: true });
+  const [work] = folders(dir, "work");
+  const one = await app.start(state);
+  await stubClipboard(one);
+  await addProject(one, work, 1);
+  const show = join(dir, "show.cmd");
+  writeFileSync(show, "@echo off\r\ncls\r\necho   first-row   \r\necho     second-row\r\necho.\r\necho END-OF-ROWS\r\n");
+  await app.type(one, `"${show}"`);
+  await app.sees(one, /^END-OF-ROWS/m);
+
+  const wanted = JSON.stringify("first-row\r\n  second-row");
+  const dragged = () => select(one, [0, "  first-row"], [14, "    second-row"]);
+  const gives = async (name, text) => {
+    const got = JSON.stringify(text);
+    check(got === wanted, `${name}: ${got}`);
+  };
+  await dragged();
+  await gives("copy on select", (await copied(one)).at(-1));
+  await gives("the menu", (await menuCopy(one)).text);
+  await gives("the cut of the menu", (await menuCopy(one, "cut")).text);
+  for (const [name, modifiers] of [["Ctrl+C", CTRL], ["Ctrl+Shift+C", CTRL | SHIFT]]) {
+    await change(one, { copyOnSelect: false });
+    await dragged();
+    await copied(one);
+    const key = { key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers };
+    await one.page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    await one.page.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    await gives(name, (await copied(one)).at(-1));
+  }
+  await change(one, { copyOnSelect: true });
+
+  // A block, with Alt.
+  await select(one, [0, "  first-row"], [14, "    second-row"], { modifiers: ALT });
+  await gives("a block", (await copied(one)).at(-1));
+
+  // Nothing but blank space: the clipboard is left as it is.
+  await select(one, [20, "  first-row"], [30, "  first-row"]);
+  check((await copied(one)).length === 0, "blank space was copied");
+  const blank = await menuCopy(one);
+  check(blank.prevented && blank.types === 0, `the menu over blank space: ${JSON.stringify(blank)}`);
+
+  await change(one, { cleanCopiedText: false });
+  await dragged();
+  const raw = (await copied(one)).at(-1);
+  check(raw === "  first-row\r\n    second-row", `off: ${JSON.stringify(raw)}`);
+  check((await menuCopy(one)).text.startsWith("  first-row   "), "off: the menu");
+  await gone(await app.quit(one));
+  return "copy on select, Ctrl+C, Ctrl+Shift+C, menu copy and cut, a block; blank space; off";
 }
 
 async function mouseProgram(dir) {
@@ -468,5 +530,6 @@ export default [
   ["appearance: live settings", liveLook],
   ["appearance: zoom", zooming],
   ["appearance: copy on select", copyOnSelect],
+  ["appearance: clean copied text", cleanCopy],
   ["appearance: a program that takes the mouse", mouseProgram],
 ];

@@ -10,6 +10,12 @@ export interface PastState {
   error: string;
   /** When the list was read; the relative dates count from here. */
   loadedAt: number;
+  /** Ids of the rows picked with Ctrl or Shift. */
+  selected: string[];
+  /** Where a range starts. */
+  anchor: string | null;
+  /** The row to give the keyboard to; -1 is the heading. */
+  focus: number | null;
 }
 
 export class PastSessions {
@@ -20,6 +26,9 @@ export class PastSessions {
     sessions: [],
     error: "",
     loadedAt: 0,
+    selected: [],
+    anchor: null,
+    focus: null,
   });
   /** Only the answer to the latest question counts. */
   private asked = 0;
@@ -34,6 +43,8 @@ export class PastSessions {
     if (projectId === get(this.state).projectId) return;
     this.asked += 1;
     this.patch({ projectId, status: "idle", sessions: [], error: "" });
+    this.clearSelection();
+    this.patch({ focus: null });
     if (get(this.state).open) void this.load();
   }
 
@@ -43,6 +54,30 @@ export class PastSessions {
     if (open) void this.load();
   }
 
+  clearSelection(): void {
+    this.patch({ selected: [], anchor: null });
+  }
+
+  /** Ctrl+click: puts the row in or takes it out. */
+  pick(id: string): void {
+    const { selected } = get(this.state);
+    const next = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id];
+    this.patch({ selected: next, anchor: id });
+  }
+
+  /** Shift+click: everything from the anchor, or from `from` when there is none, to the row. */
+  pickTo(id: string, from: string = id): void {
+    const { sessions, anchor } = get(this.state);
+    const start = sessions.some((s) => s.id === anchor) ? anchor! : from;
+    const ends = [start, id].map((end) => sessions.findIndex((s) => s.id === end));
+    const range = sessions.slice(Math.min(...ends), Math.max(...ends) + 1).map((s) => s.id);
+    this.patch({ selected: range, anchor: start });
+  }
+
+  focusRow(row: number | null): void {
+    this.patch({ focus: row });
+  }
+
   async load(): Promise<void> {
     const { projectId } = get(this.state);
     if (!projectId) return;
@@ -50,7 +85,14 @@ export class PastSessions {
     this.patch({ status: "loading", error: "" });
     try {
       const sessions = await this.list(projectId);
-      if (asked === this.asked) this.patch({ status: "ready", sessions, loadedAt: Date.now() });
+      if (asked !== this.asked) return;
+      const listed = new Set(sessions.map((s) => s.id));
+      this.patch({
+        status: "ready",
+        sessions,
+        loadedAt: Date.now(),
+        selected: get(this.state).selected.filter((id) => listed.has(id)),
+      });
     } catch (error) {
       if (asked === this.asked) this.patch({ status: "error", sessions: [], error: String(error) });
     }

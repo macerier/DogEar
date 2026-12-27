@@ -2,7 +2,7 @@
 // closed together. Pure: the clock is passed in.
 import type { Profile, Snapshot } from "../contract";
 import { profileOf, sharedSessions, tabTitles, twinText } from "./snapshot";
-import { conditionOf, isBusy, isDue, type Condition, type Indicator, type TabSources } from "./status";
+import { conditionOf, isBusy, seenOf, type Condition, type Indicator, type TabSources } from "./status";
 
 export interface SessionRow {
   id: string;
@@ -16,6 +16,8 @@ export interface SessionRow {
   text: string;
   /** Since when it has been in this state; null when that is not known. */
   since: number | null;
+  /** The user has looked at what it waits with. */
+  seen?: boolean;
   /** Set when an earlier tab holds the same session. */
   twin: string | null;
 }
@@ -23,6 +25,7 @@ export interface SessionRow {
 const LABELS: Partial<Record<Indicator, string>> = {
   attention: "Needs your answer",
   waiting: "Waiting for you",
+  seen: "Waiting for you",
   idle: "Idle",
   working: "Working",
   background: "Working in background",
@@ -31,9 +34,10 @@ const LABELS: Partial<Record<Indicator, string>> = {
   starting: "Starting",
 };
 
-function labelOf({ indicator, text }: Condition, resumed: boolean): string {
+function labelOf({ indicator, text, seen }: Condition, resumed: boolean): string {
   if (indicator === "unknown") return resumed ? "Resumed, not known yet" : "Not known yet";
-  return LABELS[indicator] ?? text;
+  const label = LABELS[indicator] ?? text;
+  return seen ? `${label} (seen)` : label;
 }
 
 export function sessionRows(
@@ -55,6 +59,7 @@ export function sessionRows(
           {
             ...{ claude: true, resumed, runtime, status, processes: undefined },
             idleAfterMinutes: sources.settings?.idleAfterMinutes,
+            seen: seenOf(tab, sources),
           },
           now,
         );
@@ -69,6 +74,7 @@ export function sessionRows(
           label: labelOf(condition, resumed),
           text: condition.text,
           since: known ? status.since : null,
+          seen: condition.seen,
           twin: twinText(snapshot!, profiles, shared[tab.id]),
         };
       });
@@ -81,14 +87,21 @@ export function kindOf(indicator: Indicator): "asks" | "works" | "rests" {
   return isBusy(indicator) ? "works" : "rests";
 }
 
-/** What the Sessions view lists; "waiting" is what the counts call waiting, so idle ones are not. */
+/**
+ * What the Sessions view lists. "waiting" has those the counts call waiting and the ones seen;
+ * idle ones are not listed.
+ */
 export type SessionsFilter = "all" | "waiting" | "working";
 
 export const matches = (filter: SessionsFilter, indicator: Indicator) =>
-  filter === "all" || (filter === "waiting" ? isDue : isBusy)(indicator);
+  filter === "all" || (filter === "waiting" ? awaits : isBusy)(indicator);
+
+const awaits = (indicator: Indicator) =>
+  indicator === "attention" || indicator === "waiting" || indicator === "seen";
 
 /** Waits for the next message only. */
-export const isWaiting = (indicator: Indicator) => indicator === "waiting" || indicator === "idle";
+export const isWaiting = (indicator: Indicator) =>
+  indicator === "waiting" || indicator === "seen" || indicator === "idle";
 
 /** How long it has waited for the next message; null when it does not, or since when is unknown. */
 export function idleFor(row: SessionRow, now: number): number | null {
@@ -107,6 +120,7 @@ const RANK: Partial<Record<Indicator, number>> = {
   attention: 0,
   waiting: 1,
   idle: 1,
+  seen: 1.5,
   working: 2,
   background: 2,
   ended: 3,
@@ -124,7 +138,8 @@ function byTime(a: number | null, b: number | null): number {
 
 export function sortRows(rows: SessionRow[], { by, reverse }: Sort): SessionRow[] {
   const turn = reverse ? -1 : 1;
-  const rank = (row: SessionRow) => RANK[row.indicator]!;
+  // A seen question goes behind the ones not seen.
+  const rank = (row: SessionRow) => RANK[row.indicator]! + (row.seen && row.indicator === "attention" ? 0.5 : 0);
   const byState = (a: SessionRow, b: SessionRow) => rank(a) - rank(b) || byTime(a.since, b.since);
   const waited = (row: SessionRow) =>
     row.indicator === "attention" || isWaiting(row.indicator) ? row.since : null;

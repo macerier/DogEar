@@ -131,6 +131,47 @@ fn a_message_taken_into_the_turn_left_the_queue_empty() {
     assert!(empty(&esc, &lines));
 }
 
+/// A message from another session waits for a tool to end, and its hook runs only when
+/// the turn takes it: long after the `enqueue`, with the `remove`.
+#[test]
+fn a_message_told_when_the_turn_takes_it_left_the_queue_empty() {
+    let taken = Turn {
+        queued: (6.0, 6.0),
+        ..STOPPED
+    };
+    let lines = [
+        user(0.0, r#""invented""#),
+        operation(4.51, "enqueue"),
+        operation(6.006, "remove"),
+        said(11.69),
+        summary(11.87, "[]"),
+    ];
+    assert!(empty(&taken, &lines));
+    assert!(!empty(&taken, &lines[..4]), "the end is not written");
+
+    // A typed one before it.
+    let both = Turn {
+        queued: (1.0, 6.0),
+        ..STOPPED
+    };
+    let mut typed = lines.to_vec();
+    typed.insert(1, operation(1.01, "enqueue"));
+    assert!(!empty(&both, &typed), "the typed one still waits");
+    typed.insert(3, operation(6.006, "remove"));
+    assert!(empty(&both, &typed));
+
+    // One typed just after it was taken, which runs after the turn.
+    let after = Turn {
+        queued: (6.0, 6.5),
+        ..STOPPED
+    };
+    let mut typed = lines.to_vec();
+    typed.insert(3, operation(6.51, "enqueue"));
+    assert!(!empty(&after, &typed));
+    typed.insert(5, operation(11.71, "dequeue"));
+    assert!(!empty(&after, &typed));
+}
+
 #[test]
 fn a_message_that_waited_or_still_waits_did_not() {
     // Taken out right after the turn, to run on its own.

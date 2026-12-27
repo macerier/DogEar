@@ -14,7 +14,8 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "customLanguageFiles": { "English": "nsis/English.nsh" }
       }
     }
   }

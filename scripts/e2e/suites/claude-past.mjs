@@ -1,5 +1,5 @@
-// Past sessions, a Claude started by hand and a profile added through the form.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Past sessions and deleting them, a Claude started by hand and a profile added through the form.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as app from "../lib/app.mjs";
 import {
@@ -168,7 +168,98 @@ async function addedProfile(dir) {
   await quit(one);
 }
 
+const inRow = (title, event) =>
+  `[...${SECTION}.querySelectorAll("li button")].find((b) => b.querySelector(".title").textContent === ${JSON.stringify(title)})` +
+  `.dispatchEvent(new MouseEvent(${JSON.stringify(event)}, { bubbles: true, cancelable: true }))`;
+
+const MENU = `document.querySelector('[role="menu"]')`;
+const DIALOG = `document.querySelector("dialog")`;
+
+async function menuOf(one, title) {
+  await app.evaluate(one, inRow(title, "contextmenu"));
+  await until("the menu", () => app.evaluate(one, `!!${MENU}`));
+  return app.evaluate(one, `[...${MENU}.querySelectorAll("button")].map((b) => b.textContent.trim() + (b.disabled ? " (off)" : ""))`);
+}
+
+async function confirmDeletion(one, title) {
+  await menuOf(one, title);
+  await click(one, "Delete session…", MENU);
+  await until("the question", () => app.evaluate(one, `!!${DIALOG}`));
+  const text = await app.evaluate(one, `${DIALOG}.textContent`);
+  check(text.includes("Recycle Bin") && text.includes(".jsonl"), text);
+  check(await app.evaluate(one, `document.activeElement.textContent.trim() === "Cancel"`), "Cancel is not focused");
+  return text;
+}
+
+/** The test build moves to the folder of `DOGEAR_E2E_BIN` what would go to the Recycle Bin. */
+async function deleting(dir) {
+  const folder = claudeSetup(dir);
+  const bin = join(dir, "recycled");
+  mkdirSync(bin);
+  fixture(folder, 1, 1, "old one");
+  fixture(folder, 2, 2, "held one");
+  fixture(folder, 3, 3, "busy elsewhere");
+  const history = join(folder.claude, "history.jsonl");
+  writeFileSync(history, "{}\n");
+  const companion = join(folder.claude, "file-history", id(1));
+  mkdirSync(companion, { recursive: true });
+  writeFileSync(join(companion, "a@v1"), "x");
+  mkdirSync(join(folder.claude, "sessions"), { recursive: true });
+  // This process stands for a Claude that runs outside the application.
+  writeFileSync(
+    join(folder.claude, "sessions", `${process.pid}.json`),
+    JSON.stringify({ pid: process.pid, sessionId: id(3), startedAt: Date.now() }),
+  );
+  let one = await startWith(folder, { DOGEAR_E2E_BIN: bin });
+  const project = await addProject(one, folder.work, 0);
+  await openPast(one);
+  await rows(one, ["busy elsewhere", "held one", "old one"]);
+
+  const elsewhere = await menuOf(one, "busy elsewhere");
+  check(elsewhere.at(-1) === "Delete session… (off)", elsewhere.join(", "));
+  check(!elsewhere.includes("Go to its tab"), "a tab for a session that has none");
+  await app.evaluate(one, `window.__copied = []; navigator.clipboard.writeText = async (text) => { __copied.push(text); }; 0`);
+  await click(one, "Copy session ID", MENU);
+  check((await app.evaluate(one, `__copied.join()`)) === id(3), "the id was not copied");
+
+  const count = starts(folder).length;
+  await openRow(one, "held one");
+  await until("the tab", async () => (await projectOf(one)).tabs.length === 1);
+  const tab = (await projectOf(one)).activeTabId;
+  await nextStart(folder, tab, count);
+  await app.sees(one, /claude> /, 30_000);
+  const running = await menuOf(one, "held one");
+  check(running.includes("Go to its tab") && running.at(-1) === "Delete session… (off)", running.join(", "));
+  await app.evaluate(one, `${MENU}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+
+  await confirmDeletion(one, "old one");
+  await click(one, "Delete session", DIALOG);
+  await rows(one, ["busy elsewhere", "held one"]);
+  check(existsSync(join(bin, `${id(1)}.jsonl`)) && existsSync(join(bin, id(1))), "not moved to the bin");
+  check(!existsSync(companion) && existsSync(history), "the wrong files");
+
+  // A tab that only holds the session does not keep it.
+  // Gone without a word, so the tab keeps its session.
+  await app.type(one, "!die");
+  await until("Claude to be gone", async () => (await menuOf(one, "held one")).at(-1) === "Delete session…", 30_000);
+  await app.evaluate(one, `${MENU}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  const text = await confirmDeletion(one, "held one");
+  check(text.includes("A tab still holds it"), text);
+  await click(one, "Delete session", DIALOG);
+  await rows(one, ["busy elsewhere"]);
+
+  const after = starts(folder).length;
+  one = await restart(one, folder);
+  await app.running(one, [tab]);
+  const fresh = await nextStart(folder, tab, after);
+  check(!fresh.args.includes("--resume"), fresh.args.join(" "));
+  await until("the notice", async () => (await notices(one)).some((n) => n.code === "session_missing"), 30_000);
+  check(app.project((await app.ui(one)).snapshot, project.name).tabs.length === 1, "the tab is gone");
+  await quit(one);
+}
+
 export default [
+  ["past sessions are deleted from their menu, with what keeps them", deleting],
   ["a Claude typed by hand, then Past sessions lists, opens and remembers", byHandAndPast],
   ["a profile added through the form is used and survives a restart", addedProfile],
 ];

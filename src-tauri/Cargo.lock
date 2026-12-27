@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "dogear"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dogear-claude",
  "dogear-core",
@@ -751,6 +751,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.61.2",
  "windows-version",
@@ -758,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-claude"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dogear-core",
  "serde",
@@ -769,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -780,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-pty"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dogear-core",
  "portable-pty",

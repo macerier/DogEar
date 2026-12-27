@@ -1,6 +1,6 @@
 [package]
 name = "dogear-claude"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "The Claude Code side of DogEar: its plugin, the hook it installs and the reading of transcripts."
 license.workspace = true

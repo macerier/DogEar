@@ -83,6 +83,10 @@ export function handleKey(
         copy(selection);
         session!.view.clearSelection(); // the next Ctrl+C interrupts
         swallow();
+      } else if (session?.view.blankSelection()) {
+        // Nothing to put on the clipboard, and not meant as an interrupt either.
+        session.view.clearSelection();
+        swallow();
       } else if (shortcut.type === "copy") swallow();
       return;
     }

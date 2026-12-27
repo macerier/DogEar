@@ -11,10 +11,10 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 - A project is any folder. Each project has its own terminal tabs, which keep running while you look at another project.
 - When you start the app again, the projects, tabs, groups and window come back. A Claude Code tab resumes the exact session it was in.
 - Each tab starts from a launch profile, which is a shell or any command. A script or alias of your own that starts Claude Code works too, as long as it passes its arguments on.
-- Every Claude tab shows whether Claude is working, waits for your next message or needs an answer. Groups and projects count the sessions that work or wait, and the taskbar icon shows how many wait for you.
+- Every Claude tab shows whether Claude is working, waits for your next message or needs an answer. Groups and projects count the sessions that work or wait, and the taskbar icon shows how many wait for you that you have not looked at yet.
 - The Sessions view lists the Claude sessions of all projects and closes the ones you no longer need.
 - Tabs can be put in named groups with a colour. The sidebar shows projects, groups and tabs as a tree.
-- Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab.
+- Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab. Ones you no longer need can be sent to the Recycle Bin.
 - Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
 - The font, colour scheme and cursor can be imported from Windows Terminal.
 
@@ -40,8 +40,8 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.1.0_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
-- `DogEar_0.1.0_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.1.1_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
+- `DogEar_0.1.1_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 
@@ -86,7 +86,7 @@ Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session record
 
 **The saved terminal text is not encrypted.** It holds whatever the terminal showed, which may include tokens or passwords. It covers shell tabs and other tabs whose profile does not start Claude, including a `claude` you typed in one by hand. Closing a tab deletes its text. In Settings, "Clear saved terminal history" deletes all of it. To turn the feature off, untick "Keep the text of tabs that do not run Claude between restarts" and save.
 
-Uninstalling leaves `%APPDATA%\DogEar` in place, even if you tick "Delete the application data" in the uninstaller. Delete the folder yourself to remove everything. If you turned on tracking of sessions started by hand, turn it off before you uninstall.
+Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings and saved terminal history. The checkbox in the uninstaller deletes only the data of the app's window. Delete the folder yourself to remove everything. If you turned on tracking of sessions started by hand, turn it off before you uninstall.
 
 ## Shortcuts
 

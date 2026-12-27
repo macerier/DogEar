@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Action, [long]$Id = 0, [string]$Arg = "")
 $ErrorActionPreference = "Stop"
 # Compiling takes a second, so only the actions on windows pay for it.
-if ($Action -in "windows", "close", "minimize", "maximize", "restore", "endsession", "sizes", "smallest") { Add-Type -TypeDefinition @'
+if ($Action -in "windows", "close", "minimize", "maximize", "restore", "endsession", "sizes", "smallest", "minimize-quietly", "restore-quietly") { Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -79,6 +79,9 @@ $result = switch ($Action) {
   "minimize" { [Win]::ShowWindowAsync([IntPtr]$Id, 6) }
   "maximize" { [Win]::ShowWindowAsync([IntPtr]$Id, 3) }
   "restore" { [Win]::ShowWindowAsync([IntPtr]$Id, 9) }
+  # The same without activating a window, this one or the next.
+  "minimize-quietly" { [Win]::ShowWindowAsync([IntPtr]$Id, 7) }
+  "restore-quietly" { [Win]::ShowWindowAsync([IntPtr]$Id, 4) }
   # $Arg is a list of WIDTHxHEIGHT, applied one after another; the window is not moved or activated.
   "sizes" {
     foreach ($size in $Arg -split ";") {

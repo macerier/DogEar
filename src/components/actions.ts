@@ -1,7 +1,9 @@
 // The menus of a tab, a group and a project, for the tree and the tab bar alike.
+import { get } from "svelte/store";
 import type { Group, Profile, Project, Tab } from "../lib/contract";
 import type { AppController } from "../lib/state/controller";
 import { PALETTE, stepGroupMove, stepTabMove } from "../lib/state/groups";
+import { conditions } from "../lib/state/status";
 import { openMenu, type MenuItem } from "./menu";
 
 /** What depends on the view the menu was opened in. */
@@ -58,6 +60,10 @@ export function tabItems(view: View, project: Project, tab: Tab): MenuItem[] {
         then(app, app.move({ type: "tab", id: tab.id, groupId: null, beforeTabId }));
       },
     });
+  }
+  const state = get(app.state);
+  if (conditions([tab], state.settings?.profiles ?? [], state, Date.now())[tab.id].seen) {
+    items.push({ label: "Mark as unread", separated: true, run: () => void app.markUnread(tab.id) });
   }
   const [back, forth] = words[axis];
   items.push({ ...step(-1, back), separated: true }, step(1, forth));

@@ -5,9 +5,9 @@ import { copiedText, type SelectionEdges } from "./selection";
 const whole: SelectionEdges = { column: 0, textBefore: false, textAfter: false };
 const rows = (...lines: string[]) => lines.join("\r\n");
 const trimmed = (text: string, edges: Partial<SelectionEdges> = {}) =>
-  copiedText(text, { ...whole, ...edges }, { trimIndent: true });
+  copiedText(text, { ...whole, ...edges }, { trimIndent: true, clean: false });
 const literal = (text: string, edges: Partial<SelectionEdges> = {}) =>
-  copiedText(text, { ...whole, ...edges }, { trimIndent: false });
+  copiedText(text, { ...whole, ...edges }, { trimIndent: false, clean: false });
 
 describe("the indentation of a copied selection", () => {
   it("goes from a command in Claude's answer", () => {
@@ -69,4 +69,41 @@ describe("spaces at the end of a copied row", () => {
 it("copies nothing from nothing", () => {
   expect(trimmed("")).toBe("");
   expect(trimmed("    ")).toBe("");
+});
+
+describe("cleaned text", () => {
+  const cleaned = (text: string, edges: Partial<SelectionEdges> = {}) =>
+    copiedText(text, { ...whole, ...edges }, { trimIndent: false, clean: true });
+
+  it("loses the spaces at both ends of a single row", () => {
+    expect(cleaned("  ! command")).toBe("! command");
+    expect(cleaned("  ! command   ", { textAfter: true })).toBe("! command");
+    expect(cleaned(" status", { column: 7, textBefore: true })).toBe("status");
+    expect(cleaned("\u200b \u00a0! command")).toBe("! command");
+  });
+
+  it("loses the blank rows around the selection, not those inside", () => {
+    expect(cleaned(rows("", "  ", "  a", "", "  b", "   ", ""))).toBe(rows("a", "", "b"));
+    expect(cleaned(rows("", "    one", "  "))).toBe("one");
+  });
+
+  it("loses the indentation the rows share, in any tab", () => {
+    expect(cleaned(rows("    if x:  ", "        run()"))).toBe(rows("if x:", "    run()"));
+    expect(cleaned(rows("      deep", "  shallow"))).toBe(rows("    deep", "shallow"));
+  });
+
+  it("counts the first row from the column where it starts", () => {
+    expect(cleaned(rows("def f():", "      run()"), { column: 2 })).toBe(rows("def f():", "    run()"));
+    expect(cleaned(rows("apply", "  F:/a"), { column: 8, textBefore: true })).toBe(rows("apply", "F:/a"));
+  });
+
+  it("is empty when only blank space was selected", () => {
+    expect(cleaned("    ", { textAfter: true })).toBe("");
+    expect(cleaned(rows(" ", "\u00a0", ""))).toBe("");
+  });
+
+  it("is left alone with cleaning off", () => {
+    const text = rows("", "\u200b  a\u00a0 ", "");
+    expect(literal(text)).toBe(rows("", "\u200b  a\u00a0", ""));
+  });
 });

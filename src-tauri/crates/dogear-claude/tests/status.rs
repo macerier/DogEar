@@ -527,6 +527,35 @@ fn clear_compact_exit_and_resume() {
     assert_eq!(tab.since(), None);
 }
 
+/// A message from another session, taken into the turn after its last tool: the hook
+/// tells it with the turn's own prompt id, just after the batch.
+#[test]
+fn a_message_taken_late_into_a_turn_that_leaves_subagents() {
+    let mut tab = Tab::started();
+    tab.prompt("1")
+        .hook("PostToolUse", r#","tool_name":"Agent""#);
+    tab.agent("SubagentStart", "a1");
+    tab.hook("PostToolBatch", "").stop(&["a1"]);
+    tab.is(Working, false, true);
+    tab.prompt("2")
+        .hook("PostToolUse", r#","tool_name":"Agent""#);
+    tab.agent("SubagentStart", "a2");
+    tab.hook("PostToolBatch", "").prompt("2");
+    let told = tab.now;
+    tab.stop(&["a1", "a2"]).working();
+
+    let doubt = tab.machine.doubt().unwrap();
+    assert_eq!((doubt.queued, doubt.end), ((told, told), tab.now));
+    tab.agent("PostToolUse", "a1").agent("PostToolBatch", "a2");
+    tab.machine.settle(&doubt);
+    tab.is(Working, false, true);
+    assert_eq!(tab.since(), Some(doubt.end));
+
+    // One ends and wakes the session, the other goes on.
+    tab.agent("SubagentStop", "a1").prompt("3").working();
+    tab.stop(&["a2"]).is(Working, false, true);
+}
+
 #[test]
 fn events_of_another_session_are_ignored() {
     let mut tab = Tab::started();

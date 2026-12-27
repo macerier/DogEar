@@ -11,6 +11,8 @@ mod geometry;
 mod history;
 mod instance;
 mod links;
+mod recycle;
+mod session_delete;
 mod sessions;
 mod state;
 mod tracker;
@@ -80,6 +82,7 @@ pub fn run() {
             commands::tab_close,
             commands::tab_activate,
             commands::tab_rename,
+            commands::tab_seen,
             commands::tab_move,
             commands::tabs_close,
             commands::group_create,
@@ -110,6 +113,9 @@ pub fn run() {
             claude_commands::hook_apply,
             claude_commands::sessions_list,
             claude_commands::session_open,
+            session_delete::sessions_delete_plan,
+            session_delete::sessions_delete,
+            session_delete::session_reveal,
         ])
         .on_window_event(window::on_event)
         .setup(move |app| {

@@ -9,7 +9,7 @@ repository = "https://github.com/macerier/DogEar"
 
 [package]
 name = "dogear"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A terminal workspace for Windows. Tabs are grouped by project, and Claude Code sessions come back after a restart."
 license.workspace = true
@@ -51,5 +51,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 # The versions the webview of Tauri uses.
 webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 windows-core = "0.62"
 windows-version = "0.1"

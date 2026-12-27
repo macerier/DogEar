@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AppController } from "../lib/state/controller";
+  import { exactDate } from "../lib/state/pastSessions";
   import { kindOf } from "../lib/state/sessions";
 
   let { app }: { app: AppController } = $props();
@@ -14,7 +15,21 @@
     closeApp: { title: "Close DogEar?", confirm: "Close" },
     paste: { title: "Paste multiple lines?", confirm: "Paste" },
     deleteProfile: { title: "Delete this profile?", confirm: "Delete profile" },
+    deleteSessions: { title: "Delete this session?", confirm: "Delete session" },
   };
+
+  const plans = $derived(dialog?.type === "deleteSessions" ? dialog.plans : []);
+  const going = $derived(plans.filter((p) => !p.blocked));
+  const skipped = $derived(plans.filter((p) => p.blocked));
+  const deleting = $derived(
+    !going.length
+      ? { title: "Nothing to delete", confirm: "" }
+      : going.length === 1
+        ? texts.deleteSessions
+        : { title: `Delete ${going.length} sessions?`, confirm: `Delete ${going.length} sessions` },
+  );
+  const sizeText = (bytes: number) =>
+    bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
   // Modal: the rest of the window is inert, and Escape raises `cancel`.
   function show(element: HTMLDialogElement) {
@@ -45,7 +60,9 @@
       <h1 id="dialog-title">
         {dialog.type === "closeSessions" && dialog.items.length === 1
           ? "Close this session?"
-          : texts[dialog.type].title}
+          : dialog.type === "deleteSessions"
+            ? deleting.title
+            : texts[dialog.type].title}
       </h1>
       {#if dialog.type === "closeSessions"}
         {const busy = $derived(dialog.items.filter((i) => kindOf(i.indicator) !== "rests").length)}
@@ -71,6 +88,39 @@
           </p>
         {/if}
         <p class="dim">The conversations stay in Past sessions.</p>
+      {:else if dialog.type === "deleteSessions"}
+        {#if going.length}
+          <p>
+            {going.length === 1 ? "The transcript and the other files of this session" : "The transcripts and the other files of these sessions"}
+            go to the Recycle Bin ({sizeText(going.reduce((sum, p) => sum + p.size, 0))}).
+          </p>
+          <!-- The keyboard can scroll it. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <ul class="doomed" tabindex="0" aria-label="Sessions to delete">
+            {#each going as plan (plan.id)}
+              <li>
+                <strong>{plan.title ?? "Untitled session"}</strong>
+                <span class="dim">{exactDate(plan.lastActivity)}</span>
+                <small>{plan.transcript}</small>
+                {#if plan.heldByTab}
+                  <small class="warning">A tab still holds it. At its next start that tab will say the session was not found and start a new one.</small>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if skipped.length}
+          <p>{going.length ? "Left as they are:" : ""}</p>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <ul class="doomed" tabindex="0" aria-label="Sessions left as they are">
+            {#each skipped as plan (plan.id)}
+              <li>
+                <strong>{plan.title ?? "Untitled session"}</strong>
+                <small>{plan.blocked}</small>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       {:else if dialog.type === "paste"}
         <p>
           {dialog.lines === 1 ? "1 line, ending with Enter" : `${dialog.lines} lines`}. The shell may run
@@ -113,15 +163,21 @@
       {/if}
       <footer>
         <!-- Enter cancels: nothing is killed or run by a reflex. -->
-        <button data-default onclick={() => app.cancelDialog()}>Cancel</button>
+        <button data-default onclick={() => app.cancelDialog()}
+          >{dialog.type === "deleteSessions" && !going.length ? "Close" : "Cancel"}</button
+        >
+        {#if dialog.type !== "deleteSessions" || going.length}
         <button
           class="primary"
           aria-keyshortcuts={dialog.type === "paste" ? "Alt+P" : undefined}
           onclick={() => void app.confirmDialog()}
           >{dialog.type === "closeSessions"
             ? `Close ${dialog.items.length} ${dialog.items.length === 1 ? "session" : "sessions"}`
-            : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
+            : dialog.type === "deleteSessions"
+              ? deleting.confirm
+              : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
         >
+        {/if}
       </footer>
     </dialog>
   {/key}
@@ -158,6 +214,25 @@
     max-height: 200px;
     padding-left: 18px;
     overflow: auto;
+  }
+  .doomed {
+    max-height: 40vh;
+    padding: 0;
+    list-style: none;
+    border-block: 1px solid var(--line);
+  }
+  .doomed li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 10px;
+    padding: 4px 0;
+  }
+  .doomed small {
+    flex-basis: 100%;
+  }
+  .doomed small.warning {
+    color: var(--warn);
   }
   .sessions {
     max-height: 50vh;

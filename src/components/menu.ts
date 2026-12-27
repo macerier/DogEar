@@ -6,6 +6,8 @@ export interface MenuItem {
   /** Null keeps the place of a swatch, so that the labels line up. */
   color?: string | null;
   disabled?: boolean;
+  /** A line under the item, such as why it is disabled. */
+  note?: string;
   /** Draws a line above the item. */
   separated?: boolean;
   /** A row of colours under the label instead of one action. */

@@ -5,6 +5,7 @@ import type {
   Bootstrap,
   BusyTab,
   CloseRequested,
+  DeletePlan,
   ColorScheme,
   Group,
   GroupPatch,
@@ -21,6 +22,7 @@ import type {
   PtyRef,
   Settings,
   StartKind,
+  Seen,
   Snapshot,
   Tab,
   TabStatus,
@@ -92,6 +94,7 @@ export function makeSettings(extra: Partial<Settings> = {}): Settings {
     customSchemes: [],
     cursorShape: "block",
     copyOnSelect: false,
+    cleanCopiedText: true,
     trimClaudeIndent: true,
     appearanceImported: true,
     confirmMultilinePaste: true,
@@ -211,6 +214,10 @@ export class FakeBackend implements Backend {
   importPreview: AppearanceImport | null = null;
   /** By project id. */
   sessions: Record<string, PastSession[]> = {};
+  /** By session id: what a plan to delete it says besides the usual. */
+  deletePlans: Record<string, Partial<DeletePlan>> = {};
+  /** By session id: why deleting it fails. */
+  deleteErrors: Record<string, string> = {};
   private hookFile = 1;
   private settingsHandlers: ((settings: Settings) => void)[] = [];
   /** What `settings.json` holds after someone else changed it. */
@@ -324,6 +331,10 @@ export class FakeBackend implements Backend {
   tabActivate(id: string) {
     return this.mutate("tabActivate", [id], () => (this.find(id).project.activeTabId = id));
   }
+  tabSeen(id: string, seen: Seen | null) {
+    return this.mutate("tabSeen", [id, seen], () => (this.find(id).tab.seen = seen));
+  }
+
   tabRename(id: string, title: string | null) {
     return this.mutate("tabRename", [id, title], () => (this.find(id).tab.title = title));
   }
@@ -538,6 +549,35 @@ export class FakeBackend implements Backend {
       tabId: tabs.find((t) => t.claudeSessionId === s.id)?.id ?? null,
     }));
   }
+  async sessionsDeletePlan(ids: string[]) {
+    this.call("sessionsDeletePlan", ids);
+    const listed = Object.values(this.sessions).flat();
+    return ids.map((id) => {
+      const session = listed.find((s) => s.id === id);
+      return {
+        id,
+        title: session?.title ?? null,
+        lastActivity: session?.lastActivity ?? null,
+        transcript: `C:\\Users\\you\\.claude\\projects\\demo\\${id}.jsonl`,
+        others: [],
+        size: 2048,
+        blocked: null,
+        tabId: null,
+        heldByTab: false,
+        ...this.deletePlans[id],
+      };
+    });
+  }
+  async sessionsDelete(ids: string[]) {
+    this.call("sessionsDelete", ids);
+    for (const [project, list] of Object.entries(this.sessions)) {
+      this.sessions[project] = list.filter((s) => !ids.includes(s.id) || s.id in this.deleteErrors);
+    }
+    return ids.map((id) => ({ id, error: this.deleteErrors[id] ?? null }));
+  }
+  async sessionReveal(id: string) {
+    this.call("sessionReveal", id);
+  }
   sessionOpen(projectId: string, profileId: string, sessionId: string) {
     return this.mutate("sessionOpen", [projectId, profileId, sessionId], (s) => {
       for (const project of s.projects) {
@@ -590,6 +630,14 @@ export class FakeBackend implements Backend {
   }
   async windowBadge(waiting: number, asking: boolean) {
     this.call("windowBadge", waiting, asking);
+  }
+  private minimisedHandlers: ((minimised: boolean) => void)[] = [];
+  async onMinimised(handler: (minimised: boolean) => void) {
+    this.minimisedHandlers.push(handler);
+    return () => {};
+  }
+  emitMinimised(minimised: boolean) {
+    for (const handler of this.minimisedHandlers) handler(minimised);
   }
   async onTabStatus(handler: (status: TabStatus) => void) {
     this.statusHandlers.push(handler);

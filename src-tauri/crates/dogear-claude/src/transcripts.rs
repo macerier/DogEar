@@ -261,10 +261,12 @@ struct QueueLine {
 }
 
 /// Whether the transcript shows that the turn which ended at `end` left nothing to run:
-/// the messages sent at `queued` (first and last) went into Claude Code's queue and
-/// all of it was taken out before the end. The format is not documented, so `false`
-/// stands for everything else too: a line not written yet, one not understood, times
-/// too close to tell. Only the end of the file is read and nothing of it is kept.
+/// the messages told at `queued` (first and last) went through Claude Code's queue and
+/// all of it was taken out before the end. The hook tells a typed message when it is
+/// put in, one from another session or an agent when the turn takes it out. The format
+/// is not documented, so `false` stands for everything else too: a line not written yet,
+/// one not understood, times too close to tell. Only the end of the file is read and
+/// nothing of it is kept.
 pub fn queue_was_empty(path: &Path, queued: (u64, u64), end: u64, interrupted: bool) -> bool {
     let tail = File::open(path).and_then(|mut file| {
         let size = file.metadata()?.len();
@@ -299,12 +301,13 @@ pub fn queue_was_empty(path: &Path, queued: (u64, u64), end: u64, interrupted: b
         match kind {
             Some("queue-operation") => {
                 let Some(at) = at else { return false };
-                match text(&line.operation) {
-                    Some("enqueue") => {
-                        waiting += 1;
-                        first |= at.abs_diff(queued.0) <= SAME_MS;
-                        last |= at.abs_diff(queued.1) <= SAME_MS;
-                    }
+                let operation = text(&line.operation);
+                if matches!(operation, Some("enqueue" | "remove")) {
+                    first |= at.abs_diff(queued.0) <= SAME_MS;
+                    last |= at.abs_diff(queued.1) <= SAME_MS;
+                }
+                match operation {
+                    Some("enqueue") => waiting += 1,
                     // One line for each message.
                     Some("dequeue" | "remove" | "popAll") if at + TAKEN_BEFORE_MS <= end => {
                         waiting = waiting.saturating_sub(1);
@@ -419,6 +422,14 @@ fn scan(file: &mut (impl Read + Seek), size: u64) -> io::Result<Scan> {
         }
     }
     Ok(found)
+}
+
+/// The title and the last activity of one transcript, read like the list reads them.
+pub fn summary(path: &Path) -> Option<(Option<String>, Option<String>)> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let found = scan(&mut file, size).ok()?;
+    Some((found.title(), found.timestamp.clone()))
 }
 
 /// What was read before, by path, size and modification time.

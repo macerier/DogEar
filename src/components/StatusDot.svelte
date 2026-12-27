@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Indicator } from "../lib/state/status";
 
-  // Each state has a shape of its own besides its colour, and nothing here moves.
+  // Each state has a shape of its own besides its colour. Only the rings of work move.
   let { indicator, text }: { indicator: Indicator; text: string } = $props();
 </script>
 
@@ -12,6 +12,9 @@
       <path class="cut" d="M5 2.4h2l-.3 4.6H5.3zM6 8.1a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3z" />
     {:else if indicator === "waiting"}
       <circle class="fill" cx="6" cy="6" r="4.5" />
+    {:else if indicator === "seen"}
+      <circle class="stroke" cx="6" cy="6" r="3.7" />
+      <path class="fill" d="M6 2.3a3.7 3.7 0 0 0 0 7.4z" />
     {:else if indicator === "idle"}
       <circle class="fill" cx="6" cy="6" r="3" />
     {:else if indicator === "working"}
@@ -70,6 +73,9 @@
   .waiting {
     color: var(--waiting);
   }
+  .seen {
+    color: color-mix(in srgb, var(--waiting) 70%, var(--panel));
+  }
   .idle {
     color: color-mix(in srgb, var(--waiting) 55%, var(--panel));
   }
@@ -83,5 +89,18 @@
   }
   .failed {
     color: var(--error);
+  }
+
+  /* A turning arc in place of the ring. Without motion, or minimised, the ring above stands. */
+  @media (prefers-reduced-motion: no-preference) {
+    :global(:root:not([data-minimised])) .working {
+      background: url("../assets/ring-working.png") center / 100% 100%;
+    }
+    :global(:root:not([data-minimised])) .background {
+      background: url("../assets/ring-background.png") center / 100% 100%;
+    }
+    :global(:root:not([data-minimised])) :is(.working, .background) .stroke {
+      visibility: hidden;
+    }
   }
 </style>

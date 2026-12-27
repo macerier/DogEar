@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use common::*;
-use dogear_core::model::{Project, State, Tab, STATE_VERSION};
+use dogear_core::model::{Project, Seen, State, Tab, STATE_VERSION};
 use dogear_core::{load_state, load_state_with, LoadOptions, LoadOutcome, LoadedState};
 use uuid::Uuid;
 
@@ -253,5 +253,35 @@ fn an_object_without_projects_but_with_other_content_is_not_an_empty_state() {
         let (_dir, loaded) = load(content);
         assert_eq!(loaded.outcome, LoadOutcome::Ok);
         assert!(loaded.notices.is_empty());
+    }
+}
+
+#[test]
+fn the_seen_mark_is_read_leniently() {
+    let mut state = sample();
+    state.projects[0].tabs[0].seen = Some(Seen {
+        session_id: Some("abc".into()),
+        at: 7,
+    });
+    let json = serde_json::to_value(&state).unwrap();
+    let (_dir, loaded) = load(json.to_string().as_bytes());
+    assert_eq!(loaded.state, state);
+
+    // As 0.1.0 wrote it, then with something else in its place, and with a field of later on.
+    for seen in [
+        None,
+        Some(serde_json::json!(5)),
+        Some(serde_json::json!({})),
+    ] {
+        let mut json = json.clone();
+        let tab = json["projects"][0]["tabs"][0].as_object_mut().unwrap();
+        tab.remove("seen");
+        tab.insert("unknownField".into(), true.into());
+        if let Some(seen) = seen {
+            tab.insert("seen".into(), seen);
+        }
+        let (_dir, loaded) = load(json.to_string().as_bytes());
+        assert_eq!(loaded.outcome, LoadOutcome::Ok);
+        assert_eq!(loaded.state.projects[0].tabs[0].seen, None);
     }
 }

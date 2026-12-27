@@ -112,6 +112,13 @@ export const running = (app, ids) =>
     return ids.every((id) => runtime[id]?.status === "running");
   });
 
+/**
+ * What the page hears when the window gets or loses the focus. A window outside the screen has no
+ * focus of its own to lose, so the events are sent by hand.
+ */
+export const windowFocus = (app, focused) =>
+  evaluate(app, `void window.dispatchEvent(new Event("${focused ? "focus" : "blur"}"))`);
+
 /** The text of the terminal on screen, scrollback included. */
 export const screen = (app) =>
   evaluate(

@@ -59,4 +59,6 @@ npm run e2e -- "F6"
 
 `src/` is the interface, in Svelte 5 and TypeScript. `src-tauri/src` is the Tauri application. The three crates in `src-tauri/crates` do not depend on Tauri: `dogear-core` handles saved state, `dogear-pty` the terminals, and `dogear-claude` the plugin and its hook, Claude's settings file and the transcripts.
 
+The turning rings in `src/assets` are drawn by `node scripts/working-mark.mjs`.
+
 After a change to the dependencies, run `node scripts/third-party-notices.mjs` and commit the new `THIRD-PARTY-NOTICES.md`.

@@ -86,6 +86,23 @@ pub struct Tab {
     /// The transcript of the session has been seen at least once.
     pub had_conversation: bool,
     pub group_id: Option<Uuid>,
+    /// Written by the page. One it cannot read counts as not there.
+    #[serde(deserialize_with = "seen_or_none")]
+    pub seen: Option<Seen>,
+}
+
+/// The last time the user saw what the Claude session of a tab waits with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    pub session_id: Option<String>,
+    /// Unix milliseconds.
+    pub at: u64,
+}
+
+fn seen_or_none<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Seen>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl Default for Tab {
@@ -99,6 +116,7 @@ impl Default for Tab {
             session_title: None,
             had_conversation: false,
             group_id: None,
+            seen: None,
         }
     }
 }
@@ -184,6 +202,8 @@ pub struct Settings {
     /// One of [`CURSOR_SHAPES`].
     pub cursor_shape: String,
     pub copy_on_select: bool,
+    /// Copied terminal text loses invisible characters, outer blank space and shared indentation.
+    pub clean_copied_text: bool,
     /// Claude prints its answers indented; what is copied from them loses that margin.
     pub trim_claude_indent: bool,
     /// The import from Windows Terminal at the first start was done or tried.
@@ -212,6 +232,7 @@ impl Default for Settings {
             custom_schemes: Vec::new(),
             cursor_shape: "block".into(),
             copy_on_select: false,
+            clean_copied_text: true,
             trim_claude_indent: true,
             appearance_imported: false,
             confirm_multiline_paste: true,

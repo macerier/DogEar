@@ -7,10 +7,12 @@ import type {
   Backend,
   BusyTab,
   CloseRequested,
+  DeletePlan,
   ColorScheme,
   Notice as BackendNotice,
   NoticeCleared,
   PtyExit,
+  Seen,
   Settings,
   Snapshot,
   TabStatus,
@@ -43,7 +45,8 @@ import {
 import { SettingsForms } from "./settingsForms";
 import { activeProject, activeTab, isNewer, profileOf, tabTitles } from "./snapshot";
 import { clock } from "./clock";
-import { countsOf, idleText, isDue } from "./status";
+import { Look } from "./seen";
+import { conditions, countsOf, idleText, isDue } from "./status";
 
 export const SIDEBAR_MIN = 160;
 export const SIDEBAR_MAX = 720;
@@ -71,7 +74,8 @@ export type Dialog =
   /** `hours` when they were picked by their idle time rather than by hand. */
   | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
   | { type: "paste"; lines: number; shown: string; hidden: number }
-  | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean };
+  | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean }
+  | { type: "deleteSessions"; plans: DeletePlan[] };
 
 /** A dialog that is shown or waits for its turn. */
 interface Question {
@@ -120,6 +124,10 @@ export interface AppState {
   busy: Record<string, string[]>;
   /** The projects unfolded in the tree; only the page knows. */
   openProjects: Record<string, boolean>;
+  /** The window has the focus. */
+  focused: boolean;
+  /** Marked since the page loaded; null: marked unread. */
+  seen: Record<string, Seen | null>;
 }
 
 export interface Environment {
@@ -158,7 +166,10 @@ export class AppController {
     statuses: {},
     busy: {},
     openProjects: {},
+    focused: false,
+    seen: {},
   });
+  private planningDelete = false;
   readonly past = new PastSessions((projectId) => this.backend.sessionsList(projectId));
   readonly settingsForms = new SettingsForms(
     () => this.current.settings!,
@@ -185,6 +196,7 @@ export class AppController {
   private polling = false;
   /** What the window was last told. */
   private badge = "";
+  private readonly look = new Look(() => this.patch({}));
 
   constructor(
     private backend: Backend,
@@ -195,8 +207,39 @@ export class AppController {
     return get(this.state);
   }
 
+  /** A change and what the user sees of it at once, so that no count shows it unseen first. */
   private patch(change: Partial<AppState>): void {
-    this.state.update((s) => ({ ...s, ...change }));
+    let marked: [string, Seen] | undefined;
+    this.state.update((s) => {
+      const next = { ...s, ...change };
+      marked = this.seenNow(next);
+      return marked ? { ...next, seen: { ...next.seen, [marked[0]]: marked[1] } } : next;
+    });
+    if (marked) void this.command(this.backend.tabSeen(...marked));
+  }
+
+  /** The tab in front of the user, when what it waits with has just been seen. */
+  private seenNow(state: AppState): [string, Seen] | undefined {
+    const covered = !state.focused || state.sessionsOpen || state.settingsOpen;
+    const tab = covered ? undefined : activeTab(activeProject(state.snapshot));
+    this.look.at(tab?.id ?? null);
+    if (!tab || !state.settings) return undefined;
+    const now = Date.now();
+    const { indicator, since, seen } = conditions([tab], state.settings.profiles, state, now)[tab.id];
+    const waits = ["attention", "waiting", "idle"].includes(indicator);
+    if (!waits || seen || !this.look.sees(since)) return undefined;
+    return [tab.id, { sessionId: tab.claudeSessionId, at: Math.max(now, since ?? 0) }];
+  }
+
+  setFocused(focused: boolean): void {
+    if (focused !== this.current.focused) this.patch({ focused });
+  }
+
+  /** Counted again, and left so until the user has been away from the tab and is back. */
+  async markUnread(tabId: string): Promise<void> {
+    this.look.unread(tabId);
+    this.patch({ seen: { ...this.current.seen, [tabId]: null } });
+    await this.command(this.backend.tabSeen(tabId, null));
   }
 
   async boot(): Promise<void> {
@@ -213,6 +256,8 @@ export class AppController {
       });
       await this.backend.onSettings((settings) => this.onSettings(settings));
       await this.backend.onTabStatus((status) => this.applyStatus(status));
+      // For the styles: what moves stands still.
+      await this.backend.onMinimised((minimised) => document.documentElement.toggleAttribute("data-minimised", minimised));
       await this.backend.onHistoryFlush(() => void this.flushHistory());
       const { snapshot, settings, windowsBuild, notices, statuses, builtinSchemes } =
         await this.backend.appBootstrap();
@@ -689,7 +734,7 @@ export class AppController {
     const { sessionsOpen, settingsOpen, dialog, snapshot } = this.current;
     if (sessionsOpen) return this.hideSessions();
     if (settingsOpen || dialog) return;
-    const due = this.sessions().filter((row) => isDue(row.indicator));
+    const due = this.sessions().filter(isDue);
     if (due.length === 1 && due[0].id !== activeTab(activeProject(snapshot))?.id) {
       await this.activateTab(due[0].id);
     } else this.showSessions(due.length ? "waiting" : "all");
@@ -976,6 +1021,55 @@ export class AppController {
       this.openingSession = false;
     }
     this.focusTerminal();
+  }
+
+  // Past sessions
+
+  /** What deleting them would do; undefined when that could not be asked. */
+  planDelete(ids: string[]): Promise<DeletePlan[] | undefined> {
+    return this.guard(this.backend.sessionsDeletePlan(ids));
+  }
+
+  /** Asks first; the sessions that may not be deleted are only named. */
+  async deleteSessions(ids: string[]): Promise<void> {
+    if (!ids.length || this.current.dialog || this.planningDelete) return;
+    this.planningDelete = true;
+    const plans = await this.planDelete(ids);
+    this.planningDelete = false;
+    if (!plans?.length || this.current.dialog) return;
+    const back = () => this.past.focusRow(this.rowOf(ids[0]));
+    this.ask({
+      dialog: { type: "deleteSessions", plans },
+      confirm: () => this.removeSessions(plans),
+      cancel: back,
+      relevant: () => true,
+    });
+  }
+
+  private rowOf(id: string): number {
+    return Math.max(0, get(this.past.state).sessions.findIndex((s) => s.id === id));
+  }
+
+  private async removeSessions(plans: DeletePlan[]): Promise<void> {
+    const going = plans.filter((p) => !p.blocked);
+    if (!going.length) return;
+    const row = Math.min(...going.map((p) => this.rowOf(p.id)));
+    const results = await this.guard(this.backend.sessionsDelete(going.map((p) => p.id)));
+    for (const { id, error } of results ?? []) {
+      const title = plans.find((p) => p.id === id)?.title ?? "Untitled session";
+      if (error) this.notify(`Could not delete "${title}": ${error}`);
+    }
+    this.past.clearSelection();
+    await this.past.load();
+    this.past.focusRow(Math.min(row, get(this.past.state).sessions.length - 1));
+  }
+
+  copyText(text: string): void {
+    void navigator.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`));
+  }
+
+  async revealSession(id: string): Promise<void> {
+    await this.guard(this.backend.sessionReveal(id));
   }
 
   // Copy and paste
