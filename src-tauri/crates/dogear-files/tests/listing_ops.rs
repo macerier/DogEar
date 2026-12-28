@@ -138,8 +138,11 @@ fn an_unreadable_folder_is_an_error() {
 #[test]
 fn create_makes_folders_and_never_replaces() {
     let dir = tempfile::tempdir().unwrap();
+    // The folder may be given by a short name (`RUNNER~1`); the answer is as written on disk.
+    let real = dir.path().canonicalize().unwrap();
+    let real = real.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
     let made = create(dir.path(), "a/b\\c.txt").unwrap();
-    assert_eq!(made, dir.path().join("a\\b\\c.txt").to_str().unwrap());
+    assert_eq!(made, format!("{real}\\a\\b\\c.txt"));
     assert_eq!(fs::read(&made).unwrap(), b"");
     fs::write(&made, "x").unwrap();
     assert!(create(dir.path(), "a/b/c.txt").is_err());
