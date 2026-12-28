@@ -1,11 +1,51 @@
 // The fake backend with enough content and a toy shell to look at the interface in a browser.
 import type { PtyRef } from "../contract";
-import { FakeBackend, makeProject, makeScheme, makeSettings, makeTab } from "./fakeBackend";
+import { FakeBackend, makeFileTab, makeGroup, makeProject, makeScheme, makeSettings, makeTab } from "./fakeBackend";
+import { FakeFiles, makeFormat } from "./fakeFiles";
 
-export function createDevBackend(): FakeBackend {
+const SITE = "C:\\work\\website";
+const INDEX = `${SITE}\\src\\index.ts`;
+const ROUTES = `${SITE}\\src\\routes\\index.ts`;
+const STYLES = `${SITE}\\src\\styles.css`;
+const README = `${SITE}\\README.md`;
+/** Ids of file tabs are UUIDs, as drafts require. */
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+/** A few invented files; the README is unsaved, the routes are unsaved and changed on disk. */
+function devFiles(): FakeFiles {
+  const files = new FakeFiles({
+    [INDEX]: 'import { routes } from "./routes";\n\nexport function start(port = 3000) {\n  console.log(`listening on ${port}`, routes);\n}\n',
+    [ROUTES]: 'export const routes = [\n  { path: "/", name: "home" },\n  { path: "/cart", name: "cart" },\n];\n',
+    [STYLES]: ".cart {\n  display: grid;\n  gap: 8px;\n}\n",
+    [README]: "# Website\n\nAn invented shop, for looking at the interface.\n",
+    "C:\\work\\api-server\\main.py": 'print("ready")\n',
+    "C:\\work\\notes\\todo.md": "- water the plants\n",
+  });
+  const draft = (tab: string, path: string, text: string, hash: string) =>
+    files.drafts.set(tab, { path, text, format: makeFormat(), base: { modified: 0, size: text.length, hash } });
+  void files.fileStamp(README).then((stamp) => {
+    draft(id(3), README, "# Website\n\nAn invented shop. Not saved yet.\n", stamp!.hash);
+  });
+  draft(id(2), ROUTES, 'export const routes = [\n  { path: "/", name: "start" },\n];\n', "stale");
+  return files;
+}
+
+export function createDevBackend(): { backend: FakeBackend; files: FakeFiles } {
+  const tabs = [
+    makeTab("a"),
+    makeTab("b", { profileId: "claude", groupId: "shop" }),
+    makeFileTab(id(1), INDEX, { groupId: "shop" }),
+    makeFileTab(id(2), ROUTES, { groupId: "shop" }),
+    makeFileTab(id(3), README),
+    makeTab("c"),
+    makeFileTab(id(4), STYLES),
+  ];
   const backend = new FakeBackend(
     [
-      makeProject("website", [makeTab("a"), makeTab("b", { profileId: "claude" }), makeTab("c")]),
+      makeProject("website", tabs, {
+        activeTabId: id(2),
+        groups: [makeGroup("shop", { name: "shop", color: "#5fae7a" })],
+      }),
       makeProject("api-server", [makeTab("d")]),
       makeProject("notes"),
       makeProject("old-archive", [], { missing: true }),
@@ -59,5 +99,7 @@ export function createDevBackend(): FakeBackend {
     else if (line === "fail") backend.emitExit(pty.tabId, 1);
     else out.send("\r\n> ");
   };
-  return backend;
+  // From the console: `__fake.emitClose({ busy: [] })` asks to close the window.
+  Object.assign(globalThis, { __fake: backend });
+  return { backend, files: devFiles() };
 }

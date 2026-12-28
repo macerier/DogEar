@@ -5,8 +5,11 @@ import { FakeBackend, makeProject, makeTab } from "../testing/fakeBackend";
 import { FakeView } from "../testing/fakeView";
 import { AppController } from "./controller";
 import { describeNotice } from "./notices";
+import { FakeFiles } from "../testing/fakeFiles";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+/** With nothing busy and nothing unsaved a close request asks nothing. */
+const running = [{ tabId: "a", processes: ["node"] }];
 
 async function setup(backend: FakeBackend) {
   const views = new Map<string, FakeView>();
@@ -14,7 +17,7 @@ async function setup(backend: FakeBackend) {
     const view = new FakeView(events, size);
     views.set(tabId, view);
     return view;
-  });
+  }, new FakeFiles());
   await app.boot();
   await flush();
   const state = () => get(app.state);
@@ -73,7 +76,7 @@ describe("a window that is maximised as it is shown", () => {
       const view = new FakeView(events, size);
       views.set(tabId, view);
       return view;
-    });
+    }, new FakeFiles());
     const ready = backend.appReady.bind(backend);
     backend.appReady = () => {
       beforeTheAnswer?.(app, views);
@@ -197,7 +200,7 @@ describe("closing", () => {
     expect(state().dialog?.type).toBe("closeApp");
     app.cancelDialog();
     expect(backend.calls.at(-1)![0]).toBe("closeCancel");
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     await app.confirmDialog();
     expect(backend.calls.at(-1)![0]).toBe("closeConfirm");
   });
@@ -226,7 +229,7 @@ describe("focus", () => {
 
   it("returns after a dialog is answered", async () => {
     const { app, backend, views } = await setup(two());
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     expect(await focusGained(views.get("a")!, () => app.cancelDialog())).toBe(true);
   });
 });
@@ -259,7 +262,7 @@ describe("dialogs", () => {
   it("puts closing the application first and brings the other one back", async () => {
     const { app, backend, state } = await setup(busy());
     await app.closeTab("a");
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     expect(state().dialog?.type).toBe("closeApp");
     expect(count(backend, "closeCancel")).toBe(0);
     app.cancelDialog();
@@ -274,7 +277,7 @@ describe("dialogs", () => {
     const backend = busy();
     const { app, state } = await setup(backend);
     const closing = app.closeTab("a");
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     await closing;
     expect(state().dialog?.type).toBe("closeApp");
     app.cancelDialog();
@@ -284,7 +287,7 @@ describe("dialogs", () => {
   it("asks nothing more once the application closes", async () => {
     const { app, backend, state } = await setup(busy());
     await app.closeTab("a");
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     await app.confirmDialog();
     expect(state().dialog).toBeNull();
     expect(count(backend, "tabClose")).toBe(0);
@@ -322,7 +325,7 @@ describe("copy", () => {
     const app = new AppController(new FakeBackend([makeProject("p1", tabs)]), (tabId, events, size, env) => {
       claudeTab.set(tabId, env.claudeTab);
       return new FakeView(events, size);
-    });
+    }, new FakeFiles());
     await app.boot();
     await flush();
     expect(tabs.map((t) => claudeTab.get(t.id)!())).toEqual([true, false, false]);
@@ -343,7 +346,7 @@ describe("paste", () => {
 
   it("pastes nothing while a dialog is open", async () => {
     const { backend, views } = await setup(two());
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: running });
     views.get("a")!.events.paste("x", false);
     expect(views.get("a")!.pasted).toEqual([]);
   });

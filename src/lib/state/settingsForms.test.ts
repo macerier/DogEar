@@ -6,11 +6,12 @@ import { FakeBackend, makeProject, makeScheme, makeSettings, makeTab } from "../
 import { FakeView } from "../testing/fakeView";
 import { AppController } from "./controller";
 import { appearanceFrom, importChanges, importedSettings, NEW_PROFILE } from "./settingsForms";
+import { FakeFiles } from "../testing/fakeFiles";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function setup(backend = new FakeBackend()) {
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   await flush();
   const forms = app.settingsForms;

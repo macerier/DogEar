@@ -92,7 +92,8 @@ function transcript({ claude }, cwd, id, title, hours) {
 const KEPT = ["id", "profileId", "cwd", "title", "claudeSessionId", "sessionTitle", "hadConversation"];
 const shape = (snapshot) => ({
   activeProjectId: snapshot.activeProjectId,
-  panels: snapshot.panels,
+  // An older state has no height for the file tree.
+  panels: { filesHeight: 220, ...snapshot.panels },
   projects: snapshot.projects.map((p) => ({
     id: p.id,
     name: p.name,
@@ -136,7 +137,7 @@ async function upgrade(dir) {
   const first = await snapshotOf(one);
   const old = shape({ ...built.state, projects: projects.map((p) => ({ ...p, groups: [] })) });
   check(JSON.stringify(shape(first)) === JSON.stringify(old), `something was lost: ${JSON.stringify(shape(first)).slice(0, 300)}`);
-  check(first.version === 2, `state version ${first.version}`);
+  check(first.version === 3, `state version ${first.version}`);
   untouched();
   const settings = (await app.ui(one)).settings;
   const { fontFamily, fontSize, fontWeight, colorScheme, cursorShape, copyOnSelect, appearanceImported } = settings;

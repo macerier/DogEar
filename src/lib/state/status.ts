@@ -119,7 +119,8 @@ export function conditions(tabs: Tab[], profiles: Profile[], sources: TabSources
   return Object.fromEntries(
     tabs.map((tab): [string, Condition] => [
       tab.id,
-      conditionOf(
+      // A file has no state; this counts nowhere.
+      tab.file ? { indicator: "off", text: "File", since: null } : conditionOf(
         {
           claude: profileOf(profiles, tab.profileId)?.kind === "claude",
           resumed: tab.hadConversation,

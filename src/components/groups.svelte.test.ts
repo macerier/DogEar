@@ -9,6 +9,7 @@ import { menu } from "./menu";
 import Menu from "./Menu.svelte";
 import TabBar from "./TabBar.svelte";
 import Tree from "./Tree.svelte";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const flush = async () => {
   for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
@@ -31,7 +32,7 @@ async function shown() {
     }),
     makeProject("api", [makeTab("d", { title: "delta" })]),
   ]);
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   for (const Component of [Tree, TabBar, Menu]) {
     mounted.push(mount(Component, { target: document.body, props: { app } }));

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::schemes::DEFAULT_SCHEME;
 
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
 pub const SETTINGS_VERSION: u32 = 3;
 pub const CURSOR_SHAPES: [&str; 3] = ["block", "bar", "underline"];
 pub const SHELL_PROFILE_ID: &str = "shell";
@@ -89,6 +89,34 @@ pub struct Tab {
     /// Written by the page. One it cannot read counts as not there.
     #[serde(deserialize_with = "seen_or_none")]
     pub seen: Option<Seen>,
+    /// Set for a tab that shows a file instead of a terminal. One that cannot be read
+    /// counts as not there.
+    #[serde(deserialize_with = "file_or_none")]
+    pub file: Option<FileTab>,
+}
+
+/// The file of a tab and where the user was in it. The positions count from 1; 0 is
+/// one that was not stored.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTab {
+    pub path: String,
+    #[serde(default, deserialize_with = "number_or_zero")]
+    pub line: u32,
+    #[serde(default, deserialize_with = "number_or_zero")]
+    pub column: u32,
+    #[serde(default, deserialize_with = "number_or_zero")]
+    pub top_line: u32,
+}
+
+fn file_or_none<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<FileTab>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn number_or_zero<'de, D: serde::Deserializer<'de>>(value: D) -> Result<u32, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// The last time the user saw what the Claude session of a tab waits with.
@@ -117,6 +145,7 @@ impl Default for Tab {
             had_conversation: false,
             group_id: None,
             seen: None,
+            file: None,
         }
     }
 }
@@ -172,6 +201,8 @@ pub struct Panels {
     pub sidebar_width: i64,
     pub bottom_visible: bool,
     pub bottom_height: i64,
+    /// Of the file tree in the sidebar.
+    pub files_height: i64,
 }
 
 impl Default for Panels {
@@ -180,6 +211,7 @@ impl Default for Panels {
             sidebar_width: 240,
             bottom_visible: false,
             bottom_height: 200,
+            files_height: 220,
         }
     }
 }
@@ -214,7 +246,15 @@ pub struct Settings {
     /// After this long a Claude session that waits for the next message is idle and no longer
     /// counted as waiting.
     pub idle_after_minutes: i64,
+    /// Ctrl+P opens the file box from a terminal too. Off, the program there gets the key.
+    #[serde(deserialize_with = "bool_or_true")]
+    pub ctrl_p_opens_files: bool,
     pub profiles: Vec<Profile>,
+}
+
+fn bool_or_true<'de, D: serde::Deserializer<'de>>(value: D) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(value.as_bool().unwrap_or(true))
 }
 
 impl Default for Settings {
@@ -238,6 +278,7 @@ impl Default for Settings {
             confirm_multiline_paste: true,
             save_terminal_history: true,
             idle_after_minutes: 60,
+            ctrl_p_opens_files: true,
             profiles: vec![Profile::shell(), Profile::claude()],
         }
     }
@@ -452,6 +493,24 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_p_opens_files_unless_the_file_says_false() {
+        let read = |json: &str| {
+            let settings: Settings = serde_json::from_str(json).unwrap();
+            settings.ctrl_p_opens_files
+        };
+        assert!(read("{}"));
+        assert!(!read(r#"{"ctrlPOpensFiles":false}"#));
+        for unreadable in ["null", "0", "\"false\""] {
+            assert!(
+                read(&format!(r#"{{"ctrlPOpensFiles":{unreadable}}}"#)),
+                "{unreadable}"
+            );
+        }
+        let written = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(written["ctrlPOpensFiles"], true);
+    }
 
     #[test]
     fn empty_settings_get_defaults() {

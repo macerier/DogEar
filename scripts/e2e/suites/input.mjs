@@ -266,9 +266,43 @@ async function copying(dir) {
   return "10 selections with the mouse, and a copied command pasted back";
 }
 
+/** "Ctrl+P opens files from terminals": off, the program has the key; Ctrl+Shift+P opens the box either way. */
+async function quickOpenSetting(dir) {
+  const one = await startOne(dir);
+  const program = await hexProgram(one, join(dir, "hex.txt"));
+  const box = () => app.evaluate(one, `!!document.querySelector("[role=combobox]")`);
+  const set = (on) => app.evaluate(one, `__dogear.saveSettings({ ...__ui().settings, ctrlPOpensFiles: ${on} })`);
+  const press = async (modifiers) => {
+    await app.evaluate(one, "__dogear.focusTerminal(); new Promise((r) => setTimeout(r, 50))");
+    await app.press(one, "p", "KeyP", 80, { modifiers });
+  };
+  const opens = async (name, modifiers) => {
+    await press(modifiers);
+    await until(`the box on ${name}`, box);
+    const got = await program.next(300, false);
+    check(got === "", `${name} also reached the program: ${got}`);
+    await app.press(one, "Escape", "Escape", 27);
+    await until("the box to close", async () => !(await box()));
+  };
+
+  await set(false);
+  await press(CTRL);
+  const got = await program.next();
+  check(got === hex("\x10"), `with the setting off the program got ${got || "nothing"} for Ctrl+P`);
+  check(!(await box()), "with the setting off Ctrl+P opened the box");
+  await opens("Ctrl+Shift+P", CTRL | SHIFT);
+
+  await set(true);
+  await opens("Ctrl+P", CTRL);
+  await program.end();
+  await gone(await app.quit(one));
+  return "off: Ctrl+P is the program's, Ctrl+Shift+P opens the box; on again: Ctrl+P opens it at once";
+}
+
 export default [
   ["URLs", links],
   ["paste", pasting],
   ["copying from Claude", copying],
   ["keys", keys],
+  ["Ctrl+P setting", quickOpenSetting],
 ];

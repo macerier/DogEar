@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nameOf } from "../lib/files/paths";
   import type { AppController } from "../lib/state/controller";
   import { exactDate } from "../lib/state/pastSessions";
   import { importRisks } from "../lib/state/profileForm";
@@ -20,10 +21,19 @@
     deleteSessions: { title: "Delete this session?", confirm: "Delete session" },
     exportProfiles: { title: "Export variables too?", confirm: "Leave them out" },
     importProfiles: { title: "Import these profiles?", confirm: "Import" },
+    deletePath: { title: "Delete this file?", confirm: "Delete" },
   };
 
   const importing = $derived(dialog?.type === "importProfiles" ? dialog.profiles : []);
   const added = $derived(`Add ${importing.length} ${importing.length === 1 ? "profile" : "profiles"}`);
+
+  /** The files with unsaved text that closing would touch. */
+  const unsaved = $derived(dialog && "files" in dialog ? (dialog.files ?? []) : []);
+  const closing = $derived(dialog?.type === "closeApp");
+  /** Deleted files whose text is only in their tab. */
+  const gone = $derived(dialog && "gone" in dialog ? (dialog.gone ?? []) : []);
+  /** Set when a text left unsaved may not be, or will not be, there at the next start. */
+  const keep = $derived(dialog?.type === "closeApp" ? dialog.keep : undefined);
 
   const plans = $derived(dialog?.type === "deleteSessions" ? dialog.plans : []);
   const going = $derived(plans.filter((p) => !p.blocked));
@@ -76,6 +86,10 @@
             ? deleting.title
             : dialog.type === "importProfiles" && !importing.length
               ? "Nothing to import"
+            : dialog.type === "deletePath" && dialog.kind === "dir"
+              ? "Delete this folder?"
+            : dialog.type === "closeTab" && unsaved.length
+              ? "Save your changes?"
               : texts[dialog.type].title}
       </h1>
       {#if dialog.type === "closeSessions"}
@@ -175,6 +189,20 @@
         {#if dialog.hidden}
           <p>{dialog.hidden} more {dialog.hidden === 1 ? "line is" : "lines are"} not shown.</p>
         {/if}
+      {:else if dialog.type === "deletePath"}
+        <p class="name"><strong>{nameOf(dialog.path)}</strong><br /><span class="dim">{dialog.path}</span></p>
+        <p>
+          {dialog.kind === "dir" ? "The folder and everything in it go" : "It goes"} to the Recycle Bin.
+        </p>
+        {#if dialog.unsaved}
+          <p class="warning">
+            {dialog.kind === "file"
+              ? "It has unsaved changes. Its tab stays open with the text."
+              : dialog.unsaved === 1
+                ? "1 open file in it has unsaved changes. Its tab stays open with the text."
+                : `${dialog.unsaved} open files in it have unsaved changes. Their tabs stay open with the text.`}
+          </p>
+        {/if}
       {:else if dialog.type === "deleteProfile"}
         <p class="name"><strong>{dialog.name}</strong></p>
         <p>
@@ -189,13 +217,45 @@
           {/if}
         </p>
         {#if dialog.isDefault}<p>It is the default for new tabs; Shell takes its place.</p>{/if}
-      {:else if dialog.items.length || dialog.type === "closeGroup"}
+      {:else if dialog.items.length || dialog.type === "closeGroup" || unsaved.length || gone.length}
         {#if dialog.type === "closeGroup"}
           {#if dialog.changed}<p>The group has changed since you were asked.</p>{/if}
+          {const what = $derived(dialog.mixed ? "tab" : "terminal")}
           <p class="name">
-            <strong>{dialog.name}</strong> and its {dialog.tabs === 1 ? "terminal" : `${dialog.tabs} terminals`}
+            <strong>{dialog.name}</strong> and its {dialog.tabs === 1 ? what : `${dialog.tabs} ${what}s`}
             will be closed.
           </p>
+        {/if}
+        {#if unsaved.length === 1}
+          <p class="name"><strong>{unsaved[0]}</strong> has unsaved changes.</p>
+        {:else if unsaved.length}
+          <p>These files have unsaved changes:</p>
+          <ul>
+            {#each unsaved as file}
+              <li><strong>{file}</strong></li>
+            {/each}
+          </ul>
+        {/if}
+        {#if gone.length === 1}
+          <p class="name"><strong>{gone[0]}</strong> is deleted on disk, the text is only here.</p>
+        {:else if gone.length}
+          <p>These files are deleted on disk, the text is only here:</p>
+          <ul>
+            {#each gone as file}
+              <li><strong>{file}</strong></li>
+            {/each}
+          </ul>
+        {/if}
+        {#if unsaved.length && keep}
+          <p class="warning">
+            {keep === "lost"
+              ? "The unsaved text could not be kept for next time, so closing without saving loses it."
+              : keep === "off"
+              ? "DogEar is not saving its state, so unsaved text would not come back at the next start."
+              : "DogEar could not save its state, so unsaved text may not come back at the next start."}
+          </p>
+        {:else if unsaved.length && closing}
+          <p class="dim">Text kept for next time comes back when DogEar starts again.</p>
         {/if}
         {#if dialog.items.length}
           <p>These processes are still running and will be stopped:</p>
@@ -218,13 +278,28 @@
         {#if dialog.type === "exportProfiles"}
           <button onclick={() => void app.confirmDialog(true)}>Include them</button>
         {/if}
+        {#if unsaved.length}
+          <button onclick={() => void app.discardDialog()}
+            >{keep === "off"
+              ? "Close and lose the unsaved text"
+              : keep
+                ? "Close without saving"
+                : closing
+                  ? "Close and keep for next time"
+                  : "Don't save"}</button
+          >
+        {/if}
         {#if !nothing}
         <button
           class="primary"
           data-default={dialog.type === "exportProfiles" ? "" : undefined}
           aria-keyshortcuts={dialog.type === "paste" ? "Alt+P" : undefined}
           onclick={() => void app.confirmDialog()}
-          >{dialog.type === "closeSessions"
+          >{unsaved.length
+            ? closing
+              ? "Save all and close"
+              : "Save"
+            : dialog.type === "closeSessions"
             ? `Close ${dialog.items.length} ${dialog.items.length === 1 ? "session" : "sessions"}`
             : dialog.type === "deleteSessions"
               ? deleting.confirm

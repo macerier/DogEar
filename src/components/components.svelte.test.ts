@@ -9,6 +9,7 @@ import Dialogs from "./Dialogs.svelte";
 import HookSettings from "./HookSettings.svelte";
 import ProfileSettings from "./ProfileSettings.svelte";
 import RenameInput from "./RenameInput.svelte";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const flush = async () => {
   await new Promise((r) => setTimeout(r, 0));
@@ -37,7 +38,7 @@ function slowApply() {
     await new Promise<void>((r) => (release = r));
     return apply(action, fingerprint);
   };
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   return { app, backend, release: () => release() };
 }
 
@@ -115,7 +116,7 @@ describe("HookSettings", () => {
 describe("ProfileSettings", () => {
   async function shown() {
     const backend = new FakeBackend();
-    const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+    const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
     await app.boot();
     await flush();
     const component = mount(ProfileSettings, { target: document.body, props: { app } });
@@ -198,5 +199,39 @@ describe("ProfileSettings", () => {
     await flush();
     await flush();
     expect(document.activeElement).toBe(labelled("Delete Claude"));
+  });
+});
+
+describe("closing with unsaved text", () => {
+  it.each([
+    [undefined, "Close and keep for next time", "comes back when DogEar starts again"],
+    ["off" as const, "Close and lose the unsaved text", "would not come back"],
+    ["failed" as const, "Close without saving", "may not come back"],
+    ["lost" as const, "Close without saving", "closing without saving loses it"],
+  ])("says what happens to it when keeping is %s", async (keep, label, words) => {
+    const app = new AppController(new FakeBackend(), (_, events, size) => new FakeView(events, size), new FakeFiles());
+    await app.boot();
+    await flush();
+    mounted.push(mount(Dialogs, { target: document.body, props: { app } }));
+    app.state.update((s) => ({ ...s, dialog: { type: "closeApp", items: [], files: ["a.txt"], keep } }));
+    await flush();
+    expect(button(label)).toBeDefined();
+    expect(document.querySelector("dialog")!.textContent).toContain(words);
+  });
+
+  it("lists the files whose only copy would go", async () => {
+    const app = new AppController(new FakeBackend(), (_, events, size) => new FakeView(events, size), new FakeFiles());
+    await app.boot();
+    await flush();
+    mounted.push(mount(Dialogs, { target: document.body, props: { app } }));
+    const dialog = { type: "closeGroup" as const, name: "g", tabs: 2, items: [], gone: ["a.txt"] };
+    app.state.update((s) => ({ ...s, dialog }));
+    await flush();
+    expect(document.querySelector("dialog")!.textContent).toContain("a.txt is deleted on disk, the text is only here");
+    expect(button("Close group")).toBeDefined();
+    expect(button("Cancel")).toBeDefined();
+    app.state.update((s) => ({ ...s, dialog: { ...dialog, gone: ["a.txt", "b.txt"] } }));
+    await flush();
+    expect(document.querySelector("dialog")!.textContent).toContain("deleted on disk, the text is only here:");
   });
 });

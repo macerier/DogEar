@@ -34,6 +34,7 @@ import type {
   TabStatus,
   UpdateAnswer,
 } from "../contract";
+import { isInside, parentOf, pathKey } from "../files/paths";
 import { GROUP_CHANGED } from "../contract";
 
 export function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
@@ -46,8 +47,14 @@ export function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
     sessionTitle: null,
     hadConversation: false,
     groupId: null,
+    file: null,
     ...extra,
   };
+}
+
+export function makeFileTab(id: string, path: string, extra: Partial<Tab> = {}): Tab {
+  const file = { path, line: 1, column: 1, topLine: 1 };
+  return makeTab(id, { cwd: parentOf(path), file, ...extra });
 }
 
 export function makeProject(id: string, tabs: Tab[] = [], extra: Partial<Project> = {}): Project {
@@ -107,6 +114,7 @@ export function makeSettings(extra: Partial<Settings> = {}): Settings {
     confirmMultilinePaste: true,
     saveTerminalHistory: true,
     idleAfterMinutes: 60,
+    ctrlPOpensFiles: true,
     profiles: [
       { ...profile, id: "shell", name: "Shell", kind: "command" },
       {
@@ -257,16 +265,20 @@ export class FakeBackend implements Backend {
     this.settings = settings;
     this.snapshot = {
       revision: 1,
-      version: 2,
+      version: 3,
       activeProjectId: projects[0]?.id ?? null,
       projects,
-      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200 },
+      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220 },
     };
   }
 
   private call(name: string, ...args: unknown[]): void {
     this.calls.push([name, ...args]);
     if (this.failing.has(name)) throw new Error(`${name} failed`);
+  }
+
+  async statePersist(): Promise<void> {
+    this.call("statePersist");
   }
 
   private async mutate(name: string, args: unknown[], change: (s: Snapshot) => void): Promise<Snapshot> {
@@ -351,12 +363,14 @@ export class FakeBackend implements Backend {
       s.projects.splice(toIndex, 0, project);
     });
   }
-  tabCreate(projectId: string, profileId: string | null, groupId: string | null) {
-    return this.mutate("tabCreate", [projectId, profileId, groupId], () => {
+  tabCreate(projectId: string, profileId: string | null, groupId: string | null, cwd?: string) {
+    const args = [projectId, profileId, groupId, ...(cwd ? [cwd] : [])];
+    return this.mutate("tabCreate", args, () => {
       const project = this.project(projectId);
       requireGroup(project, groupId);
       const id = `t${++this.counter}-new`;
       const tab = makeTab(id, { profileId: profileId ?? this.settings.defaultProfileId, groupId });
+      tab.cwd = cwd ?? project.path;
       project.tabs.splice(endOf(project, groupId), 0, tab);
       project.activeTabId = id;
     });
@@ -470,6 +484,8 @@ export class FakeBackend implements Backend {
   }
 
   async ptyStart(pty: PtyRef, cols: number, rows: number, onData: (chunk: Uint8Array) => void) {
+    const tabs = this.snapshot.projects.flatMap((p) => p.tabs);
+    if (tabs.find((t) => t.id === pty.tabId)?.file) throw new Error("That tab has no terminal.");
     this.call("ptyStart", pty, cols, rows);
     const tab = this.snapshot.projects.flatMap((p) => p.tabs).find((t) => t.id === pty.tabId);
     if (tab && !this.settings.profiles.some((p) => p.id === tab.profileId)) {
@@ -730,5 +746,39 @@ export class FakeBackend implements Backend {
   }
   emitClose(request: CloseRequested) {
     for (const handler of this.closeHandlers) handler(request);
+  }
+
+  fileTabOpen(projectId: string, path: string, groupId: string | null, tabId: string) {
+    return this.mutate("fileTabOpen", [projectId, path, groupId, tabId], (s) => {
+      if (path.split(/[\\/]/).some((part) => /[. ]$/.test(part) && part !== "." && part !== "..")) {
+        throw new Error("Windows drops a dot or a space at the end of a name.");
+      }
+      for (const project of s.projects) {
+        const open = project.tabs.find((t) => t.file && pathKey(t.file.path) === pathKey(path));
+        if (!open) continue;
+        project.activeTabId = open.id;
+        s.activeProjectId = project.id;
+        return;
+      }
+      const project = this.project(projectId);
+      requireGroup(project, groupId);
+      project.tabs.splice(endOf(project, groupId), 0, makeFileTab(tabId, path, { groupId }));
+      project.activeTabId = tabId;
+    });
+  }
+  async fileTabView(tabId: string, line: number, column: number, topLine: number) {
+    this.call("fileTabView", tabId, line, column, topLine);
+    const { file } = this.find(tabId).tab;
+    if (file) Object.assign(file, { line, column, topLine });
+  }
+  fileTabsRenamed(from: string, to: string) {
+    return this.mutate("fileTabsRenamed", [from, to], (s) => {
+      for (const tab of s.projects.flatMap((p) => p.tabs)) {
+        const path = tab.file?.path;
+        if (!path || (pathKey(path) !== pathKey(from) && !isInside(path, from))) continue;
+        tab.file!.path = to + path.slice(from.length);
+        tab.cwd = parentOf(tab.file!.path);
+      }
+    });
   }
 }

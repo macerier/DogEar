@@ -1,0 +1,341 @@
+//! The commands of `src/lib/files/contract.ts`, over `dogear-files`. All of them are `async`:
+//! each touches the disk or takes long enough to be felt on the UI thread.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use dogear_claude::session_files::Bin;
+use dogear_core::{path_key, Notice};
+use dogear_files::{
+    DirEntry, DiskStamp, Draft, DraftRead, Looked, Opened, QuickIndex, QuickOpenList,
+    QuickOpenMatch, ResolvedPath, SaveResult, TextFormat, Watcher, QUICK_OPEN_CAP,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::commands::{blocking, Answer};
+use crate::recycle::RecycleBin;
+use crate::state::{lock, DRAFTS_DIR};
+
+pub struct Files {
+    drafts: PathBuf,
+    /// Gone once the application is exiting.
+    watcher: Mutex<Option<Arc<Watcher>>>,
+    quick: Mutex<Quick>,
+}
+
+/// The list of quick open, held from start to end.
+#[derive(Default)]
+struct Quick {
+    /// Set to stop the build that was started last.
+    cancel: Arc<AtomicBool>,
+    index: Option<Arc<QuickIndex>>,
+}
+
+impl Quick {
+    /// Drops the list and cancels its build; returns the flag of the next one.
+    fn start(&mut self) -> Arc<AtomicBool> {
+        self.end();
+        self.cancel = Arc::default();
+        self.cancel.clone()
+    }
+
+    /// Keeps the list unless its build was overtaken by a start or an end.
+    fn keep(&mut self, cancel: &AtomicBool, index: QuickIndex) -> bool {
+        let wanted = !cancel.load(Ordering::Relaxed);
+        if wanted {
+            self.index = Some(Arc::new(index));
+        }
+        wanted
+    }
+
+    fn end(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.index = None;
+    }
+}
+
+type Shared<'a> = State<'a, Arc<Files>>;
+
+impl Files {
+    pub fn new(handle: &AppHandle, state_dir: &Path) -> Arc<Files> {
+        let events = handle.clone();
+        let watcher = Watcher::new(move |change| {
+            let _ = events.emit("files-changed", change);
+        });
+        Arc::new(Files {
+            drafts: state_dir.join(DRAFTS_DIR),
+            watcher: Mutex::new(Some(Arc::new(watcher))),
+            quick: Mutex::default(),
+        })
+    }
+}
+
+/// Ends the watching and a list still being built.
+pub fn close(handle: &AppHandle) {
+    if let Some(files) = handle.try_state::<Arc<Files>>() {
+        lock(&files.quick).end();
+        let watcher = lock(&files.watcher).take();
+        drop(watcher);
+    }
+}
+
+/// Runs `work` off the main thread and turns its error into the message the page is told.
+async fn disk<T: Send + 'static>(
+    work: impl FnOnce() -> dogear_files::Result<T> + Send + 'static,
+) -> Answer<T> {
+    blocking(work).await?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn dir_list(root: PathBuf, dir: PathBuf) -> Answer<Vec<DirEntry>> {
+    disk(move || dogear_files::dir_list(&root, &dir)).await
+}
+
+#[tauri::command]
+pub async fn file_open(path: PathBuf) -> Answer<Opened> {
+    disk(move || dogear_files::open(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_stamp(path: PathBuf) -> Answer<Option<Looked>> {
+    disk(move || dogear_files::stamp(&path)).await
+}
+
+#[tauri::command]
+pub async fn file_save(
+    path: PathBuf,
+    text: String,
+    format: TextFormat,
+    expected: Option<DiskStamp>,
+) -> Answer<SaveResult> {
+    disk(move || dogear_files::save(&path, &text, &format, expected.as_ref())).await
+}
+
+#[tauri::command]
+pub async fn file_create(dir: PathBuf, name: String) -> Answer<String> {
+    disk(move || dogear_files::create(&dir, &name)).await
+}
+
+#[tauri::command]
+pub async fn path_rename(path: PathBuf, name: String) -> Answer<String> {
+    disk(move || dogear_files::rename(&path, &name)).await
+}
+
+#[tauri::command]
+pub async fn path_recycle(app: State<'_, crate::state::Shared>, path: PathBuf) -> Answer<()> {
+    let roots: Vec<String> = app.store.read(|state| {
+        let projects = state.projects.iter();
+        projects.map(|project| project.path.clone()).collect()
+    });
+    blocking(move || recycle(&RecycleBin, &path, &roots)).await?
+}
+
+/// The only way to delete: `dogear-files` has none. A drive, a share or the folder of a
+/// project (`roots`) is not taken.
+fn recycle(bin: &impl Bin, path: &Path, roots: &[String]) -> Result<(), String> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(format!(
+            "cannot be moved to the Recycle Bin: {}",
+            path.display()
+        ));
+    }
+    dogear_files::exact_name(path).map_err(|e| e.to_string())?;
+    let key = path_key(&path.to_string_lossy());
+    if roots.iter().any(|root| path_key(root) == key) {
+        return Err(format!(
+            "the folder of a project cannot be moved to the Recycle Bin: {}",
+            path.display()
+        ));
+    }
+    bin.recycle(path)
+}
+
+#[tauri::command]
+pub async fn path_reveal(handle: AppHandle, path: PathBuf) -> Answer<()> {
+    dogear_files::exact_name(&path).map_err(|e| e.to_string())?;
+    blocking(move || handle.opener().reveal_item_in_dir(path))
+        .await?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn files_watch(
+    handle: AppHandle,
+    root: Option<PathBuf>,
+    files: Vec<PathBuf>,
+    shown: Vec<PathBuf>,
+) -> Answer<()> {
+    // Not held while watching starts, so that exit is not kept waiting by a slow folder.
+    let watcher = lock(&handle.state::<Arc<Files>>().watcher).clone();
+    match watcher {
+        Some(watcher) => {
+            // Taken before the work is handed over, so that the latest request wins.
+            let ticket = watcher.ticket();
+            disk(move || watcher.watch_as(ticket, root.as_deref(), &files, Some(&shown))).await
+        }
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn quick_open_start(files: Shared<'_>, root: PathBuf) -> Answer<QuickOpenList> {
+    let files = files.inner().clone();
+    // Before the work is handed over, so that an end that follows finds this flag.
+    let cancel = lock(&files.quick).start();
+    blocking(move || {
+        let index = QuickIndex::build(&root, QUICK_OPEN_CAP, &cancel).map_err(|e| e.to_string())?;
+        let kept = index.and_then(|index| {
+            let summary = index.summary();
+            lock(&files.quick).keep(&cancel, index).then_some(summary)
+        });
+        kept.ok_or_else(|| "cancelled".into())
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn quick_open_query(
+    files: Shared<'_>,
+    query: String,
+    limit: usize,
+) -> Answer<Vec<QuickOpenMatch>> {
+    let index = lock(&files.quick).index.clone();
+    let index = index.ok_or("the list is not open")?;
+    blocking(move || index.query(&query, limit)).await
+}
+
+#[tauri::command]
+pub async fn quick_open_end(files: Shared<'_>) -> Answer<()> {
+    lock(&files.quick).end();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn paths_resolve(
+    cwd: String,
+    candidates: Vec<String>,
+) -> Answer<Vec<Option<ResolvedPath>>> {
+    blocking(move || dogear_files::paths_resolve(&cwd, &candidates)).await
+}
+
+#[tauri::command]
+pub async fn draft_load(
+    handle: AppHandle,
+    files: Shared<'_>,
+    tab_id: String,
+) -> Answer<Option<Draft>> {
+    let folder = files.drafts.clone();
+    match disk(move || dogear_files::draft_read(&folder, &tab_id)).await? {
+        DraftRead::Found(draft) => Ok(Some(draft)),
+        DraftRead::None => Ok(None),
+        DraftRead::SetAside(kept) => {
+            let notice = Notice {
+                code: "draft_unreadable".into(),
+                detail: kept.display().to_string(),
+            };
+            let _ = handle.emit("notice", notice);
+            Ok(None)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn draft_save(files: Shared<'_>, tab_id: String, draft: Draft) -> Answer<()> {
+    let folder = files.drafts.clone();
+    disk(move || dogear_files::draft_save(&folder, &tab_id, &draft)).await
+}
+
+#[tauri::command]
+pub async fn draft_delete(files: Shared<'_>, tab_id: String) -> Answer<()> {
+    let folder = files.drafts.clone();
+    disk(move || dogear_files::draft_delete(&folder, &tab_id)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(names: &[&str]) -> QuickIndex {
+        let names = names.iter().map(|n| n.to_string()).collect();
+        QuickIndex::from_paths(Path::new(r"C:\p"), names)
+    }
+
+    /// Stands for the Recycle Bin, which tests leave alone.
+    #[derive(Default)]
+    struct Asked(std::cell::RefCell<Vec<PathBuf>>);
+
+    impl Bin for Asked {
+        fn recycle(&self, path: &Path) -> Result<(), String> {
+            self.0.borrow_mut().push(path.into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_a_file_or_folder_by_its_full_path_goes_to_the_bin() {
+        let bin = Asked::default();
+        for refused in ["", "x.txt", r"..\x", r"C:\", "C:", r"\\server\share"] {
+            assert!(recycle(&bin, Path::new(refused), &[]).is_err(), "{refused}");
+        }
+        assert!(bin.0.borrow().is_empty());
+        recycle(&bin, Path::new(r"C:\p\x.txt"), &[]).unwrap();
+        assert_eq!(*bin.0.borrow(), [PathBuf::from(r"C:\p\x.txt")]);
+    }
+
+    #[test]
+    fn neither_a_project_root_nor_a_neighbour_of_the_named_file_goes_to_the_bin() {
+        let bin = Asked::default();
+        let roots = [r"C:\Work\Project".to_string()];
+        for refused in [
+            r"C:\Work\Project",
+            r"c:\work\project\",
+            "C:/Work/Project",
+            r"\\?\C:\Work\Project",
+            r"C:\Work\Project\sub\..",
+            r"C:\Work\Project\foo.txt.",
+            r"C:\Work\Project\foo.txt ",
+            r"C:\Work\Project.\foo.txt",
+        ] {
+            assert!(
+                recycle(&bin, Path::new(refused), &roots).is_err(),
+                "{refused}"
+            );
+        }
+        assert!(bin.0.borrow().is_empty());
+        recycle(&bin, Path::new(r"C:\Work\Project\src"), &roots).unwrap();
+        recycle(&bin, Path::new(r"C:\Work"), &roots).unwrap();
+    }
+
+    #[test]
+    fn a_list_lives_from_start_to_end() {
+        let mut quick = Quick::default();
+        let first = quick.start();
+        assert!(quick.keep(&first, list(&["a"])));
+        assert!(quick.index.is_some());
+        quick.end();
+        assert!(quick.index.is_none());
+        assert!(first.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_new_start_cancels_the_one_before() {
+        let mut quick = Quick::default();
+        let first = quick.start();
+        let second = quick.start();
+        assert!(first.load(Ordering::Relaxed) && !second.load(Ordering::Relaxed));
+        assert!(!quick.keep(&first, list(&["a"])), "too late");
+        assert!(quick.index.is_none());
+        assert!(quick.keep(&second, list(&["b"])));
+    }
+
+    #[test]
+    fn a_build_that_ends_after_the_box_closed_keeps_nothing() {
+        let mut quick = Quick::default();
+        let cancel = quick.start();
+        quick.end();
+        assert!(!quick.keep(&cancel, list(&["a"])));
+        assert!(quick.index.is_none());
+    }
+}

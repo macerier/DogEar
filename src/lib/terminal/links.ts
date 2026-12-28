@@ -1,4 +1,4 @@
-// Link providers, one set per terminal. For now there are URLs; a file path provider is one more `register`.
+// Link providers, one set per terminal.
 import type { Disposable } from "./view";
 
 export class LinkRegistry<Context> {

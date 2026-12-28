@@ -20,9 +20,9 @@ Windows Terminal (MIT, Copyright (c) Microsoft Corporation).
 
 | Name | Version | License | Used under | Source | Texts | Note |
 |---|---|---|---|---|---|---|
-| ConPTY (conpty.dll, OpenConsole.exe) | 1.23.251008001 | MIT | MIT | https://github.com/microsoft/terminal | [7](#text-7), [51](#text-51) | unmodified binaries, taken from the npm package node-pty 1.1.0; [Microsoft's own notices](https://github.com/microsoft/terminal/blob/main/NOTICE.md) |
-| Microsoft WebView2 Loader (WebView2LoaderStatic.lib) | from webview2-com-sys 0.39.1 | BSD-3-Clause | BSD-3-Clause | https://www.nuget.org/packages/Microsoft.Web.WebView2 | [5](#text-5) | linked statically; the crate ships no text of Microsoft's license |
-| Rust standard library | of the toolchain that built the app | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/rust | [75](#text-75) | linked statically |
+| ConPTY (conpty.dll, OpenConsole.exe) | 1.23.251008001 | MIT | MIT | https://github.com/microsoft/terminal | [10](#text-10), [61](#text-61) | unmodified binaries, taken from the npm package node-pty 1.1.0; [Microsoft's own notices](https://github.com/microsoft/terminal/blob/main/NOTICE.md) |
+| Microsoft WebView2 Loader (WebView2LoaderStatic.lib) | from webview2-com-sys 0.39.1 | BSD-3-Clause | BSD-3-Clause | https://www.nuget.org/packages/Microsoft.Web.WebView2 | [8](#text-8) | linked statically; the crate ships no text of Microsoft's license |
+| Rust standard library | of the toolchain that built the app | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/rust | [95](#text-95) | linked statically |
 
 ## The installer
 
@@ -36,134 +36,150 @@ the MIT license, Copyright (c) 2019 - 2022 Tauri Programme within The Commons Co
 
 | Name | Version | License | Used under | Source | Texts | Note |
 |---|---|---|---|---|---|---|
-| aho-corasick | 1.1.5 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/aho-corasick | [83](#text-83) |  |
-| alloc-no-stdlib | 3.0.0 | BSD-3-Clause | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib | [21](#text-21) |  |
-| alloc-stdlib | 0.3.0 | BSD-3-Clause | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib | [47](#text-47) | ships no license file; standard text |
-| anyhow | 1.0.105 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/anyhow | [80](#text-80) |  |
-| base64 | 0.23.1 | MIT OR Apache-2.0 | MIT | https://github.com/marshallpierce/rust-base64 | [88](#text-88) |  |
-| bitflags | 1.3.2 | MIT/Apache-2.0 | MIT | https://github.com/bitflags/bitflags | [14](#text-14) |  |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | MIT | https://github.com/bitflags/bitflags | [14](#text-14) |  |
-| brotli | 9.1.6 | BSD-3-Clause AND MIT | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli | [6](#text-6), [21](#text-21) |  |
-| brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | BSD-3-Clause | https://github.com/dropbox/rust-brotli-decompressor | [21](#text-21) |  |
-| bytes | 1.12.2 | MIT | MIT | https://github.com/tokio-rs/bytes | [36](#text-36) |  |
-| cfb | 0.14.0 | MIT | MIT | https://github.com/mdsteele/rust-cfb | [62](#text-62) |  |
-| cfg-if | 1.0.5 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/cfg-if | [10](#text-10) |  |
-| cookie | 0.18.4 | MIT OR Apache-2.0 | MIT | https://github.com/SergioBenitez/cookie-rs | [32](#text-32) |  |
-| crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [87](#text-87) |  |
-| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [87](#text-87) |  |
-| ctor | 1.0.15 | Apache-2.0 OR MIT | MIT | https://github.com/mmastrac/linktime | [80](#text-80) |  |
-| deranged | 0.5.9 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/deranged | [46](#text-46) |  |
-| dirs | 7.0.0 | MIT OR Apache-2.0 | MIT | https://codeberg.org/dirs/dirs-rs | [39](#text-39) |  |
-| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | MIT | https://github.com/dirs-dev/dirs-sys-rs | [39](#text-39) |  |
-| downcast-rs | 1.2.1 | MIT/Apache-2.0 | MIT | https://github.com/marcianx/downcast-rs | [44](#text-44) |  |
-| dpi | 0.1.2 | Apache-2.0 AND MIT | Apache-2.0 AND MIT | https://github.com/rust-windowing/winit | [3](#text-3), [90](#text-90) |  |
-| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | CC0-1.0 | https://gitlab.com/kornelski/dunce | [57](#text-57) |  |
-| equivalent | 1.0.3 | Apache-2.0 OR MIT | MIT | https://github.com/indexmap-rs/equivalent | [25](#text-25) |  |
-| erased-serde | 0.4.12 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/erased-serde | [80](#text-80) |  |
-| filedescriptor | 0.8.3 | MIT | MIT | https://github.com/wezterm/wezterm | [63](#text-63) |  |
-| fnv | 1.0.7 | Apache-2.0 / MIT | MIT | https://github.com/servo/rust-fnv | [28](#text-28) |  |
-| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url | [8](#text-8) |  |
-| getrandom | 0.3.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-random/getrandom | [40](#text-40) |  |
-| getrandom | 0.4.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-random/getrandom | [41](#text-41) |  |
-| glob | 0.3.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/glob | [14](#text-14) |  |
-| hashbrown | 0.17.2 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/hashbrown | [20](#text-20) |  |
-| http | 1.6.0 | MIT OR Apache-2.0 | MIT | https://github.com/hyperium/http | [33](#text-33) |  |
-| icu_collections | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_locale_core | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_normalizer | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_normalizer_data | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_properties | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_properties_data | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| icu_provider | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| idna | 1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url/ | [9](#text-9) |  |
-| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/idna_adapter | [53](#text-53) |  |
-| indexmap | 2.15.0 | Apache-2.0 OR MIT | MIT | https://github.com/indexmap-rs/indexmap | [24](#text-24) |  |
-| infer | 0.22.0 | MIT | MIT | https://github.com/bojand/infer | [64](#text-64) |  |
-| itoa | 1.0.19 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/itoa | [80](#text-80) |  |
-| json-patch | 5.0.0 | MIT/Apache-2.0 | MIT | https://github.com/idubrov/json-patch | [61](#text-61) |  |
-| jsonptr | 0.8.2 | MIT OR Apache-2.0 | MIT | https://github.com/chanced/jsonptr | [71](#text-71) |  |
-| keyboard-types | 0.8.3 | MIT OR Apache-2.0 | MIT | https://github.com/rust-windowing/keyboard-types | [30](#text-30) |  |
-| lazy_static | 1.5.1 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang-nursery/lazy-static.rs | [80](#text-80) |  |
-| libc | 0.2.192 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/libc | [52](#text-52) |  |
-| litemap | 0.8.3 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| lock_api | 0.4.14 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [22](#text-22) |  |
-| log | 0.4.35 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/log | [14](#text-14) |  |
-| memchr | 2.8.4 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/memchr | [83](#text-83) |  |
-| mime | 0.3.18 | MIT OR Apache-2.0 | MIT | https://github.com/hyperium/mime | [12](#text-12) |  |
-| mio | 1.2.6 | MIT | MIT | https://github.com/tokio-rs/mio | [11](#text-11) |  |
-| muda | 0.22.3 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/muda | [72](#text-72) |  |
-| nix | 0.28.0 | MIT | MIT | https://github.com/nix-rust/nix | [84](#text-84) |  |
-| num-conv | 0.2.2 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/num-conv | [49](#text-49) |  |
-| open | 5.4.5 | MIT | MIT | https://github.com/Byron/open-rs | [81](#text-81) |  |
-| option-ext | 0.2.0 | MPL-2.0 | MPL-2.0 | https://github.com/soc/option-ext.git | [79](#text-79) |  |
-| parking_lot | 0.12.5 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [22](#text-22) |  |
-| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [22](#text-22) |  |
-| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url/ | [9](#text-9) |  |
-| phf | 0.14.0 | MIT | MIT | https://github.com/rust-phf/rust-phf | [82](#text-82) |  |
-| phf_shared | 0.14.0 | MIT | MIT | https://github.com/rust-phf/rust-phf | [82](#text-82) |  |
-| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | MIT | https://github.com/taiki-e/pin-project-lite | [80](#text-80) |  |
-| plist | 1.11.0 | MIT | MIT | https://github.com/ebarnard/rust-plist/ | [15](#text-15) |  |
-| portable-pty | 0.9.0 | MIT | MIT | https://github.com/wezterm/wezterm | [63](#text-63) |  |
-| potential_utf | 0.1.6 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| powerfmt | 0.2.1 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/powerfmt | [45](#text-45) |  |
-| quick-xml | 0.42.0 | MIT | MIT | https://github.com/tafia/quick-xml | [85](#text-85) |  |
-| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | MIT | https://github.com/rust-windowing/raw-window-handle | [65](#text-65) |  |
-| regex | 1.13.2 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [14](#text-14) |  |
-| regex-automata | 0.4.19 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [14](#text-14) |  |
-| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [14](#text-14) |  |
-| rfd | 0.18.0 | MIT | MIT | https://github.com/PolyMeilex/rfd | [70](#text-70) |  |
-| same-file | 1.0.6 | Unlicense/MIT | MIT | https://github.com/BurntSushi/same-file | [86](#text-86) |  |
-| scopeguard | 1.2.0 | MIT OR Apache-2.0 | MIT | https://github.com/bluss/scopeguard | [26](#text-26) |  |
-| semver | 1.0.28 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/semver | [80](#text-80) |  |
-| serde | 1.0.230 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/serde | [80](#text-80) |  |
-| serde-untagged | 0.1.9 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/serde-untagged | [80](#text-80) |  |
-| serde_core | 1.0.230 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/serde | [80](#text-80) |  |
-| serde_json | 1.0.157 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/json | [80](#text-80) |  |
-| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [48](#text-48) |  |
-| serde_with | 3.25.0 | MIT OR Apache-2.0 | MIT | https://github.com/jonasbb/serde_with/ | [17](#text-17) |  |
+| aho-corasick | 1.1.5 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/aho-corasick | [105](#text-105) |  |
+| alloc-no-stdlib | 3.0.0 | BSD-3-Clause | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib | [24](#text-24) |  |
+| alloc-stdlib | 0.3.0 | BSD-3-Clause | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib | [57](#text-57) | ships no license file; standard text |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/anyhow | [101](#text-101) |  |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | MIT | https://github.com/marshallpierce/rust-base64 | [111](#text-111) |  |
+| bitflags | 1.3.2 | MIT/Apache-2.0 | MIT | https://github.com/bitflags/bitflags | [17](#text-17) |  |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | MIT | https://github.com/bitflags/bitflags | [17](#text-17) |  |
+| block-buffer | 0.12.3 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/utils | [46](#text-46) |  |
+| brotli | 9.1.6 | BSD-3-Clause AND MIT | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli | [9](#text-9), [24](#text-24) |  |
+| brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | BSD-3-Clause | https://github.com/dropbox/rust-brotli-decompressor | [24](#text-24) |  |
+| bstr | 1.14.0 | MIT OR Apache-2.0 | MIT | https://github.com/BurntSushi/bstr | [109](#text-109) |  |
+| bytes | 1.12.2 | MIT | MIT | https://github.com/tokio-rs/bytes | [42](#text-42) |  |
+| cfb | 0.14.0 | MIT | MIT | https://github.com/mdsteele/rust-cfb | [81](#text-81) |  |
+| cfg-if | 1.0.5 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/cfg-if | [13](#text-13) |  |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | MIT | https://github.com/RustCrypto/formats | [52](#text-52) |  |
+| cookie | 0.18.4 | MIT OR Apache-2.0 | MIT | https://github.com/SergioBenitez/cookie-rs | [36](#text-36) |  |
+| core_detect | 1.0.0 | MIT/Apache-2.0 | MIT | https://github.com/thomcc/core_detect | [40](#text-40) |  |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/utils | [52](#text-52) |  |
+| crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [110](#text-110) |  |
+| crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [110](#text-110) |  |
+| crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [110](#text-110) |  |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | MIT | https://github.com/crossbeam-rs/crossbeam | [110](#text-110) |  |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/traits | [53](#text-53) |  |
+| ctor | 1.0.15 | Apache-2.0 OR MIT | MIT | https://github.com/mmastrac/linktime | [101](#text-101) |  |
+| deranged | 0.5.9 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/deranged | [56](#text-56) |  |
+| digest | 0.11.3 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/traits | [41](#text-41) |  |
+| dirs | 7.0.0 | MIT OR Apache-2.0 | MIT | https://codeberg.org/dirs/dirs-rs | [45](#text-45) |  |
+| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | MIT | https://github.com/dirs-dev/dirs-sys-rs | [45](#text-45) |  |
+| downcast-rs | 1.2.1 | MIT/Apache-2.0 | MIT | https://github.com/marcianx/downcast-rs | [51](#text-51) |  |
+| dpi | 0.1.2 | Apache-2.0 AND MIT | Apache-2.0 AND MIT | https://github.com/rust-windowing/winit | [3](#text-3), [114](#text-114) |  |
+| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | CC0-1.0 | https://gitlab.com/kornelski/dunce | [68](#text-68) |  |
+| encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | MIT AND BSD-3-Clause | https://github.com/hsivonen/encoding_rs | [66](#text-66), [67](#text-67), [113](#text-113) |  |
+| equivalent | 1.0.3 | Apache-2.0 OR MIT | MIT | https://github.com/indexmap-rs/equivalent | [28](#text-28) |  |
+| erased-serde | 0.4.12 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/erased-serde | [101](#text-101) |  |
+| filedescriptor | 0.8.3 | MIT | MIT | https://github.com/wezterm/wezterm | [82](#text-82) |  |
+| fnv | 1.0.7 | Apache-2.0 / MIT | MIT | https://github.com/servo/rust-fnv | [32](#text-32) |  |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url | [11](#text-11) |  |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-random/getrandom | [47](#text-47) |  |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-random/getrandom | [48](#text-48) |  |
+| glob | 0.3.4 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/glob | [17](#text-17) |  |
+| globset | 0.4.22 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/globset | [105](#text-105) |  |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/hashbrown | [23](#text-23) |  |
+| http | 1.6.0 | MIT OR Apache-2.0 | MIT | https://github.com/hyperium/http | [37](#text-37) |  |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/hybrid-array | [54](#text-54) |  |
+| icu_collections | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_locale_core | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_normalizer | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_normalizer_data | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_properties | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_properties_data | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| icu_provider | 2.4.0 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| idna | 1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url/ | [12](#text-12) |  |
+| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/idna_adapter | [63](#text-63) |  |
+| ignore | 0.4.35 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore | [105](#text-105) |  |
+| indexmap | 2.15.0 | Apache-2.0 OR MIT | MIT | https://github.com/indexmap-rs/indexmap | [27](#text-27) |  |
+| infer | 0.22.0 | MIT | MIT | https://github.com/bojand/infer | [83](#text-83) |  |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/itoa | [101](#text-101) |  |
+| json-patch | 5.0.0 | MIT/Apache-2.0 | MIT | https://github.com/idubrov/json-patch | [80](#text-80) |  |
+| jsonptr | 0.8.2 | MIT OR Apache-2.0 | MIT | https://github.com/chanced/jsonptr | [91](#text-91) |  |
+| keyboard-types | 0.8.3 | MIT OR Apache-2.0 | MIT | https://github.com/rust-windowing/keyboard-types | [34](#text-34) |  |
+| lazy_static | 1.5.1 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang-nursery/lazy-static.rs | [101](#text-101) |  |
+| libc | 0.2.192 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/libc | [62](#text-62) |  |
+| litemap | 0.8.3 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [25](#text-25) |  |
+| log | 0.4.35 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/log | [17](#text-17) |  |
+| memchr | 2.8.4 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/memchr | [105](#text-105) |  |
+| mime | 0.3.18 | MIT OR Apache-2.0 | MIT | https://github.com/hyperium/mime | [15](#text-15) |  |
+| mio | 1.2.6 | MIT | MIT | https://github.com/tokio-rs/mio | [14](#text-14) |  |
+| muda | 0.22.3 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/muda | [92](#text-92) |  |
+| nix | 0.28.0 | MIT | MIT | https://github.com/nix-rust/nix | [106](#text-106) |  |
+| num-conv | 0.2.2 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/num-conv | [59](#text-59) |  |
+| open | 5.4.5 | MIT | MIT | https://github.com/Byron/open-rs | [102](#text-102) |  |
+| option-ext | 0.2.0 | MPL-2.0 | MPL-2.0 | https://github.com/soc/option-ext.git | [100](#text-100) |  |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [25](#text-25) |  |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | MIT | https://github.com/Amanieu/parking_lot | [25](#text-25) |  |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url/ | [12](#text-12) |  |
+| phf | 0.14.0 | MIT | MIT | https://github.com/rust-phf/rust-phf | [104](#text-104) |  |
+| phf_shared | 0.14.0 | MIT | MIT | https://github.com/rust-phf/rust-phf | [104](#text-104) |  |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | MIT | https://github.com/taiki-e/pin-project-lite | [101](#text-101) |  |
+| plist | 1.11.0 | MIT | MIT | https://github.com/ebarnard/rust-plist/ | [18](#text-18) |  |
+| portable-pty | 0.9.0 | MIT | MIT | https://github.com/wezterm/wezterm | [82](#text-82) |  |
+| potential_utf | 0.1.6 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| powerfmt | 0.2.1 | MIT OR Apache-2.0 | MIT | https://github.com/jhpratt/powerfmt | [55](#text-55) |  |
+| quick-xml | 0.42.0 | MIT | MIT | https://github.com/tafia/quick-xml | [107](#text-107) |  |
+| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | MIT | https://github.com/rust-windowing/raw-window-handle | [84](#text-84) |  |
+| regex | 1.13.2 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [17](#text-17) |  |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [17](#text-17) |  |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/regex | [17](#text-17) |  |
+| rfd | 0.18.0 | MIT | MIT | https://github.com/PolyMeilex/rfd | [90](#text-90) |  |
+| same-file | 1.0.6 | Unlicense/MIT | MIT | https://github.com/BurntSushi/same-file | [108](#text-108) |  |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 | MIT | https://github.com/bluss/scopeguard | [29](#text-29) |  |
+| semver | 1.0.28 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/semver | [101](#text-101) |  |
+| serde | 1.0.230 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/serde | [101](#text-101) |  |
+| serde-untagged | 0.1.9 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/serde-untagged | [101](#text-101) |  |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/serde | [101](#text-101) |  |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | MIT | https://github.com/serde-rs/json | [101](#text-101) |  |
+| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [58](#text-58) |  |
+| serde_with | 3.25.0 | MIT OR Apache-2.0 | MIT | https://github.com/jonasbb/serde_with/ | [20](#text-20) |  |
 | serial2 | 0.2.41 | BSD-2-Clause OR Apache-2.0 | BSD-2-Clause | https://github.com/de-vri-es/serial2-rs | [4](#text-4) |  |
-| serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | MIT | https://github.com/chippers/serialize-to-javascript | [68](#text-68) |  |
-| shared_library | 0.1.9 | Apache-2.0/MIT | MIT | https://github.com/tomaka/shared_library/ | [29](#text-29) |  |
-| shell-words | 1.1.1 | MIT/Apache-2.0 | MIT | https://github.com/tmiasko/shell-words | [23](#text-23) |  |
-| siphasher | 1.0.6 | MIT OR Apache-2.0 | MIT | https://github.com/jedisct1/rust-siphash | [80](#text-80) |  |
-| smallvec | 1.16.7 | MIT OR Apache-2.0 | MIT | https://github.com/smallvec/smallvec | [37](#text-37) |  |
-| socket2 | 0.6.7 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/socket2 | [10](#text-10) |  |
-| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | MIT | https://github.com/storyyeller/stable_deref_trait | [31](#text-31) |  |
+| serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | MIT | https://github.com/chippers/serialize-to-javascript | [87](#text-87) |  |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | MIT | https://github.com/RustCrypto/hashes | [30](#text-30) |  |
+| shared_library | 0.1.9 | Apache-2.0/MIT | MIT | https://github.com/tomaka/shared_library/ | [33](#text-33) |  |
+| shell-words | 1.1.1 | MIT/Apache-2.0 | MIT | https://github.com/tmiasko/shell-words | [26](#text-26) |  |
+| simdutf8 | 0.1.5 | MIT OR Apache-2.0 | MIT | https://github.com/rusticstuff/simdutf8 | [99](#text-99) |  |
+| siphasher | 1.0.6 | MIT OR Apache-2.0 | MIT | https://github.com/jedisct1/rust-siphash | [101](#text-101) |  |
+| smallvec | 1.16.7 | MIT OR Apache-2.0 | MIT | https://github.com/smallvec/smallvec | [43](#text-43) |  |
+| socket2 | 0.6.7 | MIT OR Apache-2.0 | MIT | https://github.com/rust-lang/socket2 | [13](#text-13) |  |
+| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | MIT | https://github.com/storyyeller/stable_deref_trait | [35](#text-35) |  |
 | tao | 0.38.0 | Apache-2.0 | Apache-2.0 | https://github.com/tauri-apps/tao | [3](#text-3) |  |
-| tauri | 2.13.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [59](#text-59) |  |
-| tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [59](#text-59) |  |
-| tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [59](#text-59) |  |
-| tauri-plugin-opener | 2.7.3 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [59](#text-59) |  |
-| tauri-plugin-single-instance | 2.5.5 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [60](#text-60) |  |
-| tauri-runtime | 2.13.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [59](#text-59) |  |
-| tauri-runtime-wry | 2.14.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [59](#text-59) |  |
-| tauri-utils | 2.11.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [59](#text-59) |  |
-| thiserror | 1.0.69 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/thiserror | [80](#text-80) |  |
-| thiserror | 2.0.24 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/thiserror | [80](#text-80) |  |
-| time | 0.3.55 | MIT OR Apache-2.0 | MIT | https://github.com/time-rs/time | [50](#text-50) |  |
-| time-core | 0.1.9 | MIT OR Apache-2.0 | MIT | https://github.com/time-rs/time | [50](#text-50) |  |
-| tinystr | 0.8.5 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| tokio | 1.55.0 | MIT | MIT | https://github.com/tokio-rs/tokio | [76](#text-76) |  |
-| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [48](#text-48) |  |
-| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [48](#text-48) |  |
-| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [48](#text-48) |  |
-| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [48](#text-48) |  |
-| tracing | 0.1.45 | MIT | MIT | https://github.com/tokio-rs/tracing | [42](#text-42) |  |
-| tracing-core | 0.1.37 | MIT | MIT | https://github.com/tokio-rs/tracing | [42](#text-42) |  |
-| typeid | 1.0.3 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/typeid | [80](#text-80) |  |
-| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | MIT | https://github.com/unicode-rs/unicode-segmentation | [18](#text-18), [58](#text-58) |  |
-| url | 2.5.9 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url | [9](#text-9) |  |
-| urlpattern | 0.6.0 | MIT | MIT | https://github.com/denoland/rust-urlpattern | [69](#text-69) |  |
-| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/utf8_iter | [55](#text-55), [56](#text-56) |  |
-| utf_types | 1.0.0 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/utf_types | [54](#text-54), [56](#text-56) |  |
-| uuid | 1.30.0 | Apache-2.0 OR MIT | MIT | https://github.com/uuid-rs/uuid | [13](#text-13) |  |
-| walkdir | 2.5.1 | Unlicense/MIT | MIT | https://github.com/BurntSushi/walkdir | [83](#text-83) |  |
-| web-time | 1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/daxpedda/web-time | [73](#text-73) |  |
-| webview2-com | 0.39.1 | MIT | MIT | https://github.com/wravery/webview2-rs | [77](#text-77) | ships no license file; standard text |
-| webview2-com-sys | 0.39.1 | MIT | MIT | https://github.com/wravery/webview2-rs | [78](#text-78) | ships no license file; standard text |
-| winapi | 0.3.9 | MIT/Apache-2.0 | MIT | https://github.com/retep998/winapi-rs | [19](#text-19) |  |
-| winapi-util | 0.1.11 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/winapi-util | [86](#text-86) |  |
-| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri-plugin-vibrancy | [66](#text-66) |  |
+| tauri | 2.13.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [78](#text-78) |  |
+| tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [78](#text-78) |  |
+| tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [78](#text-78) |  |
+| tauri-plugin-opener | 2.7.3 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [78](#text-78) |  |
+| tauri-plugin-single-instance | 2.5.5 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/plugins-workspace | [79](#text-79) |  |
+| tauri-runtime | 2.13.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [78](#text-78) |  |
+| tauri-runtime-wry | 2.14.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [78](#text-78) |  |
+| tauri-utils | 2.11.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [78](#text-78) |  |
+| thiserror | 1.0.69 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/thiserror | [101](#text-101) |  |
+| thiserror | 2.0.24 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/thiserror | [101](#text-101) |  |
+| time | 0.3.55 | MIT OR Apache-2.0 | MIT | https://github.com/time-rs/time | [60](#text-60) |  |
+| time-core | 0.1.9 | MIT OR Apache-2.0 | MIT | https://github.com/time-rs/time | [60](#text-60) |  |
+| tinystr | 0.8.5 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| tokio | 1.55.0 | MIT | MIT | https://github.com/tokio-rs/tokio | [96](#text-96) |  |
+| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [58](#text-58) |  |
+| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [58](#text-58) |  |
+| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [58](#text-58) |  |
+| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/toml-rs/toml | [58](#text-58) |  |
+| tracing | 0.1.45 | MIT | MIT | https://github.com/tokio-rs/tracing | [49](#text-49) |  |
+| tracing-core | 0.1.37 | MIT | MIT | https://github.com/tokio-rs/tracing | [49](#text-49) |  |
+| typeid | 1.0.3 | MIT OR Apache-2.0 | MIT | https://github.com/dtolnay/typeid | [101](#text-101) |  |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | MIT | https://github.com/paholg/typenum | [103](#text-103) |  |
+| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | MIT | https://github.com/unicode-rs/unicode-segmentation | [21](#text-21), [69](#text-69) |  |
+| url | 2.5.9 | MIT OR Apache-2.0 | MIT | https://github.com/servo/rust-url | [12](#text-12) |  |
+| urlpattern | 0.6.0 | MIT | MIT | https://github.com/denoland/rust-urlpattern | [89](#text-89) |  |
+| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/utf8_iter | [65](#text-65), [66](#text-66) |  |
+| utf_types | 1.0.0 | Apache-2.0 OR MIT | MIT | https://github.com/hsivonen/utf_types | [64](#text-64), [66](#text-66) |  |
+| uuid | 1.30.0 | Apache-2.0 OR MIT | MIT | https://github.com/uuid-rs/uuid | [16](#text-16) |  |
+| walkdir | 2.5.1 | Unlicense/MIT | MIT | https://github.com/BurntSushi/walkdir | [105](#text-105) |  |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | MIT | https://github.com/daxpedda/web-time | [93](#text-93) |  |
+| webview2-com | 0.39.1 | MIT | MIT | https://github.com/wravery/webview2-rs | [97](#text-97) | ships no license file; standard text |
+| webview2-com-sys | 0.39.1 | MIT | MIT | https://github.com/wravery/webview2-rs | [98](#text-98) | ships no license file; standard text |
+| winapi | 0.3.9 | MIT/Apache-2.0 | MIT | https://github.com/retep998/winapi-rs | [22](#text-22) |  |
+| winapi-util | 0.1.11 | Unlicense OR MIT | MIT | https://github.com/BurntSushi/winapi-util | [108](#text-108) |  |
+| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri-plugin-vibrancy | [85](#text-85) |  |
 | windows | 0.62.2 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
 | windows-collections | 0.3.2 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
@@ -177,29 +193,71 @@ the MIT license, Copyright (c) 2019 - 2022 Tauri Programme within The Commons Co
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
 | windows-version | 0.1.7 | MIT OR Apache-2.0 | MIT | https://github.com/microsoft/windows-rs | [1](#text-1) |  |
-| winnow | 1.0.5 | MIT | MIT | https://github.com/winnow-rs/winnow | [80](#text-80) |  |
-| winreg | 0.10.1 | MIT | MIT | https://github.com/gentoo90/winreg-rs | [16](#text-16) |  |
-| winreg | 0.56.0 | MIT | MIT | https://github.com/gentoo90/winreg-rs | [16](#text-16) |  |
-| writeable | 0.6.4 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| wry | 0.58.2 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/wry | [67](#text-67) |  |
-| yoke | 0.8.4 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| zerofrom | 0.1.8 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| zerotrie | 0.2.5 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| zerovec | 0.11.9 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [89](#text-89) |  |
-| zmij | 1.0.23 | MIT | MIT | https://github.com/dtolnay/zmij | [80](#text-80) |  |
+| winnow | 1.0.5 | MIT | MIT | https://github.com/winnow-rs/winnow | [101](#text-101) |  |
+| winreg | 0.10.1 | MIT | MIT | https://github.com/gentoo90/winreg-rs | [19](#text-19) |  |
+| winreg | 0.56.0 | MIT | MIT | https://github.com/gentoo90/winreg-rs | [19](#text-19) |  |
+| writeable | 0.6.4 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| wry | 0.58.2 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/wry | [86](#text-86) |  |
+| yoke | 0.8.4 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| zerofrom | 0.1.8 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| zerotrie | 0.2.5 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| zerovec | 0.11.9 | Unicode-3.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x | [112](#text-112) |  |
+| zmij | 1.0.23 | MIT | MIT | https://github.com/dtolnay/zmij | [101](#text-101) |  |
 
 ## npm packages in the frontend
 
 | Name | Version | License | Used under | Source | Texts | Note |
 |---|---|---|---|---|---|---|
-| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [59](#text-59) |  |
-| @xterm/addon-fit | 0.11.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit | [43](#text-43) |  |
-| @xterm/addon-unicode11 | 0.9.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-unicode11 | [43](#text-43) |  |
-| @xterm/addon-web-links | 0.12.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links | [34](#text-34) |  |
-| @xterm/addon-webgl | 0.19.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl | [38](#text-38) |  |
-| @xterm/xterm | 6.0.0 | MIT | MIT | https://github.com/xtermjs/xterm.js | [35](#text-35), [74](#text-74) | contains code from Visual Studio Code (Microsoft, MIT) |
-| svelte | 5.63.0 | MIT | MIT | https://github.com/sveltejs/svelte | [27](#text-27) |  |
+| @codemirror/autocomplete | 6.20.4 | MIT | MIT | https://code.haverbeke.berlin/codemirror/autocomplete | [71](#text-71) |  |
+| @codemirror/commands | 6.11.2 | MIT | MIT | https://code.haverbeke.berlin/codemirror/commands | [71](#text-71) |  |
+| @codemirror/lang-css | 6.3.1 | MIT | MIT | https://github.com/codemirror/lang-css | [71](#text-71) |  |
+| @codemirror/lang-html | 6.4.12 | MIT | MIT | https://code.haverbeke.berlin/codemirror/lang-html | [71](#text-71) |  |
+| @codemirror/lang-javascript | 6.2.5 | MIT | MIT | https://github.com/codemirror/lang-javascript | [71](#text-71) |  |
+| @codemirror/lang-json | 6.0.2 | MIT | MIT | https://github.com/codemirror/lang-json | [71](#text-71) |  |
+| @codemirror/lang-markdown | 6.5.3 | MIT | MIT | https://code.haverbeke.berlin/codemirror/lang-markdown | [71](#text-71) |  |
+| @codemirror/lang-php | 6.0.2 | MIT | MIT | https://github.com/codemirror/lang-php | [71](#text-71) |  |
+| @codemirror/lang-python | 6.2.1 | MIT | MIT | https://github.com/codemirror/lang-python | [71](#text-71) |  |
+| @codemirror/lang-rust | 6.0.2 | MIT | MIT | https://github.com/codemirror/lang-rust | [71](#text-71) |  |
+| @codemirror/lang-sass | 6.0.2 | MIT | MIT | https://github.com/codemirror/lang-sass | [71](#text-71) |  |
+| @codemirror/lang-sql | 6.10.0 | MIT | MIT | https://github.com/codemirror/lang-sql | [71](#text-71) |  |
+| @codemirror/lang-vue | 0.1.3 | MIT | MIT | https://github.com/codemirror/lang-vue | [71](#text-71) |  |
+| @codemirror/lang-xml | 6.1.0 | MIT | MIT | https://github.com/codemirror/lang-xml | [71](#text-71) |  |
+| @codemirror/lang-yaml | 6.1.4 | MIT | MIT | https://code.haverbeke.berlin/codemirror/lang-yaml | [76](#text-76) |  |
+| @codemirror/language | 6.13.1 | MIT | MIT | https://code.haverbeke.berlin/codemirror/language | [71](#text-71) |  |
+| @codemirror/legacy-modes | 6.5.5 | MIT | MIT | https://code.haverbeke.berlin/codemirror/legacy-modes | [71](#text-71) |  |
+| @codemirror/lint | 6.9.8 | MIT | MIT | https://code.haverbeke.berlin/codemirror/lint | [71](#text-71) |  |
+| @codemirror/merge | 6.13.0 | MIT | MIT | https://code.haverbeke.berlin/codemirror/merge | [72](#text-72) |  |
+| @codemirror/search | 6.7.3 | MIT | MIT | https://code.haverbeke.berlin/codemirror/search | [71](#text-71) |  |
+| @codemirror/state | 6.7.6 | MIT | MIT | https://code.haverbeke.berlin/codemirror/state | [71](#text-71) |  |
+| @codemirror/streamparser | 6.0.0 | MIT | MIT | https://code.haverbeke.berlin/codemirror/streamparser | [71](#text-71) |  |
+| @codemirror/view | 6.44.5 | MIT | MIT | https://code.haverbeke.berlin/codemirror/view | [71](#text-71) |  |
+| @lezer/common | 1.5.7 | MIT | MIT | https://code.haverbeke.berlin/lezer/common | [70](#text-70) |  |
+| @lezer/css | 1.3.9 | MIT | MIT | https://code.haverbeke.berlin/lezer/css | [70](#text-70) |  |
+| @lezer/highlight | 1.2.5 | MIT | MIT | https://code.haverbeke.berlin/lezer/highlight | [70](#text-70) |  |
+| @lezer/html | 1.3.14 | MIT | MIT | https://code.haverbeke.berlin/lezer/html | [70](#text-70) |  |
+| @lezer/javascript | 1.5.8 | MIT | MIT | https://code.haverbeke.berlin/lezer/javascript | [70](#text-70) |  |
+| @lezer/json | 1.0.3 | MIT | MIT | https://github.com/lezer-parser/json | [74](#text-74) |  |
+| @lezer/lr | 1.4.14 | MIT | MIT | https://code.haverbeke.berlin/lezer/lr | [70](#text-70) |  |
+| @lezer/markdown | 1.8.3 | MIT | MIT | https://code.haverbeke.berlin/lezer/markdown | [73](#text-73) |  |
+| @lezer/php | 1.0.6 | MIT | MIT | https://code.haverbeke.berlin/lezer/php | [70](#text-70) |  |
+| @lezer/python | 1.1.22 | MIT | MIT | https://code.haverbeke.berlin/lezer/python | [73](#text-73) |  |
+| @lezer/rust | 1.0.3 | MIT | MIT | https://code.haverbeke.berlin/lezer/rust | [70](#text-70) |  |
+| @lezer/sass | 1.1.0 | MIT | MIT | https://github.com/lezer-parser/sass | [70](#text-70) |  |
+| @lezer/xml | 1.0.7 | MIT | MIT | https://code.haverbeke.berlin/lezer/xml | [70](#text-70) |  |
+| @lezer/yaml | 1.1.0 | MIT | MIT | https://code.haverbeke.berlin/lezer/yaml | [77](#text-77) |  |
+| @marijn/find-cluster-break | 1.0.4 | MIT | MIT | https://code.haverbeke.berlin/marijn/find-cluster-break | [75](#text-75) |  |
+| @replit/codemirror-lang-svelte | 6.0.0 | MIT | MIT | https://github.com/replit/codemirror-lang-svelte | [88](#text-88) |  |
+| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | MIT | https://github.com/tauri-apps/tauri | [78](#text-78) |  |
+| @xterm/addon-fit | 0.11.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-fit | [50](#text-50) |  |
+| @xterm/addon-unicode11 | 0.9.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-unicode11 | [50](#text-50) |  |
+| @xterm/addon-web-links | 0.12.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links | [38](#text-38) |  |
+| @xterm/addon-webgl | 0.19.0 | MIT | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl | [44](#text-44) |  |
+| @xterm/xterm | 6.0.0 | MIT | MIT | https://github.com/xtermjs/xterm.js | [39](#text-39), [94](#text-94) | contains code from Visual Studio Code (Microsoft, MIT) |
+| crelt | 1.0.7 | MIT | MIT | https://code.haverbeke.berlin/marijn/crelt | [7](#text-7) |  |
+| style-mod | 4.1.5 | MIT | MIT | https://code.haverbeke.berlin/marijn/style-mod | [6](#text-6) |  |
+| svelte | 5.63.0 | MIT | MIT | https://github.com/sveltejs/svelte | [31](#text-31) |  |
 | vite | 8.4.6 | MIT | MIT | https://github.com/vitejs/vite | [2](#text-2) |  |
+| w3c-keyname | 2.2.8 | MIT | MIT | https://github.com/marijnh/w3c-keyname | [5](#text-5) |  |
 
 ## License texts
 
@@ -503,6 +561,84 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### Text 5
 
+Used by: w3c-keyname 2.2.8
+
+```text
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 6
+
+Used by: style-mod 4.1.5
+
+```text
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 7
+
+Used by: crelt 1.0.7
+
+```text
+Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 8
+
 Used by: Microsoft WebView2 Loader (WebView2LoaderStatic.lib) from webview2-com-sys 0.39.1
 
 ```text
@@ -532,7 +668,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 6
+### Text 9
 
 Used by: brotli 9.1.6
 
@@ -558,7 +694,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 7
+### Text 10
 
 Used by: ConPTY (conpty.dll, OpenConsole.exe) 1.23.251008001
 
@@ -634,7 +770,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 8
+### Text 11
 
 Used by: form_urlencoded 1.2.3
 
@@ -666,7 +802,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 9
+### Text 12
 
 Used by: idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
 
@@ -698,7 +834,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 10
+### Text 13
 
 Used by: cfg-if 1.0.5, socket2 0.6.7
 
@@ -730,7 +866,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 11
+### Text 14
 
 Used by: mio 1.2.6
 
@@ -756,7 +892,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 12
+### Text 15
 
 Used by: mime 0.3.18
 
@@ -782,7 +918,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 13
+### Text 16
 
 Used by: uuid 1.30.0
 
@@ -815,7 +951,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 14
+### Text 17
 
 Used by: bitflags 1.3.2, bitflags 2.13.2, glob 0.3.4, log 0.4.35, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12
 
@@ -847,7 +983,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 15
+### Text 18
 
 Used by: plist 1.11.0
 
@@ -873,7 +1009,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 16
+### Text 19
 
 Used by: winreg 0.10.1, winreg 0.56.0
 
@@ -899,7 +1035,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 17
+### Text 20
 
 Used by: serde_with 3.25.0
 
@@ -931,7 +1067,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 18
+### Text 21
 
 Used by: unicode-segmentation 1.14.0
 
@@ -963,7 +1099,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 19
+### Text 22
 
 Used by: winapi 0.3.9
 
@@ -989,7 +1125,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 20
+### Text 23
 
 Used by: hashbrown 0.17.2
 
@@ -1021,7 +1157,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 21
+### Text 24
 
 Used by: alloc-no-stdlib 3.0.0, brotli 9.1.6, brotli-decompressor 6.4.2
 
@@ -1040,7 +1176,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 22
+### Text 25
 
 Used by: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12
 
@@ -1072,7 +1208,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 23
+### Text 26
 
 Used by: shell-words 1.1.1
 
@@ -1104,7 +1240,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 24
+### Text 27
 
 Used by: indexmap 2.15.0
 
@@ -1136,7 +1272,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 25
+### Text 28
 
 Used by: equivalent 1.0.3
 
@@ -1168,7 +1304,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 26
+### Text 29
 
 Used by: scopeguard 1.2.0
 
@@ -1200,7 +1336,42 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 27
+### Text 30
+
+Used by: sha2 0.11.3
+
+```text
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 31
 
 Used by: svelte 5.63.0
 
@@ -1214,7 +1385,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 28
+### Text 32
 
 Used by: fnv 1.0.7
 
@@ -1246,7 +1417,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 29
+### Text 33
 
 Used by: shared_library 0.1.9
 
@@ -1278,7 +1449,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 30
+### Text 34
 
 Used by: keyboard-types 0.8.3
 
@@ -1304,7 +1475,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 31
+### Text 35
 
 Used by: stable_deref_trait 1.2.1
 
@@ -1336,7 +1507,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 32
+### Text 36
 
 Used by: cookie 0.18.4
 
@@ -1369,7 +1540,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 33
+### Text 37
 
 Used by: http 1.6.0
 
@@ -1401,7 +1572,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 34
+### Text 38
 
 Used by: @xterm/addon-web-links 0.12.0
 
@@ -1427,7 +1598,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 35
+### Text 39
 
 Used by: @xterm/xterm 6.0.0
 
@@ -1455,7 +1626,72 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 36
+### Text 40
+
+Used by: core_detect 1.0.0
+
+```text
+Copyright (c) 2017-2020 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 41
+
+Used by: digest 0.11.3
+
+```text
+Copyright (c) 2017-2025 RustCrypto Developers
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 42
 
 Used by: bytes 1.12.2
 
@@ -1487,7 +1723,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 37
+### Text 43
 
 Used by: smallvec 1.16.7
 
@@ -1519,7 +1755,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 38
+### Text 44
 
 Used by: @xterm/addon-webgl 0.19.0
 
@@ -1545,7 +1781,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 39
+### Text 45
 
 Used by: dirs 7.0.0, dirs-sys 0.5.0
 
@@ -1571,7 +1807,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 40
+### Text 46
+
+Used by: block-buffer 0.12.3
+
+```text
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 47
 
 Used by: getrandom 0.3.4
 
@@ -1604,7 +1872,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 41
+### Text 48
 
 Used by: getrandom 0.4.4
 
@@ -1637,7 +1905,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 42
+### Text 49
 
 Used by: tracing 0.1.45, tracing-core 0.1.37
 
@@ -1669,7 +1937,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 43
+### Text 50
 
 Used by: @xterm/addon-fit 0.11.0, @xterm/addon-unicode11 0.9.0
 
@@ -1695,7 +1963,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 44
+### Text 51
 
 Used by: downcast-rs 1.2.1
 
@@ -1727,7 +1995,103 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 45
+### Text 52
+
+Used by: const-oid 0.10.3, cpufeatures 0.3.2
+
+```text
+Copyright (c) 2020-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 53
+
+Used by: crypto-common 0.2.2
+
+```text
+Copyright (c) 2021-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 54
+
+Used by: hybrid-array 0.4.16
+
+```text
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Text 55
 
 Used by: powerfmt 0.2.1
 
@@ -1753,7 +2117,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 46
+### Text 56
 
 Used by: deranged 0.5.9
 
@@ -1779,7 +2143,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 47
+### Text 57
 
 Used by: alloc-stdlib 0.3.0
 
@@ -1810,7 +2174,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Text 48
+### Text 58
 
 Used by: serde_spanned 1.1.3, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 
@@ -1836,7 +2200,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 49
+### Text 59
 
 Used by: num-conv 0.2.2
 
@@ -1862,7 +2226,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 50
+### Text 60
 
 Used by: time 0.3.55, time-core 0.1.9
 
@@ -1888,7 +2252,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 51
+### Text 61
 
 Used by: ConPTY (conpty.dll, OpenConsole.exe) 1.23.251008001
 
@@ -1916,7 +2280,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 52
+### Text 62
 
 Used by: libc 0.2.192
 
@@ -1948,7 +2312,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 53
+### Text 63
 
 Used by: idna_adapter 1.2.2
 
@@ -1980,7 +2344,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 54
+### Text 64
 
 Used by: utf_types 1.0.0
 
@@ -2007,7 +2371,7 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 ```
 
-### Text 55
+### Text 65
 
 Used by: utf8_iter 1.1.0
 
@@ -2056,9 +2420,9 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### Text 56
+### Text 66
 
-Used by: utf8_iter 1.1.0, utf_types 1.0.0
+Used by: encoding_rs 0.8.44, utf8_iter 1.1.0, utf_types 1.0.0
 
 ```text
 Copyright Mozilla Foundation
@@ -2088,7 +2452,40 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 57
+### Text 67
+
+Used by: encoding_rs 0.8.44
+
+```text
+Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Text 68
 
 Used by: dunce 1.0.5
 
@@ -2216,7 +2613,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### Text 58
+### Text 69
 
 Used by: unicode-segmentation 1.14.0
 
@@ -2230,7 +2627,231 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### Text 59
+### Text 70
+
+Used by: @lezer/common 1.5.7, @lezer/css 1.3.9, @lezer/highlight 1.2.5, @lezer/html 1.3.14, @lezer/javascript 1.5.8, @lezer/lr 1.4.14, @lezer/php 1.0.6, @lezer/rust 1.0.3, @lezer/sass 1.1.0, @lezer/xml 1.0.7
+
+```text
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 71
+
+Used by: @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-css 6.3.1, @codemirror/lang-html 6.4.12, @codemirror/lang-javascript 6.2.5, @codemirror/lang-json 6.0.2, @codemirror/lang-markdown 6.5.3, @codemirror/lang-php 6.0.2, @codemirror/lang-python 6.2.1, @codemirror/lang-rust 6.0.2, @codemirror/lang-sass 6.0.2, @codemirror/lang-sql 6.10.0, @codemirror/lang-vue 0.1.3, @codemirror/lang-xml 6.1.0, @codemirror/language 6.13.1, @codemirror/legacy-modes 6.5.5, @codemirror/lint 6.9.8, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.5
+
+```text
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 72
+
+Used by: @codemirror/merge 6.13.0
+
+```text
+MIT License
+
+Copyright (C) 2018-2022 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 73
+
+Used by: @lezer/markdown 1.8.3, @lezer/python 1.1.22
+
+```text
+MIT License
+
+Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 74
+
+Used by: @lezer/json 1.0.3
+
+```text
+MIT License
+
+Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>, Arun Srinivasan <rulfzid@gmail.com>, and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 75
+
+Used by: @marijn/find-cluster-break 1.0.4
+
+```text
+MIT License
+
+Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 76
+
+Used by: @codemirror/lang-yaml 6.1.4
+
+```text
+MIT License
+
+Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 77
+
+Used by: @lezer/yaml 1.1.0
+
+```text
+MIT License
+
+Copyright (C) 2024 by Marijn Haverbeke <marijnh@gmail.com> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 78
 
 Used by: @tauri-apps/api 2.13.0, tauri 2.13.1, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-opener 2.7.3, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1
 
@@ -2258,7 +2879,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 60
+### Text 79
 
 Used by: tauri-plugin-single-instance 2.5.5
 
@@ -2286,7 +2907,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 61
+### Text 80
 
 Used by: json-patch 5.0.0
 
@@ -2314,7 +2935,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 62
+### Text 81
 
 Used by: cfb 0.14.0
 
@@ -2342,7 +2963,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 63
+### Text 82
 
 Used by: filedescriptor 0.8.3, portable-pty 0.9.0
 
@@ -2370,7 +2991,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 64
+### Text 83
 
 Used by: infer 0.22.0
 
@@ -2398,7 +3019,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 65
+### Text 84
 
 Used by: raw-window-handle 0.6.2
 
@@ -2426,7 +3047,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 66
+### Text 85
 
 Used by: window-vibrancy 0.8.1
 
@@ -2454,7 +3075,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 67
+### Text 86
 
 Used by: wry 0.58.2
 
@@ -2482,7 +3103,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 68
+### Text 87
 
 Used by: serialize-to-javascript 0.1.2
 
@@ -2510,7 +3131,35 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 69
+### Text 88
+
+Used by: @replit/codemirror-lang-svelte 6.0.0
+
+```text
+MIT License
+
+Copyright (c) 2021 Replit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Text 89
 
 Used by: urlpattern 0.6.0
 
@@ -2538,7 +3187,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 70
+### Text 90
 
 Used by: rfd 0.18.0
 
@@ -2566,7 +3215,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 71
+### Text 91
 
 Used by: jsonptr 0.8.2
 
@@ -2594,7 +3243,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 72
+### Text 92
 
 Used by: muda 0.22.3
 
@@ -2622,7 +3271,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 73
+### Text 93
 
 Used by: web-time 1.1.0
 
@@ -2650,7 +3299,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 74
+### Text 94
 
 Used by: @xterm/xterm 6.0.0
 
@@ -2678,7 +3327,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 75
+### Text 95
 
 Used by: Rust standard library of the toolchain that built the app
 
@@ -2706,7 +3355,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 76
+### Text 96
 
 Used by: tokio 1.55.0
 
@@ -2734,7 +3383,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 77
+### Text 97
 
 Used by: webview2-com 0.39.1
 
@@ -2762,7 +3411,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 78
+### Text 98
 
 Used by: webview2-com-sys 0.39.1
 
@@ -2790,7 +3439,33 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 79
+### Text 99
+
+Used by: simdutf8 0.1.5
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Text 100
 
 Used by: option-ext 0.2.0
 
@@ -3170,7 +3845,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### Text 80
+### Text 101
 
 Used by: anyhow 1.0.105, ctor 1.0.15, erased-serde 0.4.12, itoa 1.0.19, lazy_static 1.5.1, pin-project-lite 0.2.19, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_json 1.0.157, siphasher 1.0.6, thiserror 1.0.69, thiserror 2.0.24, typeid 1.0.3, winnow 1.0.5, zmij 1.0.23
 
@@ -3200,7 +3875,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 81
+### Text 102
 
 Used by: open 5.4.5
 
@@ -3232,7 +3907,35 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 82
+### Text 103
+
+Used by: typenum 1.20.1
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014 Paho Lurie-Gregg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Text 104
 
 Used by: phf 0.14.0, phf_shared 0.14.0
 
@@ -3259,9 +3962,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 83
+### Text 105
 
-Used by: aho-corasick 1.1.5, memchr 2.8.4, walkdir 2.5.1
+Used by: aho-corasick 1.1.5, globset 0.4.22, ignore 0.4.35, memchr 2.8.4, walkdir 2.5.1
 
 ```text
 The MIT License (MIT)
@@ -3287,7 +3990,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 84
+### Text 106
 
 Used by: nix 0.28.0
 
@@ -3315,7 +4018,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 85
+### Text 107
 
 Used by: quick-xml 0.42.0
 
@@ -3345,7 +4048,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 86
+### Text 108
 
 Used by: same-file 1.0.6, winapi-util 0.1.11
 
@@ -3373,9 +4076,37 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 87
+### Text 109
 
-Used by: crossbeam-channel 0.5.17, crossbeam-utils 0.8.23
+Used by: bstr 1.14.0
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018-2019 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Text 110
+
+Used by: crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23
 
 ```text
 The MIT License (MIT)
@@ -3407,7 +4138,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 88
+### Text 111
 
 Used by: base64 0.23.1
 
@@ -3435,7 +4166,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 89
+### Text 112
 
 Used by: icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, zerofrom 0.1.8, zerotrie 0.2.5, zerovec 0.11.9
 
@@ -3488,7 +4219,31 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### Text 90
+### Text 113
+
+Used by: encoding_rs 0.8.44
+
+```text
+encoding_rs is copyright Mozilla Foundation.
+
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+https://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
+
+This crate includes data derived from the data files supplied
+with the WHATWG Encoding Standard, which, when incorporated into
+source code, are licensed under the BSD 3-Clause License
+<LICENSE-WHATWG>.
+
+Test code within encoding_rs is dedicated to the Public Domain when so
+designated (see the individual files for PD/CC0-dedicated sections).
+```
+
+### Text 114
 
 Used by: dpi 0.1.2
 

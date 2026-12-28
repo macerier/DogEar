@@ -92,7 +92,7 @@ fn the_copy_is_there_before_the_new_state_and_is_never_replaced() {
         )
         .unwrap();
     store.flush().unwrap();
-    assert!(read(dir.path(), "state.json").contains("\"version\": 2"));
+    assert!(read(dir.path(), "state.json").contains("\"version\": 3"));
     assert_eq!(read(dir.path(), "state.v1.json"), STATES[1]);
     // A later old file, written after going back to the old application.
     fs::write(dir.path().join("state.json"), STATES[0]).unwrap();
@@ -112,7 +112,7 @@ fn a_state_that_cannot_be_copied_is_not_replaced() {
 
 #[test]
 fn a_current_state_is_not_copied() {
-    let dir = folder("state.json", r#"{"version":2,"projects":[]}"#);
+    let dir = folder("state.json", r#"{"version":3,"projects":[]}"#);
     load_state(dir.path());
     assert_eq!(file_names(dir.path()), ["state.json"]);
 }
@@ -156,4 +156,25 @@ fn settings_that_cannot_be_copied_are_not_replaced() {
     let mut seen = loaded.content;
     assert!(save_settings(dir.path(), &loaded.settings, &mut seen).is_err());
     assert_eq!(read(dir.path(), "settings.json"), SETTINGS[2]);
+}
+
+#[test]
+fn a_later_old_state_is_copied_under_a_name_of_its_own() {
+    let dir = folder("state.json", STATES[1]);
+    load_state(dir.path());
+    // Written by the old application after going back to it.
+    fs::write(dir.path().join("state.json"), STATES[0]).unwrap();
+    let loaded = load_state(dir.path());
+    assert!(loaded.converted && loaded.saving_enabled);
+    assert_eq!(read(dir.path(), "state.v1.json"), STATES[1]);
+    let others = || -> Vec<String> {
+        let names = file_names(dir.path()).into_iter();
+        names.filter(|n| n.starts_with("state.v1-")).collect()
+    };
+    let copies = others();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(read(dir.path(), &copies[0]), STATES[0]);
+    // Nothing new for the same content again.
+    load_state(dir.path());
+    assert_eq!(others(), copies);
 }

@@ -8,6 +8,8 @@ const SENTENCES: Record<string, string> = {
   state_unreadable: "The saved state could not be read, so DogEar started empty.",
   state_backup_failed: "A backup copy of the state file could not be made.",
   state_repaired: "Parts of the saved state were invalid and have been repaired.",
+  draft_unreadable:
+    "The unsaved text of a file could not be read, so its tab shows the file as it is on disk. The text was kept here:",
   state_save_failed: "Your latest changes could not be saved.",
   state_saving_disabled: "Saving is off: changes made now will be lost when DogEar closes.",
   settings_invalid: "settings.json contains an error, so the default settings are in use.",

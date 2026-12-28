@@ -1,4 +1,5 @@
-// The boundary with the Rust backend. No other file may call `invoke` or `listen`.
+// The boundary with the Rust backend. Only this file and `files/tauri.ts`, which holds the file
+// commands, call `invoke` or `listen`.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -14,6 +15,16 @@ export interface Tab {
   hadConversation: boolean;
   groupId: string | null;
   seen?: Seen | null;
+  /** Null is a terminal tab. */
+  file: FileTab | null;
+}
+
+/** What makes a tab show a file instead of a terminal; the view is as the workspace gives it. */
+export interface FileTab {
+  path: string;
+  line: number;
+  column: number;
+  topLine: number;
 }
 
 /** The last time the user saw what the Claude session of a tab waits with. */
@@ -56,6 +67,8 @@ export interface Panels {
   sidebarWidth: number;
   bottomVisible: boolean;
   bottomHeight: number;
+  /** Of the file tree in the sidebar. */
+  filesHeight: number;
 }
 
 export interface Snapshot {
@@ -205,6 +218,8 @@ export interface Settings {
   saveTerminalHistory: boolean;
   /** After this long a session that waits for the next message is idle and no longer counted. */
   idleAfterMinutes: number;
+  /** Ctrl+P opens the file box from a terminal too. */
+  ctrlPOpensFiles: boolean;
   profiles: Profile[];
 }
 
@@ -393,7 +408,13 @@ export interface Backend {
   projectActivate(id: string): Promise<Snapshot>;
   projectMove(id: string, toIndex: number): Promise<Snapshot>;
   /** At the end of the group, or of the project. */
-  tabCreate(projectId: string, profileId: string | null, groupId: string | null): Promise<Snapshot>;
+  /** `cwd` is an existing folder, instead of the one of the project. */
+  tabCreate(
+    projectId: string,
+    profileId: string | null,
+    groupId: string | null,
+    cwd?: string,
+  ): Promise<Snapshot>;
   tabClose(id: string): Promise<Snapshot>;
   tabActivate(id: string): Promise<Snapshot>;
   tabRename(id: string, title: string | null): Promise<Snapshot>;
@@ -424,6 +445,8 @@ export interface Backend {
   historyClear(): Promise<void>;
   /** The answer to `onHistoryFlush`, once everything is saved. */
   historyFlushed(): Promise<void>;
+  /** Resolves once the state is on disk; rejects when saving is off or the write fails. */
+  statePersist(): Promise<void>;
   /** The application is about to exit and waits, shortly, for the histories. */
   onHistoryFlush(handler: () => void): Promise<Unlisten>;
   ptyWrite(pty: PtyRef, data: Uint8Array): Promise<void>;
@@ -471,6 +494,14 @@ export interface Backend {
   /** One for each change. */
   onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
   onMinimised(handler: (minimised: boolean) => void): Promise<Unlisten>;
+
+  // File tabs. The files themselves are in `files/contract.ts`.
+  /** `tabId` is the new tab's. A path open in any project makes that tab and project active instead. */
+  fileTabOpen(projectId: string, path: string, groupId: string | null, tabId: string): Promise<Snapshot>;
+  /** Sends no snapshot. */
+  fileTabView(tabId: string, line: number, column: number, topLine: number): Promise<void>;
+  /** For the tabs, in all projects, whose path is `from` or under it. */
+  fileTabsRenamed(from: string, to: string): Promise<Snapshot>;
 }
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
@@ -490,8 +521,8 @@ export const tauriBackend: Backend = {
   projectRemove: (id) => invoke("project_remove", { id }),
   projectActivate: (id) => invoke("project_activate", { id }),
   projectMove: (id, toIndex) => invoke("project_move", { id, toIndex }),
-  tabCreate: (projectId, profileId, groupId) =>
-    invoke("tab_create", { projectId, profileId, groupId }),
+  tabCreate: (projectId, profileId, groupId, cwd) =>
+    invoke("tab_create", { projectId, profileId, groupId, cwd }),
   tabClose: (id) => invoke("tab_close", { id }),
   tabActivate: (id) => invoke("tab_activate", { id }),
   tabRename: (id, title) => invoke("tab_rename", { id, title }),
@@ -544,6 +575,7 @@ export const tauriBackend: Backend = {
     invoke("history_save", new TextEncoder().encode(text), { headers: { "x-tab": tabId } }),
   historyClear: () => invoke("history_clear"),
   historyFlushed: () => invoke("history_flushed"),
+  statePersist: () => invoke("state_persist"),
   onHistoryFlush: (handler) => subscribe("history-flush", handler),
   appReady: () => invoke("app_ready"),
   onPtyExit: (handler) => subscribe("pty-exit", handler),
@@ -554,4 +586,9 @@ export const tauriBackend: Backend = {
   onSettings: (handler) => subscribe("settings", handler),
   onTabStatus: (handler) => subscribe("tab-status", handler),
   onMinimised: (handler) => subscribe("minimised", handler),
+
+  fileTabOpen: (projectId, path, groupId, tabId) =>
+    invoke("file_tab_open", { projectId, path, groupId, tabId }),
+  fileTabView: (tabId, line, column, topLine) => invoke("file_tab_view", { tabId, line, column, topLine }),
+  fileTabsRenamed: (from, to) => invoke("file_tabs_renamed", { from, to }),
 };

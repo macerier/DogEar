@@ -4,11 +4,12 @@ import type { TabStatus } from "../contract";
 import { FakeBackend, makeGroup, makeProject, makeTab } from "../testing/fakeBackend";
 import { FakeView } from "../testing/fakeView";
 import { AppController, BUSY_POLL_MS } from "./controller";
+import { FakeFiles } from "../testing/fakeFiles";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function setup(backend: FakeBackend) {
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   await flush();
   return { app, backend, state: () => get(app.state) };
@@ -67,7 +68,7 @@ describe("session states", () => {
     const backend = grouped();
     backend.snapshot.projects[0].tabs[0].profileId = "claude";
     backend.busy = { b: ["node.exe"] };
-    const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+    const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
     await app.boot();
     await vi.advanceTimersByTimeAsync(BUSY_POLL_MS);
     // Not the Claude tab, nor those of a project never shown.

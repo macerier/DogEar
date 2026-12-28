@@ -3,22 +3,28 @@
   import Dialogs from "./components/Dialogs.svelte";
   import Menu from "./components/Menu.svelte";
   import Notices from "./components/Notices.svelte";
+  import QuickOpen from "./components/QuickOpen.svelte";
   import SettingsView from "./components/SettingsView.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TabBar from "./components/TabBar.svelte";
   import TerminalArea from "./components/TerminalArea.svelte";
   import type { Backend } from "./lib/contract";
+  import type { FilesBackend } from "./lib/files/contract";
   import { AppController } from "./lib/state/controller";
-  import { focusOf, handleKey, handleMouseUp } from "./lib/state/keyboard";
+  import { focusOf, handleKey, handleKeyAfter, handleMouseUp } from "./lib/state/keyboard";
   import { createXtermView } from "./lib/terminal/xtermView";
 
-  let { backend }: { backend: Backend } = $props();
+  let { backend, files }: { backend: Backend; files: FilesBackend } = $props();
   let host = $state<HTMLElement>();
 
   // svelte-ignore state_referenced_locally
-  const app = new AppController(backend, (_, events, size, env) =>
-    // Not a spread, which would read the settings once and keep them.
-    createXtermView(events, size, Object.assign(env, { host: host! })),
+  const app = new AppController(
+    backend,
+    (_, events, size, env) =>
+      // Not a spread, which would read the settings once and keep them.
+      createXtermView(events, size, Object.assign(env, { host: host! })),
+    // svelte-ignore state_referenced_locally
+    files,
   );
   const ui = app.state;
 
@@ -42,6 +48,7 @@
     app.setFocused(document.hasFocus());
     window.addEventListener("mouseup", onMouseUp, true);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", handleKeyAfter);
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("contextmenu", onMenu);
 
@@ -52,6 +59,7 @@
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", handleKeyAfter);
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("contextmenu", onMenu);
@@ -65,11 +73,19 @@
     <TabBar {app} />
     <Notices {app} />
     <TerminalArea {app} bind:host />
-    <!-- Reserved for the file tree and editor. -->
-    <section class="bottom" aria-label="Files" hidden></section>
   </main>
 </div>
 <Menu {app} />
+{#if $ui.quickOpen}
+  <QuickOpen
+    {files}
+    root={$ui.quickOpen.root}
+    recent={$ui.quickOpen.recent}
+    onopen={({ path, line, column }) =>
+      void app.openFile(path, { line: line ?? undefined, column: column ?? undefined })}
+    onclose={() => app.closeQuickOpen()}
+  />
+{/if}
 {#if $ui.settingsOpen}<SettingsView {app} />{/if}
 <Dialogs {app} />
 
@@ -147,8 +163,5 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-  }
-  [hidden] {
-    display: none;
   }
 </style>

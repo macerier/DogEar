@@ -1,5 +1,5 @@
 // Output, size and lifetime of terminals in the real application.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as app from "../lib/app.mjs";
 import { writeSettings } from "../lib/claude.mjs";
@@ -194,8 +194,11 @@ async function minimumSize(dir) {
   return note;
 }
 
-/** The terminals behind the one on screen start with the size the maximised window ends with. */
-async function maximisedStart(dir) {
+/**
+ * The terminals behind the one on screen start with the size the maximised window ends with.
+ * With a file on screen all of them are behind, and none waits for the whole time allowed.
+ */
+async function maximisedStart(dir, fileInFront = false) {
   const [state, work] = folders(dir, "state", "work");
   const ids = ["first", "front", "last"];
   const files = ids.map((id) => join(dir, `${id}.json`));
@@ -211,14 +214,29 @@ async function maximisedStart(dir) {
   await app.running(one, tabs);
   await app.command(one, "tabActivate", tabs[1]);
   await sizes();
+  if (fileInFront) {
+    const path = join(work, "front.txt");
+    writeFileSync(path, "front\n");
+    await app.evaluate(one, `void __dogear.openFile(${JSON.stringify(path)})`);
+    await until("the file tab", () => app.evaluate(one, `!!document.querySelector(".cm-content")`));
+  }
   await gone(await app.quit(one));
 
   const file = join(state, "state.json");
   const window = { x: 60, y: 70, width: 900, height: 600, maximized: true };
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), window }));
   files.forEach((f) => rmSync(f));
+  const launched = Date.now();
   one = await app.start(state);
   const started = await sizes();
+  const took = Math.max(...files.map((f) => statSync(f).mtimeMs)) - launched;
+  if (fileInFront) {
+    check(!(await app.evaluate(one, "__dogear.terminals.visibleId")), "a terminal is on screen");
+    // A size that was never seen to change would hold them for 1.5 s after the window is shown.
+    check(took < 1500, `the programs started ${Math.round(took)} ms after the launch`);
+    await app.command(one, "tabActivate", tabs[1]);
+    await sleep(500);
+  }
   const front = await app.size(one);
   check(one.window.zoomed, "not maximised");
   check(
@@ -226,7 +244,7 @@ async function maximisedStart(dir) {
     `terminal on screen ${front.cols}x${front.rows}, started with ${started.map((s) => `${s.cols}x${s.rows}`)}`,
   );
   await gone(await app.quit(one));
-  return `${front.cols}x${front.rows}`;
+  return `${front.cols}x${front.rows}, programs up ${Math.round(took)} ms after the launch`;
 }
 
 /** Pixels of the terminal that differ clearly from its background, from a screenshot. */
@@ -309,7 +327,8 @@ export default [
   ["resize during output", onScreen(resizeDuringOutput)],
   ["switching tabs and projects during output", onScreen(switchingDuringOutput)],
   ["minimum window size", onScreen(minimumSize)],
-  ["hidden terminals of a maximised start", onScreen(maximisedStart)],
+  ["hidden terminals of a maximised start", onScreen((dir) => maximisedStart(dir))],
+  ["hidden terminals of a maximised start with a file in front", onScreen((dir) => maximisedStart(dir, true))],
   ["resize while typing", onScreen(resizeWhileTyping)],
   ["restart of an exited shell", restartExited],
   ["ten terminals", tenTerminals],

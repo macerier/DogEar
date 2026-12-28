@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeProject, makeSettings, makeTab } from "../testing/fakeBackend";
+import { makeFileTab, makeProject, makeSettings, makeTab } from "../testing/fakeBackend";
 import { tabTitles } from "./snapshot";
 
 describe("tabTitles with session names", () => {
@@ -22,5 +22,26 @@ describe("tabTitles with session names", () => {
       makeTab("b", { profileId: "gone", sessionTitle: "Left over" }),
     ]);
     expect(tabTitles(project, profiles)).toEqual({ a: "Shell 1", b: "Shell 2" });
+  });
+});
+
+describe("tabTitles of file tabs", () => {
+  const profiles = makeSettings().profiles;
+
+  it("is the file name, with its folder when two names are equal, and takes no number", () => {
+    const project = makeProject("p", [
+      makeTab("s"),
+      makeFileTab("a", "C:\\w\\routes\\index.ts"),
+      makeFileTab("b", "C:\\w\\lib\\Index.ts"),
+      makeFileTab("c", "C:\\w\\notes.md"),
+      makeTab("t"),
+    ]);
+    expect(tabTitles(project, profiles)).toEqual({
+      s: "Shell 1",
+      a: "routes\\index.ts",
+      b: "lib\\Index.ts",
+      c: "notes.md",
+      t: "Shell 2",
+    });
   });
 });

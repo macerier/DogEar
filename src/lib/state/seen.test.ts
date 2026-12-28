@@ -7,6 +7,7 @@ import { AppController } from "./controller";
 import { SEEN_AFTER_MS } from "./seen";
 import { matches, sessionRows, sortRows, idleLonger } from "./sessions";
 import { conditions, countsOf } from "./status";
+import { FakeFiles } from "../testing/fakeFiles";
 
 const HOUR = 3_600_000;
 const claude = (id: string, extra = {}) => makeTab(id, { profileId: "claude", claudeSessionId: `s-${id}`, ...extra });
@@ -14,7 +15,7 @@ const backendWith = (...tabs: ReturnType<typeof claude>[]) => new FakeBackend([m
 const after = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 async function open(backend: FakeBackend, focused = true) {
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   app.setFocused(focused);
   const booted = app.boot();
   await after(50);

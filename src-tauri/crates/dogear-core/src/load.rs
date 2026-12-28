@@ -11,13 +11,11 @@ use uuid::Uuid;
 
 use crate::atomic::{write_atomic, RetryPolicy};
 use crate::json::{clamp_integer, parse_object};
-use crate::model::{Project, State, STATE_VERSION};
+use crate::model::{Project, State, Tab, SHELL_PROFILE_ID, STATE_VERSION};
 use crate::notice::Notice;
-use crate::paths::folder_name;
+use crate::paths::{folder_name, normalize_path, parent_folder};
 
 pub const STATE_FILE: &str = "state.json";
-/// The last state written by a version without groups.
-const OLD_STATE_COPY: &str = "state.v1.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadOutcome {
@@ -36,6 +34,8 @@ pub struct LoadedState {
     pub saving_enabled: bool,
     /// The state differs from the file and should be saved.
     pub repaired: bool,
+    /// The file was of an older version.
+    pub converted: bool,
     pub notices: Vec<Notice>,
 }
 
@@ -94,9 +94,10 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
     let no_projects = !object.contains_key("projects") && object.keys().any(|key| key != "version");
     migrate(&mut object);
     clamp_numbers(&mut object);
+    let files = files_given(&object);
     match serde_json::from_value::<State>(Value::Object(object)) {
         Ok(mut state) => {
-            let repaired = normalise(&mut state) || no_projects;
+            let repaired = normalise(&mut state) || no_projects || files_read(&state) < files;
             let mut loaded = empty(LoadOutcome::Ok);
             loaded.state = state;
             loaded.repaired = repaired;
@@ -110,7 +111,9 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
             }
             // Here, before anything can be saved over the file.
             if version < u64::from(STATE_VERSION) {
-                if let Err(error) = preserve(folder, OLD_STATE_COPY, &bytes) {
+                // Named after the version that wrote it: `state.v1.json`, `state.v2.json`.
+                loaded.converted = true;
+                if let Err(error) = keep_old(folder, version.max(1), &bytes, options) {
                     loaded.saving_enabled = false;
                     loaded
                         .notices
@@ -144,6 +147,7 @@ fn empty(outcome: LoadOutcome) -> LoadedState {
         outcome,
         saving_enabled: true,
         repaired: false,
+        converted: false,
         notices: Vec::new(),
     }
 }
@@ -208,6 +212,28 @@ fn set_aside(folder: &Path, bytes: &[u8], options: &LoadOptions, why: Rejected) 
     loaded
 }
 
+/// The copy of an older state. One of that name with other content, left by an earlier
+/// conversion, stays, and this one gets a name of its own.
+fn keep_old(folder: &Path, version: u64, bytes: &[u8], options: &LoadOptions) -> io::Result<()> {
+    let stem = format!("state.v{version}");
+    let name = format!("{stem}.json");
+    match read(&folder.join(&name), &options.retry)? {
+        None => preserve(folder, &name, bytes),
+        Some(there) if there == bytes => Ok(()),
+        Some(_) => {
+            let own = format!("{stem}-");
+            let kept = fs::read_dir(folder)?.flatten().any(|entry| {
+                entry.file_name().to_string_lossy().starts_with(&own)
+                    && fs::read(entry.path()).is_ok_and(|copy| copy == bytes)
+            });
+            if kept {
+                return Ok(());
+            }
+            back_up(folder, &stem, bytes, options).map(drop)
+        }
+    }
+}
+
 /// Keeps `bytes` as `name`, unless a copy of that name is there already. The
 /// copy appears whole or not at all, so that a crash leaves no half of one.
 pub(crate) fn preserve(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -249,7 +275,22 @@ fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Brings an older layout up to the current one. Version 2 only added fields, so
+/// The tabs of the file that say they show a file.
+fn files_given(object: &Map<String, Value>) -> usize {
+    let list = |value: Option<&Value>| value.and_then(Value::as_array).cloned();
+    list(object.get("projects"))
+        .into_iter()
+        .flatten()
+        .flat_map(|project| list(project.get("tabs")).unwrap_or_default())
+        .filter(|tab| tab.get("file").is_some_and(|file| !file.is_null()))
+        .count()
+}
+
+fn files_read(state: &State) -> usize {
+    state.file_tabs().count()
+}
+
+/// Brings an older layout up to the current one. Versions 2 and 3 only added fields, so
 /// their defaults are all there is to do.
 fn migrate(object: &mut Map<String, Value>) {
     object.insert("version".into(), STATE_VERSION.into());
@@ -295,6 +336,22 @@ fn normalise_groups(project: &mut Project, ids: &mut HashSet<Uuid>) {
     project.regroup();
 }
 
+/// A file tab has an absolute path, the folder of it, and nothing of a terminal. One
+/// without such a path is a terminal tab.
+fn normalise_file(tab: &mut Tab) {
+    let Some(file) = &mut tab.file else { return };
+    let Some(path) = normalize_path(&file.path) else {
+        tab.file = None;
+        return;
+    };
+    tab.cwd = parent_folder(&path);
+    file.path = path;
+    tab.profile_id = SHELL_PROFILE_ID.into();
+    tab.claude_session_id = None;
+    tab.session_title = None;
+    tab.had_conversation = false;
+}
+
 /// Restores the invariants the registry relies on. Returns whether anything changed.
 fn normalise(state: &mut State) -> bool {
     let before = state.clone();
@@ -314,6 +371,7 @@ fn normalise(state: &mut State) -> bool {
                 // The pointer keeps meaning the first tab that had the id.
                 tab.id = Uuid::new_v4();
             }
+            normalise_file(tab);
             if tab.cwd.is_empty() {
                 tab.cwd.clone_from(&project.path);
             }

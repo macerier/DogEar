@@ -4,28 +4,32 @@ import type { AppController } from "./controller";
 import { get } from "svelte/store";
 import { menu } from "../../components/menu";
 
-export type Focus = "terminal" | "input" | "other";
+export type Focus = "terminal" | "editor" | "input" | "other";
 
 export function focusOf(target: EventTarget | null): Focus {
   if (!(target instanceof Element)) return "other";
   // xterm reads the keyboard through a textarea of its own.
   if (target.closest(".terminal")) return "terminal";
+  // CodeMirror, its search and go-to-line fields included.
+  if (target.closest(".cm-editor")) return "editor";
   return target.matches("input, textarea, select, [contenteditable]") ? "input" : "other";
 }
 
-/** A click that lands on nothing that takes the keyboard gives it back to the terminal. */
+/** A click that lands on nothing that takes the keyboard gives it back to the tab. */
 export function handleMouseUp(target: EventTarget | null, app: AppController): void {
   if (focusOf(target) !== "other") return;
   if (target instanceof Element && target.closest("dialog, [role='menu']")) return;
+  // Its keys (arrows, F2, Delete) work after a click in it.
+  if (target instanceof Element && target.closest(".files [role='tree']")) return;
   app.focusTerminal();
 }
 
-/** F6: from the terminal to the active project, from anywhere else to the terminal. */
+/** F6: from the tab to the active project, from anywhere else to the tab. */
 function toggleFocus(focus: Focus, app: AppController): void {
   menu.set(null);
   const project = document.querySelector<HTMLElement>(".sidebar .project[aria-current='true']");
-  if (focus === "terminal") project?.focus();
-  else app.terminals?.focusVisible();
+  if (focus === "terminal" || focus === "editor") project?.focus();
+  else app.focusContent();
 }
 
 /** Ctrl+Shift+A: xterm sends nothing for it, so no program in a terminal can want it. */
@@ -47,15 +51,23 @@ export function handleKey(
   copy: (text: string) => void,
 ): void {
   if (event.isComposing) return;
-  if (isBrowserShortcut(event)) event.preventDefault();
+  // In the editor CodeMirror comes first, and it ignores what is prevented: see `handleKeyAfter`.
+  if (isBrowserShortcut(event) && focusOf(event.target) !== "editor") event.preventDefault();
   const shortcut = matchShortcut(event);
-  const { dialog, settingsOpen, sessionsOpen } = get(app.state);
+  const { dialog, settingsOpen, sessionsOpen, quickOpen, settings } = get(app.state);
   if (dialog || settingsOpen) return;
 
   const swallow = () => {
     event.preventDefault();
     event.stopPropagation();
   };
+  // The box has the keyboard; nothing behind it changes.
+  if (quickOpen) {
+    if (shortcut?.type === "quickOpen") swallow();
+    return;
+  }
+  const focus = focusOf(event.target);
+  const afterCtrlX = focus === "terminal" && app.chords.press(app.terminals?.visibleId ?? "", event);
   if (isSessionsKey(event)) {
     swallow();
     if (!event.repeat) app.toggleSessions();
@@ -68,7 +80,6 @@ export function handleKey(
   }
   if (!shortcut) return;
 
-  const focus = focusOf(event.target);
   const session = app.terminals?.visible;
   // The terminals behind the Sessions view take nothing: the key stays with the view.
   const forTerminal = ["copy", "copyIfSelection", "paste", "shiftEnter"].includes(shortcut.type);
@@ -77,7 +88,7 @@ export function handleKey(
   switch (shortcut.type) {
     case "copy":
     case "copyIfSelection": {
-      if (focus === "input") return;
+      if (focus === "input" || focus === "editor") return;
       const selection = session?.view.getSelection();
       if (selection) {
         copy(selection);
@@ -91,15 +102,24 @@ export function handleKey(
       return;
     }
     case "paste":
-      if (focus === "input") return;
+      if (focus === "input" || focus === "editor") return;
       // No preventDefault: the webview then raises a paste event on the focused element.
       event.stopPropagation();
-      if (focus === "other") session?.view.focus();
+      if (focus === "other") app.focusContent();
       return;
     case "shiftEnter":
       if (focus !== "terminal") return;
       swallow(); // also keeps the keypress, which would send a plain CR
       session?.input("\x1b\r");
+      return;
+    case "quickOpen":
+      if (focus === "terminal" && !shortcut.always) {
+        if (settings?.ctrlPOpensFiles === false || afterCtrlX || event.repeat) return;
+      }
+      // Without a project there is nothing to list, and the key stays where it was going.
+      if (!app.openQuickOpen()) return;
+      menu.set(null);
+      swallow();
       return;
     case "toggleFocus":
       swallow();
@@ -111,4 +131,9 @@ export function handleKey(
       swallow();
       if (!event.repeat || shortcut.type === "stepTab" || shortcut.type === "zoom") void app.run(shortcut);
   }
+}
+
+/** In the bubble phase: what the editor left of the page's own keys is suppressed too. */
+export function handleKeyAfter(event: KeyboardEvent): void {
+  if (!event.isComposing && isBrowserShortcut(event)) event.preventDefault();
 }

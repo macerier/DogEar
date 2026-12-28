@@ -1,16 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { FakeBackend, makeProject, makeTab } from "../testing/fakeBackend";
 import { FakeView } from "../testing/fakeView";
 import { AppController } from "./controller";
-import { handleKey, handleMouseUp } from "./keyboard";
+import { handleKey, handleKeyAfter, handleMouseUp } from "./keyboard";
+import { FakeFiles } from "../testing/fakeFiles";
 
 async function setup() {
   let view!: FakeView;
   const backend = new FakeBackend([makeProject("p", [makeTab("a")])]);
   const app = new AppController(backend, (_, events) => {
     return (view = new FakeView(events));
-  });
+  }, new FakeFiles());
   await app.boot();
   await new Promise((r) => setTimeout(r, 0));
   const terminal = document.createElement("div");
@@ -23,10 +24,13 @@ async function setup() {
     const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
     const reached = vi.fn();
     const listener = (e: Event) => handleKey(e as KeyboardEvent, app, copy);
+    const after = (e: Event) => handleKeyAfter(e as KeyboardEvent);
     window.addEventListener("keydown", listener, true);
+    window.addEventListener("keydown", after);
     target.addEventListener("keydown", reached, { once: true });
     target.dispatchEvent(event);
     window.removeEventListener("keydown", listener, true);
+    window.removeEventListener("keydown", after);
     target.removeEventListener("keydown", reached);
     return { prevented: event.defaultPrevented, reached: reached.mock.calls.length > 0 };
   }
@@ -80,7 +84,8 @@ describe("handleKey guards", () => {
 
   it("runs no shortcut under a dialog", async () => {
     const { app, backend, textarea, press } = await setup();
-    backend.emitClose({ busy: [] });
+    backend.emitClose({ busy: [{ tabId: "a", processes: ["node"] }] });
+    await flush();
     expect(get(app.state).dialog).not.toBeNull();
     expect(press(textarea, newTab)).toEqual({ prevented: false, reached: true });
     press(textarea, { code: "Enter", shiftKey: true });
@@ -163,5 +168,161 @@ describe("F6", () => {
     const focused = view.focused;
     press(button, f6);
     expect(view.focused).toBe(focused);
+  });
+});
+
+describe("keys in the editor", () => {
+  async function withEditor() {
+    const all = await setup();
+    document.body.innerHTML = "";
+    const host = document.body.appendChild(document.createElement("div"));
+    host.className = "cm-editor";
+    const content = host.appendChild(document.createElement("div"));
+    content.setAttribute("contenteditable", "true");
+    /** What CodeMirror would be told, which ignores what is already prevented. */
+    const seen: boolean[] = [];
+    content.addEventListener("keydown", (e) => seen.push(e.defaultPrevented));
+    return { ...all, content, seen };
+  }
+
+  it.each(["KeyS", "KeyF", "KeyG", "KeyH", "KeyU", "KeyR"])(
+    "gives Ctrl+%s to the editor first and suppresses the page's own after",
+    async (code) => {
+      const { content, seen, press } = await withEditor();
+      expect(press(content, { code, ctrlKey: true })).toEqual({ prevented: true, reached: true });
+      expect(seen).toEqual([false]);
+    },
+  );
+
+  it("suppresses reload and caret browsing there too", async () => {
+    const { content, press } = await withEditor();
+    for (const code of ["F5", "F7"]) expect(press(content, { code }).prevented).toBe(true);
+  });
+
+  it("leaves copy, paste and Shift+Enter to the editor", async () => {
+    const { content, copy, press } = await withEditor();
+    for (const init of [
+      { code: "KeyC", ctrlKey: true },
+      { code: "KeyV", ctrlKey: true },
+      { code: "Enter", shiftKey: true },
+    ]) {
+      expect(press(content, init)).toEqual({ prevented: false, reached: true });
+    }
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the application's shortcuts", async () => {
+    const { backend, content, press } = await withEditor();
+    expect(press(content, newTab)).toEqual({ prevented: true, reached: false });
+    await flush();
+    expect(backend.calls.some((c) => c[0] === "tabCreate")).toBe(true);
+  });
+
+  it("is not taken the focus from by a click in it", async () => {
+    const { app, content } = await withEditor();
+    const focus = vi.spyOn(app, "focusTerminal");
+    handleMouseUp(content, app);
+    expect(focus).not.toHaveBeenCalled();
+  });
+});
+
+describe("quick open keys", () => {
+  const ctrlP = { key: "p", code: "KeyP", ctrlKey: true };
+  const ctrlX = { key: "x", code: "KeyX", ctrlKey: true };
+  const open = { prevented: true, reached: false };
+  const passed = { prevented: true, reached: true };
+  const box = (app: AppController) => get(app.state).quickOpen;
+
+  async function ready() {
+    const all = await setup();
+    // A keydown only counts for the tab on screen.
+    const press = (init: KeyboardEventInit, target: Element = all.textarea) => all.press(target, init);
+    return { ...all, key: press };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("opens with Ctrl+P, from a terminal too, and with Ctrl+Shift+P", async () => {
+    const { app, key, button } = await ready();
+    expect(key(ctrlP)).toEqual(open);
+    expect(box(app)).toMatchObject({ root: "C:\\work\\p" });
+    app.closeQuickOpen();
+    expect(key(ctrlP, button)).toEqual(open);
+    app.closeQuickOpen();
+    expect(key({ ...ctrlP, shiftKey: true })).toEqual(open);
+    expect(box(app)).not.toBeNull();
+  });
+
+  it("gives the terminal the Ctrl+P that follows Ctrl+X within 3 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { app, key } = await ready();
+    expect(key(ctrlX)).toEqual({ prevented: false, reached: true });
+    // Ctrl may be let go and pressed again in between.
+    key({ key: "Control", code: "ControlLeft", ctrlKey: true });
+    vi.setSystemTime(Date.now() + 2999);
+    expect(key(ctrlP)).toEqual(passed);
+    expect(box(app)).toBeNull();
+    // Only the one: the next is the page's again.
+    expect(key(ctrlP)).toEqual(open);
+  });
+
+  it("opens when 3 seconds went by or another key came in between", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { app, key } = await ready();
+    key(ctrlX);
+    vi.setSystemTime(Date.now() + 3000);
+    expect(key(ctrlP)).toEqual(open);
+    app.closeQuickOpen();
+    key(ctrlX);
+    key({ key: "a", code: "KeyA" });
+    expect(key(ctrlP)).toEqual(open);
+  });
+
+  it("does not count a Ctrl+X of another terminal, or of a field", async () => {
+    const { app, key, button } = await ready();
+    key(ctrlX);
+    app.terminals!.visibleId = "other";
+    expect(key(ctrlP)).toEqual(open);
+    app.closeQuickOpen();
+    key(ctrlX, button);
+    expect(key(ctrlP)).toEqual(open);
+  });
+
+  it("leaves a terminal its Ctrl+P when the setting is off, at once", async () => {
+    const { app, backend, key, button } = await ready();
+    await app.saveSettings({ ...backend.settings, ctrlPOpensFiles: false });
+    expect(key(ctrlP)).toEqual(passed);
+    expect(box(app)).toBeNull();
+    expect(key(ctrlP, button)).toEqual(open);
+    app.closeQuickOpen();
+    expect(key({ ...ctrlP, shiftKey: true })).toEqual(open);
+    app.closeQuickOpen();
+    await app.saveSettings({ ...backend.settings, ctrlPOpensFiles: true });
+    expect(key(ctrlP)).toEqual(open);
+  });
+
+  it("keeps Ctrl+Shift+P open to the page after Ctrl+X", async () => {
+    const { key } = await ready();
+    key(ctrlX);
+    expect(key({ ...ctrlP, shiftKey: true })).toEqual(open);
+  });
+
+  it("runs no other shortcut under the box, and no box under a dialog or the settings", async () => {
+    const { app, backend, key } = await ready();
+    key(ctrlP);
+    key({ code: "KeyT", ctrlKey: true, shiftKey: true });
+    await flush();
+    expect(backend.calls.some((c) => c[0] === "tabCreate")).toBe(false);
+    app.openSettings();
+    expect(box(app)).toBeNull();
+    key(ctrlP);
+    expect(box(app)).toBeNull();
+    app.closeSettings();
+    key(ctrlP);
+    backend.emitClose({ busy: [{ tabId: "a", processes: ["node"] }] });
+    await flush();
+    expect(box(app)).toBeNull();
+    key(ctrlP);
+    expect(box(app)).toBeNull();
   });
 });

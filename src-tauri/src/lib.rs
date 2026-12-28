@@ -7,6 +7,7 @@ mod claude;
 mod claude_commands;
 mod close;
 mod commands;
+mod files;
 mod folders;
 mod geometry;
 mod history;
@@ -89,6 +90,9 @@ pub fn run() {
             commands::project_move,
             commands::tab_create,
             commands::tab_close,
+            commands::file_tab_open,
+            commands::file_tab_view,
+            commands::file_tabs_renamed,
             commands::tab_activate,
             commands::tab_rename,
             commands::tab_seen,
@@ -108,6 +112,7 @@ pub fn run() {
             commands::pty_ack,
             commands::pty_busy,
             commands::open_url,
+            commands::state_persist,
             about::about_info,
             about::about_claude,
             about::data_folder_open,
@@ -129,6 +134,22 @@ pub fn run() {
             session_delete::sessions_delete_plan,
             session_delete::sessions_delete,
             session_delete::session_reveal,
+            files::dir_list,
+            files::file_open,
+            files::file_stamp,
+            files::file_save,
+            files::file_create,
+            files::path_rename,
+            files::path_recycle,
+            files::path_reveal,
+            files::files_watch,
+            files::quick_open_start,
+            files::quick_open_query,
+            files::quick_open_end,
+            files::paths_resolve,
+            files::draft_load,
+            files::draft_save,
+            files::draft_delete,
         ])
         .on_window_event(window::on_event)
         .setup(move |app| {
@@ -146,6 +167,7 @@ pub fn run() {
             );
             tracker::spawn(state.clone(), app.handle().clone());
             app.manage(state);
+            app.manage(files::Files::new(app.handle(), &location.dir));
             window::create(app.handle(), &location)?;
             Ok(())
         })
@@ -158,6 +180,7 @@ pub fn run() {
                 if let Some(app) = handle.try_state::<state::Shared>() {
                     app.shutdown();
                 }
+                files::close(handle);
             }
         }),
         Err(error) => fail(&format!("Cannot start: {error}")),

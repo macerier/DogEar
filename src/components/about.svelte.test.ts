@@ -6,6 +6,7 @@ import pkg from "../../package.json";
 import type { UpdateAnswer } from "../lib/contract";
 import { AppController } from "../lib/state/controller";
 import { FakeBackend, makeSettings } from "../lib/testing/fakeBackend";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 import { FakeView } from "../lib/testing/fakeView";
 import AboutSettings from "./AboutSettings.svelte";
 import AppearanceSettings from "./AppearanceSettings.svelte";
@@ -29,7 +30,7 @@ const button = (label: string) =>
 const text = () => document.body.textContent!.replace(/\s+/g, " ");
 
 async function booted(backend = new FakeBackend()) {
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   return { app, backend };
 }

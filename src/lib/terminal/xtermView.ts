@@ -5,7 +5,9 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { ColorScheme, Settings } from "../contract";
+import type { ResolvedPath } from "../files/contract";
 import { lookOf } from "./appearance";
+import { filePathLinks, type FileTarget } from "./filePaths";
 import { joinRows, markCleared, serializeRow } from "./history";
 import { isSystemKey } from "./keys";
 import { isWebUrl, LinkRegistry, openOnCtrlClick } from "./links";
@@ -27,9 +29,13 @@ export interface ViewEnvironment {
   /** Pastes what the clipboard holds into this terminal. */
   pasteClipboard(): void;
   zoom(zoom: Zoom): void;
+  resolvePaths(candidates: string[]): Promise<(ResolvedPath | null)[]>;
+  openPath(target: FileTarget): void;
 }
 
 interface LinkContext {
+  resolvePaths(candidates: string[]): Promise<(ResolvedPath | null)[]>;
+  openPath(target: FileTarget): void;
   terminal: Terminal;
   element: HTMLElement;
   open(url: string): void;
@@ -68,6 +74,11 @@ links.register(({ terminal, element, open }) => {
   return addon;
 });
 
+// After the URLs, which therefore win where both would take the text.
+links.register(({ terminal, element, resolvePaths, openPath }) =>
+  filePathLinks({ terminal, element, resolve: resolvePaths, open: openPath }),
+);
+
 export function createXtermView(events: ViewEvents, size: Size, env: ViewEnvironment): TerminalView {
   const element = document.createElement("div");
   element.className = "terminal";
@@ -93,7 +104,13 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new Unicode11Addon());
   terminal.unicode.activeVersion = "11";
-  const linked = links.attach({ terminal, element, open: env.openUrl });
+  const linked = links.attach({
+    terminal,
+    element,
+    open: env.openUrl,
+    resolvePaths: env.resolvePaths,
+    openPath: env.openPath,
+  });
 
   // False makes xterm ignore the key without preventing its default.
   terminal.attachCustomKeyEventHandler((event) => !isSystemKey(event));
@@ -287,6 +304,15 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     },
     fit,
     resize: ({ cols, rows }) => terminal.resize(cols, rows),
+    measure(ready) {
+      // All within one task: nothing is painted in between.
+      element.style.visibility = "hidden";
+      view.show();
+      ready();
+      fit();
+      view.hide();
+      element.style.visibility = "";
+    },
     focus: () => terminal.focus(),
     input: (data) => terminal.input(data),
     paste: (text) => terminal.paste(text),

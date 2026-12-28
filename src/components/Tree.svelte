@@ -1,12 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Group, Project, Tab } from "../lib/contract";
+  import { nameOf } from "../lib/files/paths";
   import { clock } from "../lib/state/clock";
   import type { AppController } from "../lib/state/controller";
   import { blocks, items } from "../lib/state/groups";
   import { activeProject, activeTab, sharedSessions, tabTitles, twinText } from "../lib/state/snapshot";
   import { conditions, countsOf, countText, idleText, type Condition, type Counts } from "../lib/state/status";
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
+  import FileIcon from "./FileIcon.svelte";
+  import FileMark from "./FileMark.svelte";
+  import { fileTooltip } from "./fileTab";
   import Marks from "./Marks.svelte";
   import type { MenuItem } from "./menu";
   import RenameInput from "./RenameInput.svelte";
@@ -15,6 +19,7 @@
 
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
+  const files = $derived(app.workspace.state);
   const projects = $derived($ui.snapshot?.projects ?? []);
   const current = $derived(activeTab(activeProject($ui.snapshot)));
   const profiles = $derived($ui.settings?.profiles ?? []);
@@ -37,8 +42,8 @@
   type Row = Place &
     (
       | { kind: "project"; open: boolean; counts: Counts }
-      | { kind: "group"; group: Group; count: number; counts: Counts }
-      | { kind: "tab"; group: Group | null; condition: Condition; twin: string | null }
+      | { kind: "group"; group: Group; count: number; openFiles: number; counts: Counts }
+      | { kind: "tab"; tab: Tab; group: Group | null; condition: Condition; twin: string | null }
     );
 
   const sharedWith = (id: string) =>
@@ -79,6 +84,7 @@
           title: item.group.name,
           group: item.group,
           count: item.tabs.length,
+          openFiles: item.tabs.filter((t) => t.file).length,
           counts: countsFor(item.tabs),
         };
       }
@@ -93,6 +99,7 @@
         of: group ? siblings.length : top.length,
         project,
         title: titles[tab.id],
+        tab,
         group,
         condition: all[tab.id],
         twin: sharedWith(tab.id),
@@ -178,13 +185,15 @@
       event.preventDefault();
       if (isOpen(row)) setOpen(row, false);
       else all[rows.slice(0, at).map((r) => r.level < row.level).lastIndexOf(true)]?.focus();
-    } else if (event.key === "F2") renaming = row.id;
+    } else if (event.key === "F2" && !isFile(row)) renaming = row.id;
     else if (event.key === "Delete") {
       if (row.kind === "project") void app.removeProject(row.id);
       else if (row.kind === "group") void app.closeGroup(row.id);
       else void app.closeTab(row.id);
     }
   }
+
+  const isFile = (row: Row) => row.kind === "tab" && !!row.tab.file;
 
   const onChevron = (event: Event) => !!(event.target as Element).closest(".chevron");
 
@@ -218,9 +227,12 @@
       return [row.title, where, countText(row.counts)].filter(Boolean).join("\n");
     }
     if (row.kind === "group") {
-      const count = `${row.count} ${row.count === 1 ? "terminal" : "terminals"}`;
+      const many = (n: number, what: string) => n && `${n} ${what}${n === 1 ? "" : "s"}`;
+      const terminals = row.count - row.openFiles;
+      const count = [many(terminals, "terminal"), many(row.openFiles, "file")].filter(Boolean).join(", ") || "Empty";
       return [row.title, count, countText(row.counts)].filter(Boolean).join("\n");
     }
+    if (row.tab.file) return fileTooltip(row.tab.file, $files.files[row.id]);
     return [row.title, row.condition.text, row.twin].filter(Boolean).join("\n");
   }
 
@@ -250,13 +262,14 @@
           "row",
           `${row.kind}-row`,
           `level-${row.level}`,
-          row.kind === "tab" && row.condition.indicator,
+          row.kind === "tab" && (row.tab.file ? "file" : row.condition.indicator),
           {
             active: selected(row),
             here: here(row),
             // The closed group that has the tab on screen.
             holds: row.kind === "group" && row.group.collapsed && row.id === current?.groupId,
             missing: row.project.missing,
+            deleted: row.kind === "tab" && $files.files[row.id]?.deleted,
           },
         ]}
         style:--group={color(row)}
@@ -281,19 +294,24 @@
             title={tooltip(row)}
             onfocus={() => (focused = row.key)}
             onclick={(e) => onClick(e, row)}
-            ondblclick={(e) => !onChevron(e) && (renaming = row.id)}
+            ondblclick={(e) => !onChevron(e) && !isFile(row) && (renaming = row.id)}
             onkeydown={(e) => onKeydown(e, row)}
             oncontextmenu={(e) => openActions(e, itemsOf(row))}
           >
             {#if row.kind === "tab"}
               <span class="lead" data-indent>
-                <StatusDot
-                  indicator={row.condition.indicator}
-                  text={row.condition.text}
-                  command={row.condition.command}
-                />
+                {#if row.tab.file}
+                  <FileIcon name={nameOf(row.tab.file.path)} />
+                {:else}
+                  <StatusDot
+                    indicator={row.condition.indicator}
+                    text={row.condition.text}
+                    command={row.condition.command}
+                  />
+                {/if}
               </span>
               <span class="name">{row.title}</span>
+              {#if row.tab.file}<FileMark info={$files.files[row.id]} />{/if}
               {#if row.twin}<span class="twin" role="img" aria-label={row.twin}>⧉</span>{/if}
               {#if row.condition.since !== null}
                 <span class="time" aria-hidden="true">
@@ -485,6 +503,9 @@
   .off .tab .name,
   .ended .tab .name {
     color: var(--dim);
+  }
+  .deleted .tab .name {
+    text-decoration: line-through;
   }
   .active .tab .name {
     color: var(--bright);

@@ -9,6 +9,7 @@ import Dialogs from "./Dialogs.svelte";
 import Menu from "./Menu.svelte";
 import { menu } from "./menu";
 import PastSessions from "./PastSessions.svelte";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const flush = async () => {
   for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
@@ -32,7 +33,7 @@ async function shown() {
   settings.profiles.push({ ...settings.profiles[1], id: "beta", name: "Beta" });
   const backend = new FakeBackend([makeProject("p1"), makeProject("p2")], settings);
   backend.sessions.p1 = ["a", "b", "c", "d"].map(session);
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   for (const component of [PastSessions, Menu, Dialogs]) {
     mounted.push(mount(component, { target: document.body, props: { app } }));

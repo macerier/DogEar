@@ -5,6 +5,7 @@ import { FakeBackend, makeProject, makeSettings, makeTab } from "../testing/fake
 import { FakeView } from "../testing/fakeView";
 import { AppController } from "./controller";
 import { handleKey } from "./keyboard";
+import { FakeFiles } from "../testing/fakeFiles";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -14,7 +15,7 @@ async function setup(backend: FakeBackend) {
     const view = new FakeView(events, size);
     views.set(tabId, view);
     return view;
-  });
+  }, new FakeFiles());
   await app.boot();
   await flush();
   return { app, views, state: () => get(app.state), backend };

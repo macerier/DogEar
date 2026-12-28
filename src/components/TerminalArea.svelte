@@ -2,6 +2,8 @@
   import type { AppController } from "../lib/state/controller";
   import { activeProject, activeTab } from "../lib/state/snapshot";
   import { schemeOf } from "../lib/terminal/appearance";
+  import { WheelZoom } from "../lib/terminal/zoom";
+  import EditorPane from "./EditorPane.svelte";
   import SessionsView from "./SessionsView.svelte";
 
   // The terminals are created inside `host` by the manager, not by this component.
@@ -10,8 +12,32 @@
   const snapshot = $derived($ui.snapshot);
   const project = $derived(activeProject(snapshot));
   const tab = $derived(activeTab(project));
+  const scheme = $derived($ui.settings ? schemeOf($ui.settings, $ui.schemes) : undefined);
   /** The margins around the terminal belong to it. */
-  const background = $derived($ui.settings ? schemeOf($ui.settings, $ui.schemes)?.background : undefined);
+  const background = $derived(scheme?.background);
+
+  const fontFamily = $derived($ui.settings?.fontFamily ?? "");
+  const fontWeight = $derived($ui.settings?.fontWeight ?? "normal");
+  const look = $derived(scheme && { scheme, fontFamily, fontSize: $ui.fontSize, fontWeight });
+
+  const files = $derived(app.workspace.state);
+  const fileTab = $derived(tab?.file ? tab.id : null);
+  // The editor stays, out of sight, while a terminal is shown: it keeps its scroll.
+  let last = $state<string | null>(null);
+  $effect(() => {
+    if (fileTab) last = fileTab;
+  });
+  const editing = $derived(fileTab ?? (last && $files.files[last] ? last : null));
+
+  let pane = $state<ReturnType<typeof EditorPane>>();
+  // svelte-ignore state_referenced_locally
+  app.editorFocus = () => pane?.focus();
+
+  const wheel = new WheelZoom();
+  function onwheel(event: WheelEvent) {
+    const zoom = event.ctrlKey ? wheel.turn(event.deltaY) : null;
+    if (zoom) app.zoom(zoom);
+  }
 
   function fitOnResize(element: HTMLElement) {
     const observer = new ResizeObserver(() => app.resized());
@@ -42,6 +68,19 @@
       <button class="primary" onclick={() => void app.newTab()}>New terminal</button>
     </div>
   {/if}
+  <!-- Over the terminals, which stay as they are behind it. -->
+  {#if editing && look}
+    <div class={["editing", { off: !fileTab }]} inert={!fileTab || $ui.sessionsOpen} {onwheel}>
+      <EditorPane
+        bind:this={pane}
+        workspace={app.workspace}
+        tabId={editing}
+        {look}
+        root={project && !project.missing ? project.path : null}
+        copy={(text) => app.copyText(text)}
+      />
+    </div>
+  {/if}
   <!-- Over the terminals, which keep their size and go on. -->
   {#if $ui.sessionsOpen}<SessionsView {app} />{/if}
 </div>
@@ -65,6 +104,13 @@
   /* xterm.css paints the viewport black, which shows below the last row. */
   .host :global(.xterm .xterm-viewport) {
     background-color: var(--terminal-bg, var(--bg));
+  }
+  .editing {
+    position: absolute;
+    inset: 0;
+  }
+  .editing.off {
+    visibility: hidden;
   }
   .empty {
     position: absolute;

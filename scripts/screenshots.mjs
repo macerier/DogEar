@@ -17,6 +17,99 @@ const SELF = fileURLToPath(import.meta.url);
 const WORK = "C:\\work";
 const [mode, ...rest] = process.argv.slice(2);
 
+// --- the files of the demo projects ----------------------------------------------------------
+
+const CHECKOUT = `import { useState } from "react";
+import { submitOrder } from "../lib/api";
+import { formatMoney } from "../lib/money";
+import { validateCard, type CardErrors } from "../lib/validation";
+import { CartSummary, type Cart } from "./CartSummary";
+
+type Props = {
+  cart: Cart;
+  onDone: (orderId: string) => void;
+};
+
+export function CheckoutForm({ cart, onDone }: Props) {
+  const [card, setCard] = useState({ number: "", expiry: "", cvc: "" });
+  const [errors, setErrors] = useState<CardErrors>({});
+  const [busy, setBusy] = useState(false);
+
+  async function pay(event: React.FormEvent) {
+    event.preventDefault();
+    const found = validateCard(card);
+    if (Object.keys(found).length > 0) {
+      setErrors(found);
+      return;
+    }
+    setBusy(true);
+    try {
+      const order = await submitOrder(cart.id, card);
+      onDone(order.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="checkout" onSubmit={pay} noValidate>
+      <CartSummary cart={cart} />
+      <label>
+        Card number
+        <input
+          inputMode="numeric"
+          autoComplete="cc-number"
+          value={card.number}
+          onChange={(e) => setCard({ ...card, number: e.target.value })}
+        />
+        {errors.number && <span role="alert">{errors.number}</span>}
+      </label>
+      <button type="submit" disabled={busy}>
+        {busy ? "Processing..." : \`Pay \${formatMoney(cart.total)}\`}
+      </button>
+    </form>
+  );
+}
+`;
+/** The line of CHECKOUT after which the demo types one that is not saved. */
+const TYPED_AFTER = CHECKOUT.split("\n").findIndex((line) => line.includes("const [busy, setBusy]"));
+
+const manifest = (name) => `${JSON.stringify({ name, private: true, type: "module" }, null, 2)}\n`;
+
+const FILES = {
+  "harbor-api": {
+    "src/middleware/rateLimiter.ts": "export function rateLimiter() {}\n",
+    "src/middleware/auth.ts": "export function auth() {}\n",
+    "src/routes/search.ts": "export const search = [];\n",
+    "src/server.ts": "export const port = 3000;\n",
+    "test/rateLimiter.test.ts": "export {};\n",
+    "package.json": manifest("harbor-api"),
+    "README.md": "# harbor-api\n",
+    "tsconfig.json": "{}\n",
+  },
+  storefront: {
+    "public/favicon.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
+    "src/components/CartSummary.tsx": "export function CartSummary() {}\n",
+    "src/components/CheckoutForm.tsx": CHECKOUT,
+    "src/components/PaymentStep.tsx": "export function PaymentStep() {}\n",
+    "src/components/ShippingStep.tsx": "export function ShippingStep() {}\n",
+    "src/lib/api.ts": "export async function submitOrder() {}\n",
+    "src/lib/money.ts": "export function formatMoney() {}\n",
+    "src/lib/validation.ts": "export function validateCard() {}\n",
+    "src/App.tsx": "export function App() {}\n",
+    "package.json": manifest("storefront"),
+    "README.md": "# storefront\n",
+    "tsconfig.json": "{}\n",
+    "vite.config.ts": "export default {};\n",
+  },
+  "field-notes": {
+    "notes/2026-06-sync.md": "# Sync\n",
+    "src/sync.ts": "export {};\n",
+    "package.json": manifest("field-notes"),
+    "README.md": "# field-notes\n",
+  },
+};
+
 if (mode === "claude") claude(rest);
 else if (mode === "npm") devServer();
 else await shoot();
@@ -217,12 +310,15 @@ async function shoot() {
     const viewport = (width, height) =>
       one.page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
     // Tall enough for the whole tree above the past sessions.
-    await viewport(1280, 920);
+    await viewport(1280, 1100);
 
     const projects = [];
     const tabs = [];
     for (const [name, list, group] of demo) {
-      mkdirSync(join(WORK, name), { recursive: true });
+      for (const [file, text] of Object.entries(FILES[name])) {
+        mkdirSync(dirname(join(WORK, name, file)), { recursive: true });
+        writeFileSync(join(WORK, name, file), text);
+      }
       const id = (await app.command(one, "projectAdd", join(WORK, name))).activeProjectId;
       projects.push(id);
       const ids = [];
@@ -272,7 +368,7 @@ async function shoot() {
     await capture("screenshot-main.png");
 
     await app.evaluate(one, "__dogear.past.toggle()");
-    await viewport(1280, 620);
+    await viewport(1280, 780);
     await app.press(one, "A", "KeyA", 65, { modifiers: 2 | 8 });
     await until("the Sessions view", async () => (await app.ui(one)).sessionsOpen);
     await app.evaluate(one, "document.activeElement?.blur()");
@@ -290,6 +386,31 @@ async function shoot() {
     await app.evaluate(one, `(document.activeElement?.blur(), document.querySelector("dialog.settings .body").scrollTop = 0)`);
     await capture("screenshot-profiles.png");
     await app.evaluate(one, "__dogear.closeSettings()");
+
+    await viewport(1280, 900);
+    await app.command(one, "projectActivate", projects[1]);
+    const source = (file) => JSON.stringify(join(WORK, "storefront", "src", file));
+    await app.evaluate(one, `void __dogear.openFile(${source(join("components", "CheckoutForm.tsx"))})`);
+    await until("the editor", () => app.evaluate(one, `document.querySelector(".pane footer")?.textContent.includes("Ln ")`));
+    // Opened by clicking: `revealFile` would show the file in Explorer.
+    const row = (name) => `[...document.querySelectorAll("[role=tree][aria-label='Files of the project'] [role=treeitem]")].find((e) => e.querySelector(".name")?.textContent.trim() === "${name}")`;
+    // The last one is open already; the click marks it in the tree.
+    for (const name of ["src", "components", "CheckoutForm.tsx"]) {
+      await until(`${name} in the tree`, () => app.evaluate(one, `!!${row(name)}`));
+      await app.evaluate(one, `${row(name)}.click()`);
+    }
+    await until("the files in the tree", () => app.evaluate(one, `!!${row("PaymentStep.tsx")}`));
+    await until("the text", () => app.evaluate(one, `document.querySelector(".cm-content")?.textContent.includes("CheckoutForm")`));
+    await app.evaluate(one, `document.querySelector(".cm-content").focus()`);
+    await app.press(one, "Home", "Home", 36, { modifiers: 2 });
+    for (let i = 0; i < TYPED_AFTER; i++) await app.press(one, "ArrowDown", "ArrowDown", 40);
+    await app.press(one, "End", "End", 35);
+    await app.press(one, "Enter", "Enter", 13, { text: "\r" });
+    await one.page.send("Input.insertText", { text: "const total = formatMoney(cart.total);" });
+    await sleep(500);
+    await app.press(one, "Escape", "Escape", 27);
+    await app.evaluate(one, "document.activeElement?.blur()");
+    await capture("screenshot-editor.png");
 
     const all = await tree(one.pid);
     await quit(one);

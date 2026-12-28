@@ -71,7 +71,10 @@ impl App {
 
     pub fn history_save(&self, tab: Uuid, text: &[u8]) -> std::io::Result<()> {
         let mut files = lock(&self.history.files);
-        if !self.history_on() || files.unread.contains(&tab) || self.tab(tab).is_none() {
+        if !self.history_on()
+            || files.unread.contains(&tab)
+            || self.tab(tab).is_none_or(|t| t.file.is_some())
+        {
             return Ok(());
         }
         save_history(&self.state_dir, tab, text)?;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- A light editor for quick fixes. Files open in tabs next to the terminals, with syntax highlighting, completion without a language server, and find and replace.
+- A file tree of the active project in the sidebar. It creates, renames and deletes files (to the Recycle Bin) and opens a terminal in a folder.
+- Ctrl+P opens a file by name, from a terminal too, so the program there no longer gets that key. "Ctrl+P opens files from terminals" under General in Settings turns this off. Ctrl+Shift+P always opens the box.
+- Ctrl+click on a file path in a terminal opens the file, at the line if the path has one.
+- A file is saved with the encoding and line endings it had. When it changes on disk it is reloaded, and if you have unsaved edits you choose which text to keep.
+- Unsaved text is kept over a restart.
+- A Shell tab, or a tab of another profile that does not start Claude, now starts in the project's folder if its own folder no longer exists.
+- The format of `state.json` has changed, and 0.1.2 and older cannot read it. Read [Going back from 0.2.0](GUIDE.md#going-back-from-020) before you install an older version.
+
 ## 0.1.2
 
 - Settings has an About section with the version, the build, the Claude Code that was found and DogEar's data folder. The version also shows at the bottom of the sidebar, and a click on it opens About.

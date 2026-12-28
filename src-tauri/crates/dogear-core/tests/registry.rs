@@ -171,18 +171,22 @@ fn panels_and_window_are_normalised() {
         sidebar_width: 1,
         bottom_visible: true,
         bottom_height: 99_999,
+        files_height: 1,
     });
     assert_eq!(
         (state.panels.sidebar_width, state.panels.bottom_height),
         (160, 1200)
     );
+    assert_eq!(state.panels.files_height, 80);
     // Wide enough for long session names, and no wider.
     state.set_panels(Panels {
         sidebar_width: 10_000,
         bottom_visible: true,
         bottom_height: 200,
+        files_height: 10_000,
     });
     assert_eq!(state.panels.sidebar_width, 720);
+    assert_eq!(state.panels.files_height, 1200);
     let window = WindowState {
         x: -10,
         y: 5,
@@ -231,4 +235,23 @@ fn snapshot_matches_the_contract() {
     );
     assert_eq!(json["projects"][0]["missing"], true);
     assert_eq!(json["revision"], 3);
+}
+
+#[test]
+fn panels_of_an_older_state_get_the_height_of_the_file_tree() {
+    let old = r#"{"sidebarWidth":300,"bottomVisible":false,"bottomHeight":200}"#;
+    let panels: Panels = serde_json::from_str(old).unwrap();
+    assert_eq!((panels.sidebar_width, panels.files_height), (300, 220));
+}
+
+#[test]
+fn a_tab_can_be_started_below_the_project_folder() {
+    let mut state = State::default();
+    let project = state.add_project("C:\\work\\app").unwrap();
+    let tab = state.create_tab(project, None, "shell").unwrap();
+    state.set_tab_folder(tab, "C:\\work\\app\\src").unwrap();
+    assert_eq!(
+        state.projects[0].tabs.last().unwrap().cwd,
+        "C:\\work\\app\\src"
+    );
 }

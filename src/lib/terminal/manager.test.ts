@@ -50,6 +50,21 @@ describe("TerminalManager", () => {
     expect(views.get("seen")!.cols).toBe(120);
   });
 
+  it("with nothing on screen, gives the window's size to the terminals never shown", () => {
+    const { manager, views } = setup();
+    manager.ensure("seen");
+    manager.show("seen");
+    manager.show(null);
+    manager.measure("a");
+    manager.ensure("b");
+    for (const view of views.values()) view.fitsTo = { cols: 200, rows: 50 };
+    manager.refit();
+    expect(views.get("a")!.cols).toBe(200);
+    expect(views.get("b")!.cols).toBe(200);
+    expect(views.get("seen")!.cols).toBe(120);
+    expect([...views.values()].some((view) => view.visible)).toBe(false);
+  });
+
   it("gives a new hidden terminal the size of the visible one", () => {
     const { manager, views } = setup();
     manager.ensure("a");

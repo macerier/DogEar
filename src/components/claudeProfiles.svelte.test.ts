@@ -4,6 +4,7 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppController } from "../lib/state/controller";
 import { FakeBackend } from "../lib/testing/fakeBackend";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 import { FakeView } from "../lib/testing/fakeView";
 import Dialogs from "./Dialogs.svelte";
 import ProfileSettings from "./ProfileSettings.svelte";
@@ -51,7 +52,7 @@ async function radio(label: string) {
 async function screen(prepare: (backend: FakeBackend) => void = () => {}) {
   const backend = new FakeBackend();
   prepare(backend);
-  const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+  const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
   await app.boot();
   mounted.push(mount(ProfileSettings, { target: document.body, props: { app } }));
   mounted.push(mount(Dialogs, { target: document.body, props: { app } }));

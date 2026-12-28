@@ -1,4 +1,5 @@
 import type { Profile, Project, Snapshot, Tab } from "../contract";
+import { nameOf, parentOf } from "../files/paths";
 
 /** Responses can arrive out of order; an older snapshot must not replace a newer one. */
 export function isNewer(shown: Pick<Snapshot, "revision"> | null, next: Pick<Snapshot, "revision">) {
@@ -46,11 +47,19 @@ export function tabTitles(project: Project, profiles: Profile[]): Record<string,
   });
   // Tabs with a name of their own take no number.
   const names = project.tabs.map((t, i) =>
-    given[i] ? "" : (profileOf(profiles, t.profileId)?.name ?? "Shell"),
+    given[i] || t.file ? "" : (profileOf(profiles, t.profileId)?.name ?? "Shell"),
   );
+  const files = project.tabs.flatMap((t) => (t.file ? [nameOf(t.file.path).toLowerCase()] : []));
+  const fileTitle = (path: string) => {
+    const name = nameOf(path);
+    return files.indexOf(name.toLowerCase()) === files.lastIndexOf(name.toLowerCase())
+      ? name
+      : `${nameOf(parentOf(path))}\\${name}`;
+  };
   const count = (list: string[], name: string) => list.filter((n) => n === name).length;
   return Object.fromEntries(
     project.tabs.map((tab, i) => {
+      if (tab.file) return [tab.id, fileTitle(tab.file.path)];
       const name = names[i];
       const numbered = count(names, name) > 1 ? `${name} ${count(names.slice(0, i + 1), name)}` : name;
       return [tab.id, given[i] ?? numbered];

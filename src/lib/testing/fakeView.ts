@@ -65,6 +65,10 @@ export class FakeView implements TerminalView {
     this.rows = rows;
     this.events.resize(cols, rows);
   }
+  measure(ready: () => void): void {
+    ready();
+    this.fit();
+  }
   focus(): void {
     this.focused += 1;
   }

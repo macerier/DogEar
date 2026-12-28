@@ -56,6 +56,12 @@ pub fn path_key(path: &str) -> String {
         .to_lowercase()
 }
 
+/// The folder a file is in, of a path that [`normalize_path`] gave.
+pub(crate) fn parent_folder(path: &str) -> String {
+    let parent = path.rsplit_once('\\').map_or(path, |(parent, _)| parent);
+    normalize_path(parent).unwrap_or_else(|| path.to_string())
+}
+
 /// The default project name: the last component, or the drive of a drive root.
 pub(crate) fn folder_name(path: &str) -> String {
     path.rsplit(['\\', '/'])

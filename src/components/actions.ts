@@ -39,8 +39,16 @@ export function tabItems(view: View, project: Project, tab: Tab): MenuItem[] {
   });
   const into = (groupId: string | null) =>
     then(app, app.move({ type: "tab", id: tab.id, groupId, beforeTabId: null }));
+  const { file } = tab;
+  // A file tab is named after its file, and renaming that is the file tree's job.
+  const own: MenuItem[] = file
+    ? [
+        { label: "Copy path", run: () => app.copyText(file.path) },
+        { label: "Reveal in Explorer", run: () => void app.revealFile(file.path) },
+      ]
+    : [{ label: "Rename", run: () => view.rename(tab.id) }];
   const items: MenuItem[] = [
-    { label: "Rename", run: () => view.rename(tab.id) },
+    ...own,
     {
       label: "New group with this tab",
       color: null,

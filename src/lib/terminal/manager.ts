@@ -11,7 +11,7 @@ export class TerminalManager {
   private sessions = new Map<string, TerminalSession>();
   private unshown = new Set<string>();
   private pool: WebglPool;
-  /** Size of the last visible terminal, used to start the hidden ones. */
+  /** Size last measured, used to start the hidden ones. */
   private size: Size = { cols: 80, rows: 24 };
 
   constructor(
@@ -66,11 +66,25 @@ export class TerminalManager {
     this.refit();
   }
 
+  /** With no terminal on screen, one is measured unseen, so that what starts gets the real size. */
+  measure(tabId: string): void {
+    if (this.visibleId) return;
+    const { view } = this.ensure(tabId);
+    view.measure(() => this.pool.shown(tabId, view));
+    this.size = { cols: view.cols, rows: view.rows };
+  }
+
   /** The area changed: the terminals never shown take the new size too. */
   refit(): void {
-    this.fitVisible();
-    if (!this.visibleId) return;
-    for (const id of this.unshown) this.sessions.get(id)!.view.resize(this.size);
+    if (this.visibleId) {
+      this.fitVisible();
+      for (const id of this.unshown) this.sessions.get(id)!.view.resize(this.size);
+      return;
+    }
+    const [first, ...rest] = this.unshown;
+    if (first === undefined) return;
+    this.measure(first);
+    for (const id of rest) this.sessions.get(id)!.view.resize(this.size);
   }
 
   private fitVisible(): void {

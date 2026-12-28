@@ -297,6 +297,7 @@ export interface GeneralDraft {
   scrollback: string;
   saveTerminalHistory: boolean;
   idleAfterMinutes: string;
+  ctrlPOpensFiles: boolean;
 }
 
 export function generalFrom(settings: Settings): GeneralDraft {
@@ -309,6 +310,7 @@ export function generalFrom(settings: Settings): GeneralDraft {
     scrollback: String(settings.scrollback),
     saveTerminalHistory: settings.saveTerminalHistory,
     idleAfterMinutes: String(settings.idleAfterMinutes),
+    ctrlPOpensFiles: settings.ctrlPOpensFiles,
   };
 }
 
@@ -323,6 +325,7 @@ export function generalToSettings(
   if (values.saveTerminalHistory !== base.saveTerminalHistory) {
     next.saveTerminalHistory = values.saveTerminalHistory;
   }
+  if (values.ctrlPOpensFiles !== base.ctrlPOpensFiles) next.ctrlPOpensFiles = values.ctrlPOpensFiles;
   if (values.idleAfterMinutes !== base.idleAfterMinutes) {
     const minutes = values.idleAfterMinutes.trim();
     if (!/^\d+$/.test(minutes) || Number(minutes) < 1 || Number(minutes) > IDLE_MINUTES_MAX) {

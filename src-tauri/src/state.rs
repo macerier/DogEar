@@ -31,6 +31,14 @@ use crate::sessions::{self, TabSession};
 use crate::tracker::{self, Tracker};
 use crate::whats_new;
 
+/// Where the text not saved yet is kept, inside the state folder.
+pub const DRAFTS_DIR: &str = "drafts";
+
+/// One that stays is moved aside at the next start.
+pub fn remove_draft(state_dir: &std::path::Path, tab: Uuid) {
+    let _ = dogear_files::draft_delete(&state_dir.join(DRAFTS_DIR), &tab.to_string());
+}
+
 /// Longest the exit waits for the terminals; their job objects kill what is left anyway.
 const TEARDOWN_MAX: Duration = Duration::from_secs(5);
 /// How long the last save waits for a program that holds the state file.
@@ -290,6 +298,16 @@ impl App {
         )
     }
 
+    pub fn project_folder(&self, tab_id: Uuid) -> Option<String> {
+        self.store.read(|state| {
+            state
+                .projects
+                .iter()
+                .find(|project| project.tabs.iter().any(|tab| tab.id == tab_id))
+                .map(|project| project.path.clone())
+        })
+    }
+
     pub fn tab(&self, id: Uuid) -> Option<Tab> {
         self.store.read(|state| {
             state
@@ -326,6 +344,7 @@ impl App {
         // A file that stays is removed at the next start.
         let _ = record::remove(&self.state_dir, &id.to_string());
         let _ = events::remove(&self.state_dir, &id.to_string());
+        remove_draft(&self.state_dir, id);
     }
 
     pub fn notices(&self) -> Vec<Notice> {
@@ -348,12 +367,11 @@ impl App {
         self.store.mutate(|path| self.folders.is_missing(path), f)
     }
 
-    pub fn tab_ids(&self) -> Vec<String> {
+    pub fn terminal_tab_ids(&self) -> Vec<String> {
         self.store.read(|state| {
             state
-                .projects
-                .iter()
-                .flat_map(|project| project.tabs.iter().map(|tab| tab.id.to_string()))
+                .terminal_tabs()
+                .map(|tab| tab.id.to_string())
                 .collect()
         })
     }
@@ -386,6 +404,14 @@ impl App {
     }
 }
 
+/// Writes what is not saved yet. An error says why the state is not on disk.
+pub fn persist(store: &StateStore) -> Result<(), String> {
+    if !store.saving_enabled() {
+        return Err("saving the state is switched off".into());
+    }
+    store.flush().map_err(|e| e.to_string())
+}
+
 /// Before the first snapshot: what the hook recorded while the application was away wins,
 /// and the records of tabs that are gone are removed.
 fn take_records(
@@ -407,17 +433,19 @@ fn take_records(
             let _ = events::remove(state_dir, &tab);
         }
     }
+    // After going back to an older version and forward again, the newer state may be put
+    // back by hand: what its tabs kept stays for it.
+    let prune = clean && !loaded.converted;
     if understood && !settings.save_terminal_history {
         let _ = clear_history(state_dir);
-    } else if clean {
-        let tabs: Vec<Uuid> = loaded
-            .state
-            .projects
-            .iter()
-            .flat_map(|p| &p.tabs)
-            .map(|t| t.id)
-            .collect();
+    } else if prune {
+        let tabs: Vec<Uuid> = loaded.state.terminal_tabs().map(|t| t.id).collect();
         let _ = keep_history_of(state_dir, &tabs);
+    }
+    if prune {
+        let files: Vec<String> = loaded.state.file_tabs().map(|t| t.id.to_string()).collect();
+        // What could not be moved is tried again at the next start.
+        let _ = dogear_files::drafts_prune(&state_dir.join(DRAFTS_DIR), &files);
     }
     let changed = sessions::reconcile(&mut loaded.state, settings, |tab| {
         record::read(state_dir, &tab.to_string())
@@ -490,6 +518,76 @@ mod tests {
         assert!(kept.exists());
         take_records(dir.path(), &off, true, &mut state);
         assert!(!kept.exists());
+    }
+
+    #[test]
+    fn drafts_of_no_file_tab_are_moved_aside_only_after_a_clean_load() {
+        let kept = "bbbbbbbb-0000-4000-8000-000000000001";
+        let other = "bbbbbbbb-0000-4000-8000-000000000002";
+        let state = format!(
+            r#"{{"version":3,"activeProjectId":"{other}","projects":[{{"id":"{other}","name":"a","path":"C:\\a","activeTabId":"{kept}","tabs":[{{"id":"{kept}","cwd":"C:\\a","file":{{"path":"C:\\a\\x"}}}}]}}]}}"#
+        );
+        for (content, pruned) in [
+            (Some(state.as_str()), true),
+            (Some("{broken"), false),
+            (Some(r#"{"version":99}"#), false),
+            (None, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(content) = content {
+                std::fs::write(dir.path().join("state.json"), content).unwrap();
+            }
+            let drafts = dir.path().join(DRAFTS_DIR);
+            std::fs::create_dir(&drafts).unwrap();
+            for id in [kept, other] {
+                std::fs::write(drafts.join(format!("{id}.json")), "{}").unwrap();
+            }
+            let mut loaded = load_state(dir.path());
+            take_records(dir.path(), &Settings::default(), true, &mut loaded);
+            assert!(drafts.join(format!("{kept}.json")).exists(), "{content:?}");
+            let there = drafts.join(format!("{other}.json")).exists();
+            assert_eq!(there, !pruned, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_that_converted_an_old_state_keeps_drafts_and_histories() {
+        let other = "bbbbbbbb-0000-4000-8000-000000000002";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("state.json"),
+            r#"{"version":2,"projects":[]}"#,
+        )
+        .unwrap();
+        let draft = dir.path().join(DRAFTS_DIR).join(format!("{other}.json"));
+        let history = dir.path().join("history").join(format!("{other}.ans"));
+        for file in [&draft, &history] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}").unwrap();
+        }
+        let mut loaded = load_state(dir.path());
+        take_records(dir.path(), &Settings::default(), true, &mut loaded);
+        assert!(draft.exists() && history.exists());
+    }
+
+    #[test]
+    fn the_page_learns_when_the_state_can_not_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = |saving_enabled| {
+            let mut loaded = load_state(dir.path());
+            loaded.saving_enabled = saving_enabled;
+            loaded.repaired = true;
+            StateStore::new(dir.path(), loaded, StoreOptions::default(), |_| {})
+        };
+        assert!(persist(&store(false)).is_err());
+        assert!(persist(&store(true)).is_ok());
+        assert!(dir.path().join("state.json").is_file());
+        std::fs::remove_file(dir.path().join("state.json")).unwrap();
+        std::fs::create_dir(dir.path().join("state.json")).unwrap();
+        let mut loaded = load_state(&dir.path().join("none"));
+        loaded.repaired = true;
+        let failing = StateStore::new(dir.path(), loaded, StoreOptions::default(), |_| {});
+        assert!(persist(&failing).is_err());
     }
 
     #[test]

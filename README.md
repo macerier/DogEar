@@ -15,17 +15,20 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 - The Sessions view lists the Claude sessions of all projects and closes the ones you no longer need.
 - Tabs can be put in named groups with a colour. The sidebar shows projects, groups and tabs as a tree.
 - Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab. Ones you no longer need can be sent to the Recycle Bin.
+- A light editor covers quick fixes. Open a file from the project's file tree, by name with Ctrl+P, or with Ctrl+click on its path in a terminal. Files sit in tabs next to the terminals, and unsaved text is kept over a restart.
 - Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
 - The font, colour scheme and cursor can be imported from Windows Terminal.
 - The version you run is shown in the sidebar. "Check for updates" under About looks for a newer release on GitHub, only when you press it.
 
 ![DogEar's Sessions view listing seven Claude Code sessions with their status, project, group and elapsed time](assets/screenshot-sessions.png)
 
+![A TypeScript file with unsaved changes open in DogEar's editor, in a tab beside Claude Code sessions, with the project's file tree in the sidebar](assets/screenshot-editor.png)
+
 The [guide](GUIDE.md) describes all of this in detail.
 
 ## What it does not do
 
-DogEar is not an IDE. It has no editor and no Git features. A small editor for quick fixes, terminal file paths that open in it, and buttons for pull and push are planned, without a date.
+DogEar is not an IDE. Its editor has no language server, no project index, no search across files and no formatting. There are no Git features; buttons for pull and push are planned, without a date.
 
 It runs only on Windows. DogEar is an independent project and is not affiliated with Anthropic.
 
@@ -41,8 +44,8 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.1.2_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
-- `DogEar_0.1.2_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.2.0_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
+- `DogEar_0.2.0_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 
@@ -85,11 +88,13 @@ There is one optional exception. If you type `claude` by hand in a Claude tab, o
 
 ## Your data
 
-Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session records, the plugin, the files of Claude profiles and the saved terminal text. WebView2 keeps its own profile in `%LOCALAPPDATA%\app.dogear.desktop`.
+Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session records, the plugin, the files of Claude profiles, the saved terminal text and the text of files you have not saved. WebView2 keeps its own profile in `%LOCALAPPDATA%\app.dogear.desktop`.
 
 **The saved terminal text is not encrypted.** It holds whatever the terminal showed, which may include tokens or passwords. It covers shell tabs and other tabs whose profile does not start Claude, including a `claude` you typed in one by hand. Closing a tab deletes its text. In Settings, "Clear saved terminal history" deletes all of it. To turn the feature off, untick "Keep the text of tabs that do not run Claude between restarts" and save.
 
-Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings and saved terminal history. The checkbox in the uninstaller deletes only the data of the app's window. Delete the folder yourself to remove everything. If you turned on tracking of sessions started by hand, turn it off before you uninstall.
+The unsaved text of open files is not encrypted either. It is in `%APPDATA%\DogEar\drafts`, and saving the file or discarding the changes deletes it.
+
+Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings, saved terminal history and unsaved text. The checkbox in the uninstaller deletes only the data of the app's window. Delete the folder yourself to remove everything. If you turned on tracking of sessions started by hand, turn it off before you uninstall.
 
 ## Shortcuts
 
@@ -100,15 +105,18 @@ Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings an
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+1 to Ctrl+9 | Switch to that project |
 | Ctrl+Shift+A | Show or hide the Sessions view |
-| F6 | Move from the terminal to the project list, and back |
+| F6 | Move from the terminal or file to the project list, and back |
+| Ctrl+P, Ctrl+Shift+P | Open a file of the project by name |
+| Ctrl+S | Save the file |
 | Ctrl+C | Copy if text is selected, otherwise interrupt |
 | Ctrl+Shift+C | Copy |
 | Ctrl+V, Ctrl+Shift+V | Paste |
 | Shift+Enter | New line in Claude Code |
 | Ctrl+plus, Ctrl+minus, Ctrl+0 | Zoom in, zoom out, back to the saved size |
 | Ctrl+click on a URL | Open it in the default browser |
+| Ctrl+click on a file path | Open the file, or show the folder |
 
-Nearly all other keys go to the program in the terminal.
+In a terminal, nearly all other keys go to the program in it. The guide lists the [keys of the editor](GUIDE.md#editing).
 
 ## Memory use
 
@@ -122,12 +130,15 @@ Measured with 8 terminals whose scrollback was full, one minute after the output
 
 These were measured without saved terminal text. With it, at the default setting, two runs in the smaller window gave 256 and 306 MB, and maximized runs gave 378 to 379 MB. Right after a lot of output the app uses more for a short time, up to about 430 MB in the smaller window and 530 MB maximized.
 
+The editor is loaded when the first file is shown, and open files cost memory on top of the figures above. With one terminal, version 0.2.0 used 101 MB with no file open and 133 to 137 MB with five.
+
 ## Known limitations
 
 - When the window gets narrower while a program redraws its output, some rows can appear twice in the scrollback.
 - If DogEar crashes or is killed, programs with a window that you started from its tabs are closed too. When you close a tab normally, most of them stay open.
 - The state of a Claude session is wrong in a few cases. During `/compact`, and while a `!` command you queued is running, the tab says that Claude waits for you. A `claude` typed by hand after `/exit` is not followed, so the tab still shows that Claude has exited. Before Claude Code 2.1.335, pressing Esc is not noticed until your next message.
 - Files copied in Explorer cannot be pasted into a terminal as paths.
+- Ctrl+P opens the file box even in a terminal. Where a shell or Claude Code uses it for the previous command, press the Up arrow, or turn off "Ctrl+P opens files from terminals" under General in Settings.
 - Some emoji put the cursor in the wrong column.
 
 The [guide](GUIDE.md#known-limitations) lists more of them.
@@ -138,4 +149,4 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) ex
 
 ## License and credits
 
-DogEar is under the [MIT license](LICENSE). It is built with [Tauri](https://tauri.app), [Svelte](https://svelte.dev), [xterm.js](https://xtermjs.org) and [portable-pty](https://github.com/wezterm/wezterm). It ships ConPTY from Microsoft's [Windows Terminal](https://github.com/microsoft/terminal), as packaged by [node-pty](https://github.com/microsoft/node-pty). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every component with its license.
+DogEar is under the [MIT license](LICENSE). It is built with [Tauri](https://tauri.app), [Svelte](https://svelte.dev), [xterm.js](https://xtermjs.org), [CodeMirror](https://codemirror.net) and [portable-pty](https://github.com/wezterm/wezterm). It ships ConPTY from Microsoft's [Windows Terminal](https://github.com/microsoft/terminal), as packaged by [node-pty](https://github.com/microsoft/node-pty). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every component with its license.

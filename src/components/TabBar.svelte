@@ -1,12 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Group, Tab } from "../lib/contract";
+  import { nameOf } from "../lib/files/paths";
   import { clock } from "../lib/state/clock";
   import type { AppController } from "../lib/state/controller";
   import { items } from "../lib/state/groups";
   import { activeProject, activeTab, profileOf, sharedSessions, tabTitles, twinText } from "../lib/state/snapshot";
   import { conditions, countsOf, countText } from "../lib/state/status";
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
+  import FileIcon from "./FileIcon.svelte";
+  import FileMark from "./FileMark.svelte";
+  import { fileTooltip } from "./fileTab";
   import Marks from "./Marks.svelte";
   import RenameInput from "./RenameInput.svelte";
   import { rowDrag } from "./rowDrag";
@@ -14,6 +18,7 @@
 
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
+  const files = $derived(app.workspace.state);
   const project = $derived(activeProject($ui.snapshot));
   const current = $derived(activeTab(project));
   const profiles = $derived($ui.settings?.profiles ?? []);
@@ -45,7 +50,7 @@
   }
 
   /** The arrows go along the tabs and the group labels; with Ctrl+Shift they move them. */
-  function onKeydown(event: KeyboardEvent, key: string, id: string, group: boolean) {
+  function onKeydown(event: KeyboardEvent, key: string, id: string, group: boolean, file = false) {
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (step) {
       event.preventDefault();
@@ -55,7 +60,7 @@
         const at = stops.indexOf(event.currentTarget as HTMLElement);
         stops[(at + step + stops.length) % stops.length]?.focus();
       }
-    } else if (event.key === "F2") renaming = id;
+    } else if (event.key === "F2" && !file) renaming = id;
     else if (event.key === "Delete") void (group ? app.closeGroup(id) : app.closeTab(id));
   }
 
@@ -112,7 +117,7 @@
     <div
       class="tabs"
       role="tablist"
-      aria-label="Terminals"
+      aria-label="Tabs"
       data-scroll
       bind:this={strip}
       onwheel={scroll}
@@ -154,8 +159,13 @@
           {let condition = $derived(all[tab.id])}
           {let profile = $derived(profileOf(profiles, tab.profileId))}
           {let twin = $derived(sharedWith(tab.id))}
+          {let info = $derived($files.files[tab.id])}
           <div
-            class={["tab", condition.indicator, { active: tab.id === current?.id, grouped: item.group }]}
+            class={[
+              "tab",
+              tab.file ? "file" : condition.indicator,
+              { active: tab.id === current?.id, grouped: item.group, deleted: info?.deleted },
+            ]}
             data-row={item.key}
             role="presentation"
             style:--profile={profile?.color ?? "transparent"}
@@ -163,7 +173,11 @@
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void app.closeTab(tab.id)}
           >
-            <StatusDot indicator={condition.indicator} text={condition.text} command={condition.command} />
+            {#if tab.file}
+              <FileIcon name={nameOf(tab.file.path)} />
+            {:else}
+              <StatusDot indicator={condition.indicator} text={condition.text} command={condition.command} />
+            {/if}
             {#if renaming === tab.id}
               <RenameInput value={titles[tab.id]} label="Tab title" done={(t) => finishRename(tab, t)} />
             {:else}
@@ -174,15 +188,16 @@
                 data-key={item.key}
                 aria-selected={tab.id === current?.id}
                 tabindex={tab.id === current?.id ? 0 : -1}
-                title="{titles[tab.id]} ({condition.text}). Profile: {profile?.name ?? 'Shell'}{twin
-                  ? `. ${twin}`
-                  : ''}"
+                title={tab.file
+                  ? fileTooltip(tab.file, info)
+                  : `${titles[tab.id]} (${condition.text}). Profile: ${profile?.name ?? "Shell"}${twin ? `. ${twin}` : ""}`}
                 onclick={() => void app.activateTab(tab.id)}
-                ondblclick={() => (renaming = tab.id)}
-                onkeydown={(e) => onKeydown(e, item.key, tab.id, false)}
+                ondblclick={() => !tab.file && (renaming = tab.id)}
+                onkeydown={(e) => onKeydown(e, item.key, tab.id, false, !!tab.file)}
                 oncontextmenu={(e) => openActions(e, tabItems(view, project, tab))}
               >
                 <span class="text">{titles[tab.id]}</span>
+                {#if tab.file}<FileMark {info} />{/if}
                 {#if twin}<span class="twin" role="img" aria-label={twin}>⧉</span>{/if}
                 {#if runtime?.status === "exited" || runtime?.status === "failed"}
                   <span class="code">{runtime.status === "failed" ? "failed" : `exit ${runtime.code}`}</span>
@@ -258,6 +273,13 @@
   .tab.off,
   .tab.ended {
     color: var(--dim);
+  }
+  /* The icon and the mark take room from the name. */
+  .tab.file {
+    min-width: 156px;
+  }
+  .tab.deleted .text {
+    text-decoration: line-through;
   }
   .tab.active {
     background: var(--selected);

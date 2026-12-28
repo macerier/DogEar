@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 use uuid::Uuid;
 
-use crate::model::{Group, GroupPatch, Panels, Project, Seen, State, Tab, WindowState};
-use crate::paths::{folder_name, normalize_path, path_key};
+use crate::model::{FileTab, Group, GroupPatch, Panels, Project, Seen, State, Tab, WindowState};
+use crate::paths::{folder_name, normalize_path, parent_folder, path_key};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
@@ -12,13 +12,17 @@ pub enum RegistryError {
     UnknownProject(Uuid),
     #[error("unknown tab: {0}")]
     UnknownTab(Uuid),
+    #[error("the tab id is taken: {0}")]
+    TabExists(Uuid),
+    #[error("not a file tab: {0}")]
+    NotAFileTab(Uuid),
     #[error("unknown group: {0}")]
     UnknownGroup(Uuid),
     #[error("the tabs of the group have changed")]
     GroupChanged,
     #[error("the name is empty")]
     EmptyName,
-    #[error("not an absolute folder path: {0}")]
+    #[error("not an absolute path: {0}")]
     InvalidPath(String),
 }
 
@@ -113,6 +117,18 @@ impl State {
         Ok(id)
     }
 
+    /// Starts the terminal of a new tab somewhere else than the project folder.
+    pub fn set_tab_folder(&mut self, id: Uuid, folder: &str) -> Result<(), RegistryError> {
+        let tab = self
+            .projects
+            .iter_mut()
+            .flat_map(|p| &mut p.tabs)
+            .find(|t| t.id == id)
+            .ok_or(RegistryError::UnknownTab(id))?;
+        tab.cwd = folder.to_string();
+        Ok(())
+    }
+
     /// Shows the tab that already holds the session, wherever it is; otherwise
     /// adds one for it to the project. Either way it ends up on screen.
     pub fn open_session(
@@ -143,6 +159,112 @@ impl State {
         project.last_claude_profile_id = Some(profile_id.to_string());
         self.active_project_id = Some(project_id);
         Ok(id)
+    }
+
+    pub fn terminal_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs().filter(|tab| tab.file.is_none())
+    }
+
+    pub fn file_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs().filter(|tab| tab.file.is_some())
+    }
+
+    fn tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.projects.iter().flat_map(|project| &project.tabs)
+    }
+
+    /// Shows the tab that already has the file, wherever it is; otherwise adds one with the
+    /// id `tab_id` to the project, at the end of the group if one is given. Either way it
+    /// ends up on screen.
+    pub fn open_file(
+        &mut self,
+        project_id: Uuid,
+        path: &str,
+        group_id: Option<Uuid>,
+        tab_id: Uuid,
+    ) -> Result<Uuid, RegistryError> {
+        let index = self.project_index(project_id)?;
+        let path =
+            normalize_path(path).ok_or_else(|| RegistryError::InvalidPath(path.to_string()))?;
+        let key = path_key(&path);
+        let existing = self.projects.iter().enumerate().find_map(|(p, project)| {
+            let has_it = |t: &&Tab| t.file.as_ref().is_some_and(|f| path_key(&f.path) == key);
+            Some((p, project.tabs.iter().find(has_it)?.id))
+        });
+        if let Some((project, tab)) = existing {
+            self.projects[project].active_tab_id = Some(tab);
+            self.active_project_id = Some(self.projects[project].id);
+            return Ok(tab);
+        }
+        if let Some(group) = group_id {
+            self.projects[index].group_index(group)?;
+        }
+        if self.tab_position(tab_id).is_ok() {
+            return Err(RegistryError::TabExists(tab_id));
+        }
+        let tab = Tab {
+            id: tab_id,
+            cwd: parent_folder(&path),
+            group_id,
+            file: Some(FileTab {
+                path,
+                ..FileTab::default()
+            }),
+            ..Tab::default()
+        };
+        let project = &mut self.projects[index];
+        project.tabs.insert(project.end_of(group_id), tab);
+        project.active_tab_id = Some(tab_id);
+        self.active_project_id = Some(project_id);
+        Ok(tab_id)
+    }
+
+    pub fn set_file_view(
+        &mut self,
+        tab_id: Uuid,
+        line: u32,
+        column: u32,
+        top_line: u32,
+    ) -> Result<(), RegistryError> {
+        let (project, index) = self.tab_position(tab_id)?;
+        let file = self.projects[project].tabs[index]
+            .file
+            .as_mut()
+            .ok_or(RegistryError::NotAFileTab(tab_id))?;
+        (file.line, file.column, file.top_line) = (line, column, top_line);
+        Ok(())
+    }
+
+    /// The file or folder `from` is now `to`: the file tabs at or under it, in every
+    /// project, follow.
+    pub fn rename_files(&mut self, from: &str, to: &str) -> Result<(), RegistryError> {
+        let absolute = |path: &str| {
+            normalize_path(path).ok_or_else(|| RegistryError::InvalidPath(path.to_string()))
+        };
+        let (from, to) = (absolute(from)?, absolute(to)?);
+        // Part by part: `src2` is not under `src`.
+        let from: Vec<String> = from
+            .trim_end_matches('\\')
+            .split('\\')
+            .map(str::to_lowercase)
+            .collect();
+        for tab in self.projects.iter_mut().flat_map(|p| &mut p.tabs) {
+            let Some(file) = &mut tab.file else { continue };
+            let parts: Vec<&str> = file.path.split('\\').collect();
+            let under = parts.len() >= from.len()
+                && parts.iter().zip(&from).all(|(a, b)| a.to_lowercase() == *b);
+            if !under {
+                continue;
+            }
+            let mut path = to.trim_end_matches('\\').to_string();
+            for part in &parts[from.len()..] {
+                path.push('\\');
+                path.push_str(part);
+            }
+            file.path = absolute(&path)?;
+            tab.cwd = parent_folder(&file.path);
+        }
+        Ok(())
     }
 
     /// To be called when a tab is created with a Claude profile.
@@ -370,6 +492,7 @@ impl State {
         self.panels = Panels {
             sidebar_width: panels.sidebar_width.clamp(160, 720),
             bottom_height: panels.bottom_height.clamp(80, 1200),
+            files_height: panels.files_height.clamp(80, 1200),
             ..panels
         };
     }

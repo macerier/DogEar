@@ -11,6 +11,7 @@ import type {
   CloseRequested,
   DeletePlan,
   ColorScheme,
+  FileTab,
   Notice as BackendNotice,
   NoticeCleared,
   Profile,
@@ -20,10 +21,16 @@ import type {
   Seen,
   Settings,
   Snapshot,
+  Tab,
   TabStatus,
 } from "../contract";
+import type { FilesBackend, ResolvedPath } from "../files/contract";
+import { isInside, nameOf, pathKey } from "../files/paths";
+import { createFileTree, type FileTreeStore } from "../files/tree";
+import { createWorkspace, type Workspace } from "../files/workspace";
 import { TerminalManager } from "../terminal/manager";
 import { readClipboard } from "../terminal/clipboard";
+import type { FileTarget } from "../terminal/filePaths";
 import type { Shortcut } from "../terminal/keys";
 import { decidePaste, IMAGE_PASTE, preview, sanitizePaste, trimPaste } from "../terminal/paste";
 import type { Size, TerminalView, ViewEvents } from "../terminal/view";
@@ -33,6 +40,7 @@ import { HookPanel } from "./hookPanel";
 import { describeNotice, PERSISTENT_NOTICES } from "./notices";
 import { HISTORY_SAVE_MS } from "../terminal/session";
 import { PastSessions } from "./pastSessions";
+import { ChordWatch } from "./quickOpenKey";
 import type { TabRuntime } from "./runtime";
 import { hasSecrets, SHELL_ID } from "./profileForm";
 import {
@@ -55,12 +63,20 @@ import { conditions, countsOf, idleText, isDue } from "./status";
 
 export const SIDEBAR_MIN = 160;
 export const SIDEBAR_MAX = 720;
+export const FILES_MIN = 100;
+export const FILES_MAX = 1200;
+/** How many files of a project the Ctrl+P box offers as recent. */
+const RECENT = 20;
 const PANELS_DEBOUNCE_MS = 300;
-/** How often the shell tabs are asked what runs in them. */
-export const BUSY_POLL_MS = 3000;
-/** For the size of a window that is maximised as it is shown: at most, and quiet for. */
+/** A folder is listed after this long even if the watch, on a share that is away, has not answered. */
+const WATCH_WAIT_MS = 1000;
+/** A maximised window has its size within this after it is shown, once no change follows for a moment. */
 const SIZE_WAIT_MS = 1500;
 const SIZE_QUIET_MS = 100;
+/** A draft that takes longer than this to write counts as one that cannot be. */
+const DRAFT_WAIT_MS = 5000;
+/** How often the shell tabs are asked what runs in them. */
+export const BUSY_POLL_MS = 3000;
 
 export interface BusyItem {
   label: string;
@@ -76,22 +92,45 @@ export interface ListedSession extends SessionRow {
 }
 
 export type Dialog =
-  | { type: "closeTab" | "removeProject" | "closeApp"; items: BusyItem[] }
-  /** `changed`: asked again, since the group is not the one asked about. */
-  | { type: "closeGroup"; name: string; tabs: number; items: BusyItem[]; changed?: boolean }
+  /** `files` are the ones with unsaved text; then there is a way to close without saving. */
+  | { type: "closeTab" | "removeProject"; items: BusyItem[]; files?: string[]; gone?: string[] }
+  /**
+   * `keep`: the state is not saved, or could not be, so a text left unsaved may not come back;
+   * "lost": its draft cannot be written, so it will not.
+   */
+  | { type: "closeApp"; items: BusyItem[]; files?: string[]; keep?: "off" | "failed" | "lost" }
+  /** `changed`: asked again, since the group is not the one asked about. `mixed`: it holds files. */
+  | {
+      type: "closeGroup";
+      name: string;
+      tabs: number;
+      items: BusyItem[];
+      files?: string[];
+      /** Deleted files whose text is only in their tab. */
+      gone?: string[];
+      mixed?: boolean;
+      changed?: boolean;
+    }
   /** `hours` when they were picked by their idle time rather than by hand. */
   | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
   | { type: "paste"; lines: number; shown: string; hidden: number }
   | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean }
   | { type: "deleteSessions"; plans: DeletePlan[] }
   | { type: "exportProfiles"; names: string[] }
-  | { type: "importProfiles"; profiles: Profile[]; notes: string[] };
+  | { type: "importProfiles"; profiles: Profile[]; notes: string[] }
+  /** A file or folder of the tree; `unsaved` counts the open files with unsaved text in it. */
+  | { type: "deletePath"; path: string; kind: "dir" | "file"; unsaved: number };
+
+/** The dialogs that can list unsaved files. */
+type DialogOfTabs = Extract<Dialog, { type: "closeTab" | "removeProject" | "closeApp" | "closeGroup" }>;
 
 /** A dialog that is shown or waits for its turn. */
 interface Question {
   dialog: Dialog;
   /** `alternative` is the second way to accept, where the dialog has one. */
   confirm(alternative: boolean): void | Promise<void>;
+  /** "Don't save", or "Close and keep for next time". */
+  discard?(): void | Promise<void>;
   cancel?(): void;
   /** False once what it asks about is gone. */
   relevant(snapshot: Snapshot): boolean;
@@ -122,6 +161,11 @@ export interface AppState {
   schemes: ColorScheme[];
   runtime: Record<string, TabRuntime>;
   sidebarWidth: number;
+  /** The file tree section of the sidebar; only the height is kept between runs. */
+  filesOpen: boolean;
+  filesHeight: number;
+  /** The Ctrl+P box, while it is open. */
+  quickOpen: { root: string; recent: string[] } | null;
   dialog: Dialog | null;
   notices: Notice[];
   settingsOpen: boolean;
@@ -143,6 +187,8 @@ export interface AppState {
   focused: boolean;
   /** Marked since the page loaded; null: marked unread. */
   seen: Record<string, Seen | null>;
+  /** As shown, zoom included; for the editor. */
+  fontSize: number;
 }
 
 export interface Environment {
@@ -156,6 +202,9 @@ export interface Environment {
   /** Into the terminal of the tab, like a paste event. */
   pasteClipboard(): void;
   zoom(zoom: Zoom): void;
+  /** What exists of the paths a program printed, relative ones from the folder of the tab. */
+  resolvePaths(candidates: string[]): Promise<(ResolvedPath | null)[]>;
+  openPath(target: FileTarget): void;
 }
 
 export type AppViewFactory = (
@@ -172,6 +221,9 @@ export class AppController {
     schemes: [],
     runtime: {},
     sidebarWidth: 240,
+    filesOpen: true,
+    filesHeight: 220,
+    quickOpen: null,
     dialog: null,
     notices: [],
     settingsOpen: false,
@@ -184,6 +236,7 @@ export class AppController {
     openProjects: {},
     focused: false,
     seen: {},
+    fontSize: 14,
   });
   private planningDelete = false;
   readonly past = new PastSessions((projectId) => this.backend.sessionsList(projectId));
@@ -195,6 +248,30 @@ export class AppController {
   private readonly fontZoom = new FontZoom();
   /** Exists once the backend has answered. */
   terminals: TerminalManager | null = null;
+  /** The open files, by tab id. */
+  readonly workspace: Workspace;
+  /** The files of the active project. */
+  readonly tree: FileTreeStore;
+  /** Set by whoever shows the editor. */
+  editorFocus: (() => void) | null = null;
+  readonly chords = new ChordWatch();
+  /** By project, the files last shown, the latest first. */
+  private recent = new Map<string, string[]>();
+  /** The file tab on screen, as the tree and `recent` last heard of it. */
+  private shownFile = "";
+  /** The folder the tree and the watcher are on. */
+  private root: string | null = null;
+  /** File tabs the workspace has. */
+  private files = new Set<string>();
+  /** Drafts of restored tabs still being asked for. */
+  private reading = new Map<string, Promise<void>>();
+  /** Being opened: the workspace has them before a snapshot does. */
+  private opening = new Set<string>();
+  /** Of those, the ones that turned out to be open already, with the tab that stays. */
+  private merged = new Map<string, string>();
+  /** The call to the watcher that has not been sent yet. */
+  private watching: Promise<void> | null = null;
+  private savingOff = false;
 
   /** Projects displayed at least once; only their tabs run. */
   private shown = new Set<string>();
@@ -206,6 +283,13 @@ export class AppController {
   /** The first one is on screen. */
   private questions: Question[] = [];
   private closing = new Set<string>();
+  /** Keys of closes that are saving: asking again would act twice. */
+  private saving = new Set<string>();
+  /** Grows with every request to close the window. */
+  private closeRound = 0;
+  /** Hidden terminals wait until the window has its size. */
+  private holdStarts = false;
+  private onResized: (() => void) | null = null;
   private openingSession = false;
   private hooks?: HookPanel;
   private panelsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -219,7 +303,16 @@ export class AppController {
   constructor(
     private backend: Backend,
     private createView: AppViewFactory,
-  ) {}
+    private filesBackend: FilesBackend,
+  ) {
+    this.workspace = createWorkspace(filesBackend);
+    this.tree = createFileTree(filesBackend);
+    this.tree.onShownChanged(() => this.watch());
+    this.workspace.onPathsChanged(() => void this.watch());
+    this.workspace.onViewChanged((tabId, view) => void this.saveView(tabId, view));
+    this.workspace.onReplaced((tabId, kept) => void this.replaced(tabId, kept));
+    this.workspace.onDraftTrouble((path) => this.draftTrouble(path));
+  }
 
   private get current() {
     return get(this.state);
@@ -260,9 +353,6 @@ export class AppController {
     await this.command(this.backend.tabSeen(tabId, null));
   }
 
-  private holdStarts = false;
-  private onResized: (() => void) | null = null;
-
   async boot(): Promise<void> {
     try {
       await this.backend.onPtyExit((exit) => this.onExit(exit));
@@ -280,6 +370,7 @@ export class AppController {
       // For the styles: what moves stands still.
       await this.backend.onMinimised((minimised) => document.documentElement.toggleAttribute("data-minimised", minimised));
       await this.backend.onHistoryFlush(() => void this.flushHistory());
+      await this.workspace.start();
       const { snapshot, settings, windowsBuild, notices, statuses, builtinSchemes } =
         await this.backend.appBootstrap();
       const current = () => this.current.settings!;
@@ -297,6 +388,8 @@ export class AppController {
           void navigator.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`)),
         pasteClipboard: () => void this.pasteClipboard(tabId),
         zoom: (zoom) => this.zoom(zoom),
+        resolvePaths: (candidates) => this.resolvePaths(tabId, candidates),
+        openPath: (target) => this.openPath(target),
       });
       this.terminals = new TerminalManager(
         this.backend,
@@ -312,8 +405,10 @@ export class AppController {
       const known = Object.fromEntries(statuses.map((s) => [s.tabId, s]));
       this.patch({
         settings,
+        fontSize: settings.fontSize,
         schemes: builtinSchemes,
         sidebarWidth: snapshot.panels.sidebarWidth,
+        filesHeight: snapshot.panels.filesHeight,
         statuses: { ...known, ...this.current.statuses },
       });
       for (const notice of notices) this.onNotice(notice);
@@ -364,7 +459,19 @@ export class AppController {
     });
   }
 
+  private draftTrouble(path: string | null): void {
+    this.onNoticeCleared({ code: "draft_failed", tabId: undefined });
+    if (path === null) return;
+    this.addNotice({
+      code: "draft_failed",
+      message: `The unsaved text of ${nameOf(path)} could not be kept for next time. DogEar keeps trying; save the file to be safe.`,
+      detail: "",
+      persistent: false,
+    });
+  }
+
   private onNotice({ code, detail, tabId }: BackendNotice): void {
+    if (code === "state_saving_disabled") this.savingOff = true;
     if (code === "resume_failed" && tabId) this.terminals?.get(tabId)?.resumeFailed(true);
     // The detail of this one is the tab that has the session.
     const about = code === "session_elsewhere" ? (this.nameTab(detail) ?? "another tab") : detail;
@@ -385,7 +492,8 @@ export class AppController {
   }
 
   private async flushHistory(): Promise<void> {
-    await this.saveHistory(true);
+    // Together: the time is short, and a slow draft must not cost the history.
+    await Promise.all([this.saveHistory(true), this.workspace.flush(), this.saveViews()]);
     await this.backend.historyFlushed();
   }
 
@@ -407,7 +515,7 @@ export class AppController {
     if (this.current.settings) this.fontZoom.follow(this.current.settings, settings);
     // What was said about the file holds no more; what holds now follows.
     const notices = this.current.notices.filter((n) => !n.code?.startsWith("settings_"));
-    this.patch({ settings, notices });
+    this.patch({ settings, notices, fontSize: this.fontZoom.over(settings).fontSize });
     this.settingsForms.rebase(settings);
     this.terminals?.configure(this.fontZoom.over(settings));
   }
@@ -464,9 +572,14 @@ export class AppController {
     const previous = this.current.snapshot;
     const active = snapshot.activeProjectId;
     if (active && previous?.activeProjectId !== active) this.setProjectOpen(active, true);
+    this.syncFiles(snapshot, previous);
     this.patch({ snapshot });
     this.past.setProject(snapshot.activeProjectId);
-    if (this.panelsTimer === undefined) this.patch({ sidebarWidth: snapshot.panels.sidebarWidth });
+    if (this.panelsTimer === undefined) {
+      const { sidebarWidth, filesHeight } = snapshot.panels;
+      this.patch({ sidebarWidth, filesHeight });
+    }
+    if (previous?.activeProjectId !== active) this.patch({ quickOpen: null });
 
     const tabs = new Set(snapshot.projects.flatMap((p) => p.tabs.map((t) => t.id)));
     const notices = this.current.notices.filter((n) => !n.tabId || tabs.has(n.tabId));
@@ -495,12 +608,23 @@ export class AppController {
     const project = activeProject(snapshot);
     if (project && !project.missing) this.shown.add(project.id);
     const tab = activeTab(project);
-    const displayable = tab && (!project!.missing || this.terminals.get(tab.id));
+    const displayable = tab && !tab.file && (!project!.missing || this.terminals.get(tab.id));
     const before = this.terminals.visibleId;
     if (displayable) this.terminals.ensure(tab.id);
     // The visible terminal goes first: the hidden ones start with its size.
     this.terminals.show(displayable ? tab.id : null);
-    if (before !== this.terminals.visibleId) this.focusTerminal();
+    const file = tab?.file ? tab.id : null;
+    const switched = get(this.workspace.state).active !== file;
+    if (switched) this.workspace.activate(file);
+    if (before !== this.terminals.visibleId || (file && switched)) this.focusTerminal();
+    const shownFile = tab?.file ? `${tab.id} ${tab.file.path}` : "";
+    if (shownFile !== this.shownFile) {
+      this.shownFile = shownFile;
+      if (tab?.file) {
+        this.tree.follow(tab.file.path);
+        this.noteRecent(project!.id, tab.file.path);
+      }
+    }
 
     this.startDue();
   }
@@ -516,7 +640,9 @@ export class AppController {
     const due = snapshot.projects
       .filter((p) => this.shown.has(p.id) && !p.missing)
       .flatMap((p) => p.tabs)
-      .filter((t) => !this.current.runtime[t.id] && (!this.holdStarts || t.id === visibleId));
+      .filter((t) => !t.file && !this.current.runtime[t.id] && (!this.holdStarts || t.id === visibleId));
+    // With a file in front no terminal has been fitted to the window as it is now.
+    if (due.length) this.terminals.measure(due[0].id);
     for (const { id } of due) void this.start(id);
   }
 
@@ -529,7 +655,7 @@ export class AppController {
     if (this.polling || !snapshot || !settings || document.visibilityState === "hidden") return;
     const ids = snapshot.projects
       .flatMap((p) => p.tabs)
-      .filter((t) => profileOf(settings.profiles, t.profileId)?.kind !== "claude")
+      .filter((t) => !t.file && profileOf(settings.profiles, t.profileId)?.kind !== "claude")
       .filter((t) => runtime[t.id]?.status === "running")
       .map((t) => t.id);
     this.polling = true;
@@ -592,6 +718,270 @@ export class AppController {
     else this.terminals?.get(tabId)?.stop(`process exited with code ${code}`);
   }
 
+  // Files
+
+  /** The files of the snapshot's tabs are the ones the workspace holds. */
+  private syncFiles(snapshot: Snapshot, previous: Snapshot | null): void {
+    const tabs = snapshot.projects.flatMap((p) => p.tabs);
+    const ids = new Set(tabs.map((t) => t.id));
+    // Closing was agreed to by then: the draft goes with the tab.
+    for (const id of this.files) {
+      if (ids.has(id) || this.opening.has(id)) continue;
+      this.files.delete(id);
+      void this.workspace.discard(id).catch((e) => console.error("Draft not deleted", e));
+    }
+    for (const { id, file } of tabs) {
+      if (!file || this.files.has(id) || this.merged.has(id)) continue;
+      this.files.add(id);
+      // Without a document it is a tab of the last run; `openFile` makes its own.
+      if (!this.workspace.document(id)) this.restore(id, file);
+    }
+
+    const project = activeProject(snapshot);
+    const root = project && !project.missing ? project.path : null;
+    for (const gone of previous?.projects ?? []) {
+      if (!snapshot.projects.some((p) => p.id === gone.id)) this.tree.dropRoot(gone.path);
+    }
+    if (root === this.root) return;
+    this.root = root;
+    void this.tree.setRoot(root);
+  }
+
+  private restore(tabId: string, { path, line, column, topLine }: FileTab): void {
+    const reading = this.workspace.restore(tabId, path, { line, column, topLine });
+    this.reading.set(tabId, reading);
+    void reading.finally(() => this.reading.delete(tabId));
+  }
+
+  /** One call for all that changes in one turn. */
+  private watch(): Promise<void> {
+    return (this.watching ??= Promise.resolve().then(() => {
+      this.watching = null;
+      return this.sendWatch();
+    }));
+  }
+
+  /** Resolves when the watcher has it, or after a while; what was listed meanwhile is read again. */
+  private sendWatch(): Promise<void> {
+    let late = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sent = this.filesBackend
+      .filesWatch(this.root, this.workspace.paths(), this.tree.shownFolders())
+      .catch((error) => console.error("Files not watched", error))
+      .then(() => {
+        clearTimeout(timer);
+        if (late) void this.tree.refresh();
+      });
+    const waited = new Promise<void>((done) => {
+      timer = setTimeout(() => {
+        late = true;
+        done();
+      }, WATCH_WAIT_MS);
+    });
+    return Promise.race([sent, waited]);
+  }
+
+  private async saveView(tabId: string, view: { line: number; column: number; topLine: number }) {
+    if (!this.files.has(tabId)) return;
+    try {
+      await this.backend.fileTabView(tabId, view.line, view.column, view.topLine);
+    } catch (error) {
+      console.error("View not kept", error);
+    }
+  }
+
+  private async saveViews(): Promise<void> {
+    await Promise.all(
+      [...this.files].map((id) => {
+        const view = this.workspace.viewState(id);
+        return view ? this.saveView(id, view) : undefined;
+      }),
+    );
+  }
+
+  /** In the tab that has the file, or in a new one of the active project. */
+  async openFile(path: string, at: { line?: number; column?: number } = {}): Promise<void> {
+    const known = this.workspace.find(path);
+    if (known) {
+      this.workspace.open(path, at);
+      return this.activateTab(known);
+    }
+    const project = activeProject(this.current.snapshot);
+    if (!project) return;
+    this.hideSessions();
+    const id = crypto.randomUUID();
+    this.opening.add(id);
+    try {
+      this.workspace.open(path, { tabId: id, ...at });
+      const snapshot = await this.guard(this.backend.fileTabOpen(project.id, path, null, id));
+      const kept = this.merged.get(id);
+      if (kept !== undefined) {
+        if (snapshot && hasTab(snapshot, id)) await this.command(this.backend.tabClose(id));
+        return await this.activateTab(kept);
+      }
+      if (snapshot) this.apply(snapshot);
+      const made = this.current.snapshot?.projects.some((p) => p.tabs.some((t) => t.id === id));
+      if (made) return;
+      this.files.delete(id);
+      await this.workspace.discard(id);
+      // Another tab had it after all.
+      const other = snapshot && activeTab(activeProject(snapshot));
+      if (other?.file && pathKey(other.file.path) === pathKey(path)) this.workspace.open(other.file.path, at);
+    } finally {
+      this.opening.delete(id);
+      this.merged.delete(id);
+      this.focusTerminal();
+    }
+  }
+
+  /** An open file turned out to be the one of another tab. */
+  private async replaced(tabId: string, kept: string): Promise<void> {
+    // Its tab may not be made yet: `openFile` sees to it.
+    if (this.opening.has(tabId)) return void this.merged.set(tabId, kept);
+    const { snapshot } = this.current;
+    if (activeTab(activeProject(snapshot))?.id === tabId) await this.activateTab(kept);
+    await this.command(this.backend.tabClose(tabId));
+  }
+
+  async revealFile(path: string): Promise<void> {
+    await this.guard(this.filesBackend.pathReveal(path));
+  }
+
+  /** A file or folder was renamed, by the tree. */
+  async renamed(from: string, to: string): Promise<void> {
+    this.workspace.renamed(from, to);
+    const moved = (path: string) =>
+      pathKey(path) === pathKey(from) || isInside(path, from) ? to + path.slice(from.length) : path;
+    for (const [id, paths] of this.recent) this.recent.set(id, paths.map(moved));
+    await this.command(this.backend.fileTabsRenamed(from, to));
+  }
+
+  /** A file or folder was deleted, by the tree. Its tabs stay, with their text. */
+  removed(path: string): void {
+    this.workspace.removed(path);
+    for (const [id, paths] of this.recent) {
+      this.recent.set(id, paths.filter((p) => pathKey(p) !== pathKey(path) && !isInside(p, path)));
+    }
+  }
+
+  /** Before the tree sends something to the Recycle Bin. */
+  async confirmDelete(path: string, kind: "dir" | "file"): Promise<boolean> {
+    const origin = document.activeElement as HTMLElement | null;
+    if (this.reading.size) await Promise.all(this.reading.values());
+    const unsaved = this.workspace
+      .dirtyFiles()
+      .filter((f) => pathKey(f.path) === pathKey(path) || isInside(f.path, path)).length;
+    return new Promise((done) => {
+      this.ask({
+        dialog: { type: "deletePath", path, kind, unsaved },
+        confirm: () => done(true),
+        cancel: () => {
+          done(false);
+          setTimeout(() => origin?.focus());
+        },
+        relevant: () => true,
+      });
+    });
+  }
+
+  private noteRecent(projectId: string, path: string): void {
+    const rest = (this.recent.get(projectId) ?? []).filter((p) => pathKey(p) !== pathKey(path));
+    this.recent.set(projectId, [path, ...rest].slice(0, RECENT));
+  }
+
+  /** False when there is nothing to open it on. */
+  openQuickOpen(): boolean {
+    const { snapshot, dialog, settingsOpen, quickOpen } = this.current;
+    const project = activeProject(snapshot);
+    if (quickOpen) return true;
+    if (!project || project.missing || dialog || settingsOpen) return false;
+    this.patch({ quickOpen: { root: project.path, recent: this.recent.get(project.id) ?? [] } });
+    return true;
+  }
+
+  closeQuickOpen(): void {
+    this.patch({ quickOpen: null });
+    // What had the focus before the box may be gone, or never had it.
+    setTimeout(() => {
+      if (typeof document !== "undefined" && document.activeElement === document.body) this.focusContent();
+    });
+  }
+
+  toggleFiles(): void {
+    this.patch({ filesOpen: !this.current.filesOpen });
+  }
+
+  private async resolvePaths(tabId: string, candidates: string[]): Promise<(ResolvedPath | null)[]> {
+    const tab = this.allTabs().find((t) => t.id === tabId);
+    if (!tab) return candidates.map(() => null);
+    return this.filesBackend.pathsResolve(tab.cwd, candidates);
+  }
+
+  private openPath({ path, kind, line, column }: FileTarget): void {
+    if (kind === "file") void this.openFile(path, { line: line ?? undefined, column: column ?? undefined });
+    else void this.revealFolder(path);
+  }
+
+  /** In the tree when it is of the active project, otherwise in Explorer. */
+  private async revealFolder(path: string): Promise<void> {
+    const project = activeProject(this.current.snapshot);
+    const top = project && pathKey(path) === pathKey(project.path);
+    if (!project || project.missing || !(top || isInside(path, project.path))) return this.revealFile(path);
+    this.patch({ filesOpen: true });
+    await tick();
+    if (!top) await this.tree.reveal(path);
+  }
+
+  /** A terminal of the built-in shell in a folder of the active project. */
+  async openTerminalAt(dir: string): Promise<void> {
+    await this.newTab(SHELL_ID, null, undefined, dir);
+  }
+
+  private dirtyOf(tabIds: string[]): string[] {
+    const dirty = new Set(this.workspace.dirtyFiles().map((f) => f.tabId));
+    return tabIds.filter((id) => dirty.has(id));
+  }
+
+  private allTabs(): Tab[] {
+    return this.current.snapshot?.projects.flatMap((p) => p.tabs) ?? [];
+  }
+
+  /**
+   * Saves `unsaved`, then runs `then`; when a save fails, shows that file and closes nothing.
+   * What `news` finds new meanwhile is asked about again.
+   */
+  private async saveThen(
+    key: string,
+    unsaved: string[],
+    news: () => boolean | Promise<boolean>,
+    then: () => void | Promise<void>,
+    again: () => Promise<void>,
+    otherwise?: () => void,
+  ) {
+    const refused: string[] = [];
+    let more = false;
+    this.saving.add(key);
+    try {
+      for (const id of unsaved) {
+        const outcome = await this.workspace.save(id);
+        if (outcome !== "saved" && outcome !== "clean") refused.push(id);
+      }
+      more = await news();
+    } finally {
+      this.saving.delete(key);
+    }
+    const [failed] = this.dirtyOf(refused);
+    if (failed === undefined) return more ? again() : then();
+    otherwise?.();
+    await this.showFile(failed, (name) => `Could not save ${name}, so nothing was closed.`);
+  }
+
+  private async showFile(tabId: string, message: (name: string) => string): Promise<void> {
+    const path = this.workspace.document(tabId)?.path;
+    this.notify(message(path ? nameOf(path) : "a file"));
+    await this.activateTab(tabId);
+  }
+
   // Projects
 
   async addProject(): Promise<void> {
@@ -628,7 +1018,8 @@ export class AppController {
     if (!project) return;
     await this.unlessBusy(
       id,
-      project.tabs.map((t) => t.id),
+      // As they are when it is read: a file may be opened while the others are saved.
+      () => this.current.snapshot?.projects.find((p) => p.id === id)?.tabs.map((t) => t.id) ?? [],
       (items) => ({ type: "removeProject", items }),
       (snapshot) => snapshot.projects.some((p) => p.id === id),
       async () => {
@@ -653,11 +1044,13 @@ export class AppController {
     profileId: string | null = null,
     groupId: string | null = null,
     projectId = groupId ? this.projectOfGroup(groupId)?.id : this.current.snapshot?.activeProjectId,
+    cwd?: string,
   ): Promise<void> {
     const project = this.current.snapshot?.projects.find((p) => p.id === projectId);
     if (!project || project.missing) return;
     this.hideSessions();
-    await this.command(this.backend.tabCreate(project.id, profileId, groupId));
+    const folder: [string?] = cwd ? [cwd] : [];
+    await this.command(this.backend.tabCreate(project.id, profileId, groupId, ...folder));
     if (this.current.snapshot?.activeProjectId !== project.id) {
       await this.command(this.backend.projectActivate(project.id));
     }
@@ -666,6 +1059,8 @@ export class AppController {
 
   async activateTab(id: string): Promise<void> {
     this.hideSessions();
+    // Activating again asks again for a draft that could not be read.
+    if (this.files.has(id)) this.workspace.activate(id);
     await this.command(this.backend.tabActivate(id));
     // In this order another project comes up with the tab already chosen.
     const owner = this.projectOfTab(id);
@@ -742,8 +1137,10 @@ export class AppController {
     const group = project?.groups.find((g) => g.id === id);
     if (!project || !group) return;
     const tabs = project.tabs.filter((t) => t.groupId === id).map((t) => t.id);
+    const mixed = project.tabs.some((t) => t.groupId === id && t.file);
     const question = (items: BusyItem[]): Dialog => ({
       ...{ type: "closeGroup", name: group.name, tabs: tabs.length, items },
+      ...(mixed && { mixed }),
       ...(again && { changed: true }),
     });
     const stands: Question["relevant"] = (snapshot) =>
@@ -760,7 +1157,7 @@ export class AppController {
         if (changed && !this.closing.has(id)) await this.askToCloseGroup(id, true);
       }
     };
-    await this.unlessBusy(id, tabs, question, stands, close, undefined, again);
+    await this.unlessBusy(id, () => tabs, question, stands, close, undefined, again);
     // Closed without a question, and refused: that call is over now.
     if (changed && !this.current.dialog) await this.askToCloseGroup(id, true);
   }
@@ -768,7 +1165,7 @@ export class AppController {
   async closeTab(id: string): Promise<void> {
     await this.unlessBusy(
       id,
-      [id],
+      () => [id],
       (items) => ({ type: "closeTab", items }),
       (snapshot) => hasTab(snapshot, id),
       async () => {
@@ -836,7 +1233,7 @@ export class AppController {
   async closeSession(id: string): Promise<void> {
     await this.unlessBusy(
       id,
-      [id],
+      () => [id],
       (items) => ({ type: "closeTab", items }),
       (snapshot) => hasTab(snapshot, id),
       async () => void (await this.command(this.backend.tabClose(id))),
@@ -917,10 +1314,10 @@ export class AppController {
     return status === "running" || status === "starting";
   }
 
-  /** Runs `action` at once when nothing is busy in the tabs, otherwise after a confirmation. */
+  /** Runs `action` at once when nothing is busy or unsaved in the tabs, otherwise after asking. */
   private async unlessBusy(
     key: string,
-    tabIds: string[],
+    tabIds: () => string[],
     dialog: (items: BusyItem[]) => Dialog,
     relevant: Question["relevant"],
     action: () => Promise<void>,
@@ -929,20 +1326,43 @@ export class AppController {
     /** Ask even when nothing is busy. */
     always = false,
   ): Promise<void> {
-    if (this.current.dialog || this.closing.has(key)) return;
+    if (this.current.dialog || this.closing.has(key) || this.saving.has(key)) return;
     this.closing.add(key);
     try {
-      const live = tabIds.filter((id) => this.isLive(id));
+      const live = tabIds().filter((id) => this.isLive(id));
       let busy: BusyTab[] = [];
       if (live.length) {
         const found = await this.guard(this.backend.ptyBusy(live));
         // If the question cannot be answered, ask the user rather than kill something.
         busy = found ? worthAsking(found) : live.map((tabId) => ({ tabId, processes: ["unknown process"] }));
       }
+      // A restored tab counts once its draft has been asked for.
+      await Promise.all(tabIds().map((id) => this.reading.get(id)));
+      // One tab closed by itself already says that its file is gone.
+      const several = dialog([]).type !== "closeTab";
+      const gone = several ? await this.workspace.deletedOnly(tabIds()) : [];
       // The shell may have ended, taking the tab with it, while the question was out.
       if (!relevant(this.current.snapshot!)) return;
-      if (busy.length || always) {
-        this.ask({ dialog: dialog(this.describe(busy)), confirm: action, relevant });
+      const unsaved = this.dirtyOf(tabIds());
+      const question = () => ({
+        ...(dialog(this.describe(busy)) as DialogOfTabs),
+        ...(gone.length && { gone: this.labels(gone) }),
+      });
+      if (unsaved.length) {
+        const news = async () =>
+          this.dirtyOf(tabIds()).length > 0 ||
+          (several && (await this.workspace.deletedOnly(tabIds())).some((id) => !gone.includes(id)));
+        this.ask({
+          dialog: { ...question(), files: this.labels(unsaved) },
+          confirm: () =>
+            this.saveThen(key, unsaved, news, action, () =>
+              this.unlessBusy(key, tabIds, dialog, relevant, action, worthAsking, always),
+            ),
+          discard: action,
+          relevant,
+        });
+      } else if (busy.length || gone.length || always) {
+        this.ask({ dialog: question(), confirm: action, relevant });
       } else await action();
     } finally {
       this.closing.delete(key);
@@ -950,24 +1370,97 @@ export class AppController {
   }
 
   private describe(busy: BusyTab[]): BusyItem[] {
+    return busy.map(({ tabId, processes }) => ({ label: this.label(tabId) ?? "Terminal", processes }));
+  }
+
+  private labels(tabIds: string[]): string[] {
+    return tabIds.map((id) => this.label(id) ?? "A file");
+  }
+
+  private label(tabId: string): string | undefined {
     const { snapshot, settings } = this.current;
-    return busy.map(({ tabId, processes }) => {
-      const project = snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
-      const label = project
-        ? `${project.name}: ${tabTitles(project, settings!.profiles)[tabId]}`
-        : "Terminal";
-      return { label, processes };
+    const project = snapshot?.projects.find((p) => p.tabs.some((t) => t.id === tabId));
+    return project && `${project.name}: ${tabTitles(project, settings!.profiles)[tabId]}`;
+  }
+
+  private async onCloseRequested({ busy }: CloseRequested): Promise<void> {
+    this.closeRound++;
+    void this.guard(this.backend.closeAck());
+    await this.askToClose(busy);
+  }
+
+  private async askToClose(busy: BusyTab[], lost = false): Promise<void> {
+    const round = this.closeRound;
+    if (this.reading.size) await Promise.all(this.reading.values());
+    const all = this.allTabs().map((t) => t.id);
+    // A text is kept for next time only as far as the state is kept with it.
+    let keep: "off" | "failed" | "lost" | undefined;
+    if (this.dirtyOf(all).length) {
+      keep = await this.persisted();
+      if (keep !== "off" && (lost || this.dirtyOf(await this.unwritten()).length)) keep = "lost";
+    }
+    const unsaved = this.dirtyOf(all);
+    if (!busy.length && !unsaved.length) return this.finishClose(busy);
+    // A later request has a dialog of its own, which a cancel would leave without effect.
+    const cancel = () => {
+      if (round === this.closeRound) void this.guard(this.backend.closeCancel());
+    };
+    // Once told that the text is lost, nothing may keep the window open.
+    const close = () => this.finishClose(busy, keep === "off" || keep === "lost");
+    const dialog: Dialog = { type: "closeApp", items: this.describe(busy) };
+    this.ask({
+      dialog: unsaved.length
+        ? { ...dialog, files: this.labels(unsaved), ...(keep && { keep }) }
+        : dialog,
+      confirm: unsaved.length
+        ? () => {
+            const news = () => this.dirtyOf(all).length > 0;
+            const then = () => this.finishClose(busy);
+            return this.saveThen("app", unsaved, news, then, () => this.askToClose(busy), cancel);
+          }
+        : close,
+      ...(unsaved.length && {
+        discard: async () => {
+          if (!keep) {
+            await this.saveViews();
+            // Offered as kept, and it cannot be: asked again, with that said.
+            if (await this.persisted()) return this.askToClose(busy);
+          }
+          await close();
+        },
+      }),
+      cancel,
+      relevant: () => true,
     });
   }
 
-  private onCloseRequested({ busy }: CloseRequested): void {
-    void this.guard(this.backend.closeAck());
-    this.ask({
-      dialog: { type: "closeApp", items: this.describe(busy) },
-      confirm: () => void this.guard(this.backend.closeConfirm()),
-      cancel: () => void this.guard(this.backend.closeCancel()),
-      relevant: () => true,
+  /** Why the state cannot be counted on to be there at the next start; undefined when it is written. */
+  private async persisted(): Promise<"off" | "failed" | undefined> {
+    try {
+      await this.backend.statePersist();
+      return undefined;
+    } catch (error) {
+      console.error("State not written", error);
+      return this.savingOff ? "off" : "failed";
+    }
+  }
+
+  /** The tabs whose draft cannot be written, or is not within a while. */
+  private async unwritten(): Promise<string[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string[]>((done) => {
+      timer = setTimeout(() => done(this.workspace.dirtyFiles().map((f) => f.tabId)), DRAFT_WAIT_MS);
     });
+    const failed = await Promise.race([this.workspace.flush(), late]);
+    clearTimeout(timer);
+    return failed;
+  }
+
+  /** Closes once every unsaved text is in its draft, or the user has been told it is lost. */
+  private async finishClose(busy: BusyTab[], lose = false): Promise<void> {
+    await this.saveViews();
+    if (!lose && this.dirtyOf(await this.unwritten()).length) return this.askToClose(busy, true);
+    await this.guard(this.backend.closeConfirm());
   }
 
   // Dialogs
@@ -983,7 +1476,7 @@ export class AppController {
 
   private showQuestion(): void {
     const dialog = this.questions[0]?.dialog ?? null;
-    if (dialog !== this.current.dialog) this.patch({ dialog });
+    if (dialog !== this.current.dialog) this.patch({ dialog, ...(dialog && { quickOpen: null }) });
   }
 
   private dropStaleQuestions(snapshot: Snapshot): void {
@@ -997,18 +1490,29 @@ export class AppController {
   private answer(): Question | undefined {
     const question = this.questions.shift();
     this.showQuestion();
-    this.focusTerminal();
+    // Asked from the file tree, which keeps the keyboard.
+    if (question?.dialog.type !== "deletePath") this.focusTerminal();
     return question;
   }
 
   async confirmDialog(alternative = false): Promise<void> {
+    await this.answerAll()?.confirm(alternative);
+  }
+
+  async discardDialog(): Promise<void> {
+    await this.answerAll()?.discard?.();
+  }
+
+  private answerAll(): Question | undefined {
     const question = this.answer();
-    // Nothing else is worth asking while the application closes.
+    // Nothing else is worth asking while the application closes; each is told no.
     if (question?.dialog.type === "closeApp") {
+      const waiting = this.questions;
       this.questions = [];
       this.showQuestion();
+      for (const other of waiting) other.cancel?.();
     }
-    await question?.confirm(alternative);
+    return question;
   }
 
   cancelDialog(): void {
@@ -1021,16 +1525,25 @@ export class AppController {
       const page = typeof document === "undefined" ? null : document;
       // An open menu keeps the keyboard until it is closed.
       if (page?.querySelector("[role='menu']")) return;
-      const typing = page?.activeElement?.matches("input, select") ?? false;
-      const { dialog, settingsOpen, sessionsOpen } = this.current;
-      if (!typing && !dialog && !settingsOpen && !sessionsOpen) this.terminals?.focusVisible();
+      const { dialog, settingsOpen, sessionsOpen, snapshot, quickOpen } = this.current;
+      const active = page?.activeElement;
+      // A field of the editor is left behind when a terminal comes up.
+      const file = !!activeTab(activeProject(snapshot))?.file;
+      const typing = !!active?.matches("input, select") && (file || !active.closest(".editing"));
+      if (!typing && !dialog && !settingsOpen && !sessionsOpen && !quickOpen) this.focusContent();
     });
+  }
+
+  /** The editor of a file tab, otherwise the terminal. */
+  focusContent(): void {
+    if (activeTab(activeProject(this.current.snapshot))?.file) this.editorFocus?.();
+    else this.terminals?.focusVisible();
   }
 
   // Settings and Claude sessions
 
   openSettings(at: AppState["settingsAt"] = null): void {
-    this.patch({ settingsOpen: true, settingsAt: at });
+    this.patch({ settingsOpen: true, settingsAt: at, quickOpen: null });
   }
 
   closeSettings(): void {
@@ -1274,7 +1787,10 @@ export class AppController {
   zoom(zoom: Zoom): void {
     const { settings, settingsOpen, sessionsOpen, dialog } = this.current;
     if (!settings || settingsOpen || sessionsOpen || dialog) return;
-    if (this.fontZoom.step(settings.fontSize, zoom)) this.terminals?.configure(this.fontZoom.over(settings));
+    if (!this.fontZoom.step(settings.fontSize, zoom)) return;
+    const shown = this.fontZoom.over(settings);
+    this.patch({ fontSize: shown.fontSize });
+    this.terminals?.configure(shown);
   }
 
   // Shortcuts that change what is shown
@@ -1302,11 +1818,22 @@ export class AppController {
   resizeSidebar(width: number): void {
     const sidebarWidth = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
     this.patch({ sidebarWidth });
+    this.savePanels();
+  }
+
+  resizeFiles(height: number): void {
+    const filesHeight = Math.round(Math.min(FILES_MAX, Math.max(FILES_MIN, height)));
+    this.patch({ filesHeight });
+    this.savePanels();
+  }
+
+  private savePanels(): void {
     clearTimeout(this.panelsTimer);
     this.panelsTimer = setTimeout(() => {
       this.panelsTimer = undefined;
-      const panels = this.current.snapshot?.panels;
-      if (panels) void this.command(this.backend.panelsSet({ ...panels, sidebarWidth }));
+      const { snapshot, sidebarWidth, filesHeight } = this.current;
+      const panels = snapshot?.panels;
+      if (panels) void this.command(this.backend.panelsSet({ ...panels, sidebarWidth, filesHeight }));
     }, PANELS_DEBOUNCE_MS);
   }
 }

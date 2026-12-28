@@ -8,6 +8,7 @@ import { FakeBackend } from "../lib/testing/fakeBackend";
 import { FakeView } from "../lib/testing/fakeView";
 import Marks from "./Marks.svelte";
 import StatusDot from "./StatusDot.svelte";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const mounted: Record<string, unknown>[] = [];
 afterEach(async () => {
@@ -70,7 +71,7 @@ describe("Marks", () => {
 describe("a minimised window", () => {
   it("is marked on the page for as long as it is", async () => {
     const backend = new FakeBackend();
-    const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+    const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
     await app.boot();
     const marked = () => document.documentElement.hasAttribute("data-minimised");
     expect(marked()).toBe(false);

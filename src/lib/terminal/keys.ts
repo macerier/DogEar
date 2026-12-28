@@ -14,7 +14,9 @@ export type Shortcut =
   | { type: "newTab" | "closeTab" | "copy" | "copyIfSelection" | "paste" | "shiftEnter" | "toggleFocus" }
   | { type: "stepTab"; by: 1 | -1 }
   | { type: "zoom"; zoom: Zoom }
-  | { type: "project"; index: number };
+  | { type: "project"; index: number }
+  /** `always` is the one no terminal program gets. */
+  | { type: "quickOpen"; always: boolean };
 
 const ZOOM: Record<string, Zoom> = {
   Equal: "in",
@@ -39,6 +41,7 @@ export function matchShortcut(e: KeyLike): Shortcut | null {
   }
   if (e.code === "Tab") return { type: "stepTab", by: e.shiftKey ? -1 : 1 };
   if (e.code === "KeyV") return { type: "paste" };
+  if (e.code === "KeyP") return { type: "quickOpen", always: e.shiftKey };
   if (e.shiftKey) {
     if (e.code === "KeyT") return { type: "newTab" };
     if (e.code === "KeyW") return { type: "closeTab" };

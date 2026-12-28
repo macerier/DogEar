@@ -117,6 +117,14 @@
     </p>
     {#if clearFailed}<p class="error" role="alert">{clearFailed}</p>{/if}
 
+    <label class="check">
+      <input type="checkbox" checked={values.ctrlPOpensFiles} onchange={(e) => set({ ctrlPOpensFiles: e.currentTarget.checked })} />
+      Ctrl+P opens files from terminals
+    </label>
+    <p class="dim hint">
+      When this is off, Ctrl+P in a terminal goes to the program in it. Ctrl+Shift+P opens a file by name either way.
+    </p>
+
     {#if $typed.generalError}<p class="error" role="alert">{$typed.generalError}</p>{/if}
     <div class="actions">
       <button bind:this={saveButton} class="primary" type="submit" disabled={$typed.busy}>Save</button>

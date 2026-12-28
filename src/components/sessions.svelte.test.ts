@@ -11,6 +11,7 @@ import Dialogs from "./Dialogs.svelte";
 import Sidebar from "./Sidebar.svelte";
 import TabBar from "./TabBar.svelte";
 import TerminalArea from "./TerminalArea.svelte";
+import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const flush = async () => {
   for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
@@ -58,7 +59,7 @@ async function shown() {
     makeProject("api", [claude("later")]),
   ]);
   const views: Record<string, FakeView> = {};
-  const app = new AppController(backend, (id, events, size) => (views[id] = new FakeView(events, size)));
+  const app = new AppController(backend, (id, events, size) => (views[id] = new FakeView(events, size)), new FakeFiles());
   await app.boot();
   onKey = (event) => handleKey(event, app, () => {});
   window.addEventListener("keydown", onKey, true);
@@ -290,7 +291,7 @@ describe("the list", () => {
 
   it("says so when there is no session", async () => {
     const backend = new FakeBackend([makeProject("web", [makeTab("sh")])]);
-    const app = new AppController(backend, (_, events, size) => new FakeView(events, size));
+    const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
     await app.boot();
     mounted.push(mount(TerminalArea, { target: document.body, props: { app } }));
     app.showSessions();

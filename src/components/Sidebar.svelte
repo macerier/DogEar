@@ -1,9 +1,16 @@
 <script lang="ts">
   import { APP_VERSION } from "../lib/about";
   import { clock } from "../lib/state/clock";
-  import { SIDEBAR_MAX, SIDEBAR_MIN, type AppController } from "../lib/state/controller";
+  import {
+    FILES_MAX,
+    FILES_MIN,
+    SIDEBAR_MAX,
+    SIDEBAR_MIN,
+    type AppController,
+  } from "../lib/state/controller";
   import { sessionRows } from "../lib/state/sessions";
   import { countsOf, isDue } from "../lib/state/status";
+  import FileTree from "./FileTree.svelte";
   import Marks from "./Marks.svelte";
   import { activeProject, activeTab } from "../lib/state/snapshot";
   import PastSessions from "./PastSessions.svelte";
@@ -22,9 +29,10 @@
     return `${first}\nAll Claude sessions: Ctrl+Shift+A`;
   });
 
-  function resize(event: PointerEvent) {
+  const project = $derived(activeProject($ui.snapshot));
+
+  function drag(event: PointerEvent, move: (e: PointerEvent) => void) {
     event.preventDefault();
-    const move = (e: PointerEvent) => app.resizeSidebar(e.clientX);
     const end = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
@@ -32,6 +40,15 @@
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
+  }
+
+  const resize = (event: PointerEvent) => drag(event, (e) => app.resizeSidebar(e.clientX));
+
+  let panel = $state<HTMLElement>();
+  /** From the height on screen, which a small window makes less than the one asked for. */
+  function resizeFiles(event: PointerEvent) {
+    const from = panel!.offsetHeight + event.clientY;
+    drag(event, (e) => app.resizeFiles(from - e.clientY));
   }
 </script>
 
@@ -58,6 +75,47 @@
   </div>
   <Tree {app} />
   <button class="add" onclick={() => void app.addProject()}>+ Add project</button>
+  {#if project && !project.missing}
+    <div
+      class={["files-panel", { open: $ui.filesOpen }]}
+      style:flex-basis={$ui.filesOpen ? `${$ui.filesHeight}px` : undefined}
+      bind:this={panel}
+    >
+      {#if $ui.filesOpen}
+        <div
+          class="grip"
+          role="slider"
+          tabindex="0"
+          aria-label="Height of the file tree"
+          aria-orientation="vertical"
+          aria-valuemin={FILES_MIN}
+          aria-valuemax={FILES_MAX}
+          aria-valuenow={$ui.filesHeight}
+          onpointerdown={resizeFiles}
+          onkeydown={(e) => {
+            const step = e.key === "ArrowUp" ? 16 : e.key === "ArrowDown" ? -16 : 0;
+            if (step) {
+              e.preventDefault();
+              app.resizeFiles($ui.filesHeight + step);
+            }
+          }}
+        ></div>
+      {/if}
+      <FileTree
+        tree={app.tree}
+        collapsed={!$ui.filesOpen}
+        ontogglecollapsed={() => app.toggleFiles()}
+        onopen={(path) => void app.openFile(path)}
+        confirmDelete={(path, kind) => app.confirmDelete(path, kind)}
+        copy={(text) => app.copyText(text)}
+        onterminal={(dir) => void app.openTerminalAt(dir)}
+        onrenamed={(from, to) => void app.renamed(from, to)}
+        ondeleted={(path) => app.removed(path)}
+        onfind={() => app.openQuickOpen()}
+        findKey={$ui.settings?.ctrlPOpensFiles === false ? "Ctrl+Shift+P" : "Ctrl+P"}
+      />
+    </div>
+  {/if}
   <PastSessions {app} />
   <!-- Reserved for the git status and Pull / Push. -->
   <section class="git" aria-label="Git" hidden></section>
@@ -164,6 +222,45 @@
   }
   .version:hover {
     color: var(--text);
+  }
+  /* A long list of tabs keeps a few rows however much is open below it. */
+  .sidebar > :global(.tree) {
+    min-height: 90px;
+  }
+  .files-panel {
+    position: relative;
+    flex: none;
+    /* At the bottom, so that dragging its top edge moves that edge. */
+    margin-top: auto;
+  }
+  .files-panel.open {
+    flex: 0 1 auto;
+    /* All that fits beside the rest in the smallest window. */
+    min-height: 90px;
+  }
+  /* With the files at the bottom, what is below them stays with them. */
+  .files-panel ~ .version {
+    margin-top: 0;
+  }
+  .sidebar > :global(.past.open) {
+    min-height: 96px;
+  }
+  .sidebar:has(> .files-panel.open) > :global(.past.open) {
+    flex: 0 1 35%;
+  }
+  .grip {
+    position: absolute;
+    top: -3px;
+    left: 0;
+    z-index: 4;
+    width: 100%;
+    height: 6px;
+    cursor: row-resize;
+  }
+  .grip:hover,
+  .grip:focus-visible {
+    background: var(--accent);
+    opacity: 0.6;
   }
   .resize {
     position: absolute;

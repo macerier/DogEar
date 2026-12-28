@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "activeProjectId": "bbbbbbbb-0000-4000-8000-000000000001",
+  "projects": [
+    {
+      "id": "bbbbbbbb-0000-4000-8000-000000000001",
+      "name": "alpha",
+      "path": "C:\\work\\alpha",
+      "activeTabId": "bbbbbbbb-0000-4000-8000-000000000012",
+      "tabs": [
+        { "id": "bbbbbbbb-0000-4000-8000-000000000011", "profileId": "shell", "cwd": "C:\\work\\alpha", "title": "build", "claudeSessionId": null, "sessionTitle": null, "hadConversation": false, "groupId": "bbbbbbbb-0000-4000-8000-000000000021", "seen": null },
+        { "id": "bbbbbbbb-0000-4000-8000-000000000012", "profileId": "claude", "cwd": "C:\\work\\alpha", "title": null, "claudeSessionId": "cccccccc-0000-4000-8000-000000000001", "sessionTitle": "Parser", "hadConversation": true, "groupId": null, "seen": { "sessionId": "cccccccc-0000-4000-8000-000000000001", "at": 1760000000000 } }
+      ],
+      "groups": [ { "id": "bbbbbbbb-0000-4000-8000-000000000021", "name": "Servers", "color": "#3366cc", "collapsed": true } ],
+      "lastClaudeProfileId": "claude"
+    }
+  ],
+  "window": { "x": 10, "y": 20, "width": 1200, "height": 800, "maximized": false },
+  "panels": { "sidebarWidth": 260, "bottomVisible": true, "bottomHeight": 220 }
+}

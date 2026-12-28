@@ -3,13 +3,16 @@
 //! Synchronous commands run on the UI thread, in the order they were sent. Only a few that
 //! never block and depend on that order are synchronous; everything else is `async`.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dogear_claude::record;
 use dogear_claude::version::Asked;
-use dogear_core::model::{ColorScheme, GroupPatch, Panels, Seen, Settings, Tab};
+use dogear_core::model::{
+    ColorScheme, GroupPatch, Panels, ProfileKind, Seen, Settings, Tab, SHELL_PROFILE_ID,
+};
 use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
 use dogear_pty::{shell, StartRequest, TabBusy};
 use serde::Serialize;
@@ -151,13 +154,7 @@ pub async fn project_rename(app: Store<'_>, id: Uuid, name: String) -> Answer<Sn
 
 #[tauri::command]
 pub async fn project_remove(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
-    let mut tabs: Vec<Tab> = Vec::new();
-    let snapshot = changed(&app, |s| {
-        tabs = s.remove_project(id)?.tabs;
-        Ok(())
-    })?;
-    end_tabs(&app, &tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
-    Ok(snapshot)
+    closing(&app, |s| s.remove_project(id).map(drop))
 }
 
 #[tauri::command]
@@ -172,18 +169,75 @@ pub async fn project_move(app: Store<'_>, id: Uuid, to_index: usize) -> Answer<S
     changed(&app, |s| s.move_project(id, to_index))
 }
 
+fn check_folder(app: &Shared, folder: &str) -> Answer<()> {
+    folder_answer(app.folders.check(folder, FOLDER_TIMEOUT), folder)
+}
+
+fn folder_answer(found: Option<bool>, folder: &str) -> Answer<()> {
+    match found {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!("working folder does not exist: {folder}")),
+        None => Err(format!("the folder is not responding: {folder}")),
+    }
+}
+
+/// Where a terminal starts. With a `project` folder, a tab whose own folder is gone starts there.
+fn start_folder(
+    cwd: &str,
+    project: Option<&str>,
+    check: impl Fn(&str) -> Option<bool>,
+) -> Answer<String> {
+    let found = check(cwd);
+    if found == Some(false) {
+        if let Some(project) = project.filter(|dir| check(dir) == Some(true)) {
+            return Ok(project.to_string());
+        }
+    }
+    folder_answer(found, cwd).map(|()| cwd.to_string())
+}
+
+/// Whether a tab whose folder is gone may start in its project's instead. A Claude
+/// conversation belongs to its folder, and while the settings are not understood only
+/// the built-in shell is known not to be Claude.
+fn may_move(settings: &Settings, understood: bool, tab: &Tab) -> bool {
+    if tab.profile_id == SHELL_PROFILE_ID {
+        return true;
+    }
+    if !understood {
+        return false;
+    }
+    match settings.profiles.iter().find(|p| p.id == tab.profile_id) {
+        Some(profile) => profile.kind != ProfileKind::Claude,
+        None => tab.claude_session_id.is_none() && !tab.had_conversation,
+    }
+}
+
 #[tauri::command]
 pub async fn tab_create(
     app: Store<'_>,
     project_id: Uuid,
     profile_id: Option<String>,
     group_id: Option<Uuid>,
+    cwd: Option<String>,
 ) -> Answer<Snapshot> {
+    if let Some(folder) = cwd.clone() {
+        let app = app.inner().clone();
+        blocking(move || {
+            if !std::path::Path::new(&folder).is_absolute() {
+                return Err(format!("not a full path: {folder}"));
+            }
+            check_folder(&app, &folder)
+        })
+        .await??;
+    }
     let settings = app.settings();
     let default = &settings.default_profile_id;
     let profile = profile_id.as_deref().unwrap_or(default);
     changed(&app, |s| {
-        s.create_tab_in(project_id, Some(profile), default, group_id)?;
+        let tab = s.create_tab_in(project_id, Some(profile), default, group_id)?;
+        if let Some(folder) = &cwd {
+            s.set_tab_folder(tab, folder)?;
+        }
         if sessions::is_claude(&settings, profile) {
             s.record_claude_profile(project_id, profile)?;
         }
@@ -193,9 +247,42 @@ pub async fn tab_create(
 
 #[tauri::command]
 pub async fn tab_close(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
-    let snapshot = changed(&app, |s| s.close_tab(id))?;
-    end_tabs(&app, &[id]);
+    closing(&app, |s| s.close_tab(id))
+}
+
+/// `tab_id` is chosen by the page, which needs it before the tab is there. A path that is
+/// open already shows that tab instead.
+#[tauri::command]
+pub async fn file_tab_open(
+    app: Store<'_>,
+    project_id: Uuid,
+    path: String,
+    group_id: Option<Uuid>,
+    tab_id: Uuid,
+) -> Answer<Snapshot> {
+    // Before the path is stored, which trims it.
+    dogear_files::exact_name(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+    let snapshot = changed(&app, |s| {
+        s.open_file(project_id, &path, group_id, tab_id).map(drop)
+    })?;
+    refresh_active(&app, &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn file_tab_view(
+    app: Store<'_>,
+    tab_id: Uuid,
+    line: u32,
+    column: u32,
+    top_line: u32,
+) -> Answer<()> {
+    changed(&app, |s| s.set_file_view(tab_id, line, column, top_line)).map(drop)
+}
+
+#[tauri::command]
+pub async fn file_tabs_renamed(app: Store<'_>, from: String, to: String) -> Answer<Snapshot> {
+    changed(&app, |s| s.rename_files(&from, &to))
 }
 
 #[tauri::command]
@@ -223,7 +310,37 @@ pub async fn tab_move(
     changed(&app, |s| s.move_tab(id, group_id, before_tab_id))
 }
 
-/// The tabs are gone from the state: their records and terminals go too.
+/// Applies `f` and returns the tabs that are no longer there.
+fn gone(
+    state: &mut dogear_core::model::State,
+    f: impl FnOnce(&mut dogear_core::model::State) -> Result<(), RegistryError>,
+) -> Result<Vec<Uuid>, RegistryError> {
+    let ids = |state: &dogear_core::model::State| -> Vec<Uuid> {
+        let tabs = state.projects.iter().flat_map(|p| &p.tabs);
+        tabs.map(|tab| tab.id).collect()
+    };
+    let mut closed = ids(state);
+    f(state)?;
+    let stayed: HashSet<Uuid> = ids(state).into_iter().collect();
+    closed.retain(|id| !stayed.contains(id));
+    Ok(closed)
+}
+
+/// Every road that closes tabs: what `f` takes out of the state is ended.
+fn closing(
+    app: &Store<'_>,
+    f: impl FnOnce(&mut dogear_core::model::State) -> Result<(), RegistryError>,
+) -> Answer<Snapshot> {
+    let mut closed = Vec::new();
+    let snapshot = changed(app, |s| {
+        closed = gone(s, f)?;
+        Ok(())
+    })?;
+    end_tabs(app, &closed);
+    Ok(snapshot)
+}
+
+/// The tabs are gone from the state: their records, drafts and terminals go too.
 fn end_tabs(app: &Shared, ids: &[Uuid]) {
     for &id in ids {
         app.forget_tab(id);
@@ -233,9 +350,7 @@ fn end_tabs(app: &Shared, ids: &[Uuid]) {
 
 #[tauri::command]
 pub async fn tabs_close(app: Store<'_>, ids: Vec<Uuid>) -> Answer<Snapshot> {
-    let snapshot = changed(&app, |s| s.close_tabs(&ids))?;
-    end_tabs(&app, &ids);
-    Ok(snapshot)
+    closing(&app, |s| s.close_tabs(&ids))
 }
 
 #[tauri::command]
@@ -266,13 +381,7 @@ pub async fn group_delete(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
 
 #[tauri::command]
 pub async fn group_close(app: Store<'_>, id: Uuid, tab_ids: Vec<Uuid>) -> Answer<Snapshot> {
-    let mut closed = Vec::new();
-    let snapshot = changed(&app, |s| {
-        closed = s.close_group(id, &tab_ids)?;
-        Ok(())
-    })?;
-    end_tabs(&app, &closed);
-    Ok(snapshot)
+    closing(&app, |s| s.close_group(id, &tab_ids).map(drop))
 }
 
 #[tauri::command]
@@ -316,12 +425,16 @@ pub async fn pty_start(
         let tab = app
             .tab(tab_id)
             .ok_or_else(|| format!("unknown tab: {tab_id}"))?;
-        match app.folders.check(&tab.cwd, FOLDER_TIMEOUT) {
-            Some(true) => {}
-            Some(false) => return Err(format!("working folder does not exist: {}", tab.cwd)),
-            None => return Err(format!("the folder is not responding: {}", tab.cwd)),
+        if tab.file.is_some() {
+            return Err(format!("not a terminal tab: {tab_id}"));
         }
         let (settings, understood) = app.settings_in_use();
+        let project = may_move(&settings, understood, &tab)
+            .then(|| app.project_folder(tab_id))
+            .flatten();
+        let folder = start_folder(&tab.cwd, project.as_deref(), |dir| {
+            app.folders.check(dir, FOLDER_TIMEOUT)
+        })?;
         let id = tab_id.to_string();
         // What the hook recorded wins over the stored state.
         let record = record::read(&app.state_dir, &id);
@@ -369,7 +482,7 @@ pub async fn pty_start(
             .ran_in
             .clone()
             .filter(|dir| app.folders.check(dir, FOLDER_TIMEOUT) == Some(true))
-            .unwrap_or_else(|| tab.cwd.clone());
+            .unwrap_or(folder);
         // Defaults in place of the file would start Claude without what the
         // profile there says.
         let mut refused = match understood {
@@ -646,6 +759,14 @@ pub async fn open_url(handle: AppHandle, url: String) -> Answer<()> {
     .await?
 }
 
+/// Fails when the state can not be saved: switched off at the start, or the disk refuses it.
+/// What the page keeps for the next start depends on it.
+#[tauri::command]
+pub async fn state_persist(app: Store<'_>) -> Answer<()> {
+    let app = app.inner().clone();
+    blocking(move || state::persist(&app.store)).await?
+}
+
 #[tauri::command]
 pub async fn close_ack(app: Store<'_>) -> Answer<()> {
     lock(&app.close).ack();
@@ -669,6 +790,100 @@ pub async fn close_cancel(app: Store<'_>) -> Answer<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_tab_whose_folder_is_gone_starts_in_its_project() {
+        let check = |folder: &str| match folder {
+            r"C:\gone" => Some(false),
+            r"C:\silent" => None,
+            _ => Some(true),
+        };
+        let start = |cwd, project| start_folder(cwd, project, check);
+        assert_eq!(start(r"C:\p\sub", Some(r"C:\p")).unwrap(), r"C:\p\sub");
+        assert_eq!(start(r"C:\gone", Some(r"C:\p")).unwrap(), r"C:\p");
+        for (cwd, project) in [
+            (r"C:\gone", None),
+            (r"C:\gone", Some(r"C:\gone")),
+            (r"C:\silent", Some(r"C:\p")),
+        ] {
+            assert!(start(cwd, project).is_err(), "{cwd} {project:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_tab_known_to_be_no_claude_tab_leaves_its_folder() {
+        let tab = |profile: &str, session: Option<&str>, talked: bool| Tab {
+            profile_id: profile.into(),
+            claude_session_id: session.map(String::from),
+            had_conversation: talked,
+            ..Tab::default()
+        };
+        let settings = Settings::default();
+        let moves = |tab: Tab, understood| may_move(&settings, understood, &tab);
+        assert!(moves(tab(SHELL_PROFILE_ID, None, false), true));
+        assert!(moves(tab(SHELL_PROFILE_ID, None, false), false));
+        // A deleted profile: the tab comes back as a shell.
+        assert!(moves(tab("gone", None, false), true));
+        assert!(!moves(tab("gone", Some("s"), false), true));
+        assert!(!moves(tab("gone", None, true), true));
+        assert!(!moves(tab("claude", None, false), true));
+        // Not understood: the settings are the defaults and say nothing of the file's profiles.
+        assert!(!moves(tab("work", None, false), false));
+        assert!(!moves(tab("claude", None, false), false));
+    }
+
+    use crate::state::{remove_draft, DRAFTS_DIR};
+    use dogear_core::model::State;
+
+    #[test]
+    fn every_road_that_closes_tabs_drops_their_drafts_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let drafts = dir.path().join(DRAFTS_DIR);
+        std::fs::create_dir(&drafts).unwrap();
+        let mut state = State::default();
+        let (a, b) = (
+            state.add_project(r"C:\a").unwrap(),
+            state.add_project(r"C:\b").unwrap(),
+        );
+        let open = |state: &mut State, project, name: &str| {
+            let id = Uuid::new_v4();
+            let path = format!(r"C:\f\{name}");
+            state.open_file(project, &path, None, id).unwrap();
+            std::fs::write(drafts.join(format!("{id}.json")), "{}").unwrap();
+            id
+        };
+        let one = open(&mut state, a, "1");
+        let two = open(&mut state, a, "2");
+        let grouped = open(&mut state, a, "3");
+        let in_project = open(&mut state, b, "4");
+        let stays = open(&mut state, a, "5");
+        let terminal = state.create_tab(a, None, SHELL_PROFILE_ID).unwrap();
+        let group = state.create_group(a, "g", None, &[grouped]).unwrap();
+        let left = |id: Uuid| drafts.join(format!("{id}.json")).exists();
+
+        type Road<'a> = Box<dyn FnOnce(&mut State) -> Result<(), RegistryError> + 'a>;
+        let roads: [(Road, Uuid); 4] = [
+            (Box::new(|s| s.close_tab(one)), one),
+            (Box::new(|s| s.close_tabs(&[two])), two),
+            (
+                Box::new(|s| s.close_group(group, &[grouped]).map(drop)),
+                grouped,
+            ),
+            (Box::new(|s| s.remove_project(b).map(drop)), in_project),
+        ];
+        for (road, closed) in roads {
+            let ids = gone(&mut state, road).unwrap();
+            assert_eq!(ids, [closed]);
+            ids.iter().for_each(|&id| remove_draft(dir.path(), id));
+            assert!(!left(closed) && left(stays));
+        }
+        assert!(gone(&mut state, |s| s.close_tabs(&[stays, Uuid::new_v4()])).is_err());
+        assert_eq!(
+            gone(&mut state, |s| s.close_tab(terminal)).unwrap(),
+            [terminal]
+        );
+        assert!(left(stays));
+    }
 
     #[test]
     fn a_shell_that_ends_with_the_windows_session_is_not_reported() {

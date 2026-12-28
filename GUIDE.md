@@ -4,9 +4,9 @@ The [README](README.md) says what DogEar is and how to install it. This guide co
 
 ## Groups
 
-The sidebar is a tree of projects, their groups and their terminals. The tab bar shows the terminals of the active project, with each group's tabs after its label. A group belongs to one project and has a name and an optional colour.
+The sidebar is a tree of projects, their groups and their tabs, which are terminals or [open files](#files). The tab bar shows the tabs of the active project, with each group's tabs after its label. A group belongs to one project and has a name and an optional colour.
 
-To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the terminals stay) or closes it together with its terminals. A collapsed group hides its tabs, except the one on screen. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
+To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the tabs stay) or closes it together with its tabs. A collapsed group hides its tabs, except the one on screen. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
 
 ## Claude Code sessions
 
@@ -57,7 +57,7 @@ A waiting session counts as looked at after its tab has been on screen for about
 
 "Mark as unread" in a tab's menu puts the session back in the counts. If its tab is on screen, it stays there until you leave the tab or the window and come back.
 
-A tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
+A terminal tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
 
 ### The Sessions view
 
@@ -101,6 +101,127 @@ DogEar shows the title, the date and the file of what it is about to delete, and
 
 A session that is running, in a tab or in another terminal, cannot be deleted; for one in a tab, the menu offers to go there. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
 
+## Files
+
+DogEar has a small editor for quick fixes. A file opens in a tab of the active project, which you can move, group and close like a terminal tab. The tab is named after the file, with the folder added when two open files have the same name, and its menu copies the path or shows the file in Explorer. Opening a file that already has a tab, in any project, goes to that tab.
+
+The editor is for reading code and changing a few lines. It has no language server, so there is no "go to definition" and no error marks. It builds no index of the project, cannot search across files and does not format code.
+
+### The file tree
+
+The "Files" section of the sidebar shows the folder of the active project, and a click on a file opens it. The heading collapses the section. Drag its top edge to change the height, which is kept between runs. The tree follows changes on disk, and the refresh button reads it again.
+
+Files that Git ignores, and the `.git` folder, are dimmed. The eye button hides them. DogEar reads the `.gitignore` files and `.git/info/exclude`, but not your global ignore file.
+
+A right click on a file or folder opens its menu:
+
+- "New file…" makes a file in that folder. The name may hold folders, as in `lib/util.js`, and the missing ones are made. There is no command for an empty folder.
+- "Rename…", or F2. Open tabs follow the new name. Neither a new file nor a renamed one can have a name that ends in a dot or a space.
+- "Delete", or the Delete key. DogEar asks first and moves the file or folder to the Recycle Bin. If the Recycle Bin cannot take it, it stays. Tabs of deleted files stay open with their text. A folder that is itself a project in DogEar cannot be deleted here.
+- "Open terminal here" opens a Shell tab in the folder.
+- The menu also reveals the entry in Explorer and copies its full or relative path.
+
+A right click on empty space offers a new file, Explorer and a terminal for the project's folder, and "Refresh". From the keyboard, the arrows move through the tree, Enter opens a file or expands a folder, and the Menu key or Shift+F10 opens the menu.
+
+A Shell tab, or a tab of another profile that does not start Claude, starts in the project's folder if its own folder no longer exists. Claude tabs never move, because a conversation belongs to its folder.
+
+### Opening a file by name
+
+Ctrl+P, or the magnifying glass in the "Files" heading, opens a box that searches the files of the project by name and path. Type some of the letters in order; they do not have to be next to each other. Words separated by spaces must all match. End with `:42` or `:42:7` to go to that line and column. Before you type anything, the files you looked at since DogEar started come first. Ignored files are not listed, links to folders are not followed, and only the first 100,000 files are searched.
+
+Ctrl+P opens the box from a terminal too, so the program in the terminal does not get the key. Ctrl+Shift+P opens the box as well and is never sent to a program. There is one exception for Ctrl+P: pressed within three seconds after Ctrl+X in the same terminal, with no other key between them, it goes to the program.
+
+To leave Ctrl+P to the programs in your terminals, turn off "Ctrl+P opens files from terminals" under General in Settings and save. Ctrl+P in a terminal then goes to the program, and elsewhere it still opens the box. The option is on by default, and a change applies without a restart.
+
+### Paths in a terminal
+
+A path printed in a terminal becomes a link if the file or folder exists. Ctrl+click opens a file in a tab, at the line when the path has one. A folder of the active project is shown in the tree, and any other folder in Explorer.
+
+These forms are recognised:
+
+- full paths, such as `C:\work\app.js` or `C:/work/app.js`;
+- relative paths with a folder, such as `src/app.js` or `..\lib`;
+- file names with an extension, such as `package.json`;
+- Git Bash paths such as `/c/work/app.js`, and `~/notes.txt` for your user folder;
+- a line number after the path: `app.js:12`, `app.js:12:7`, `app.js(12,7)`, `app.js:line 12`, `app.js on line 12` or `app.js, line 12`;
+- paths with spaces in quotes or backticks. Without quotes, the part before the first space must already hold a slash, and at most four more words are taken;
+- a path cut at the right edge and continued on the next line, as Claude Code does.
+
+These are not:
+
+- a name with neither an extension nor a folder, such as `Makefile` or `src`;
+- other paths that begin with a slash or backslash, such as `/usr/bin/env`, `/mnt/c/work` in WSL or `\temp`;
+- paths with the `a/` and `b/` prefixes of a Git diff.
+
+Network paths such as `\\server\share\file`, and paths on mapped network drives, are never looked up, because looking would contact the server with your Windows sign-in.
+
+A relative path is read from the folder the tab started in. After `cd` to another folder, such a path may not become a link, or may lead to a file of the same name under the starting folder.
+
+### Editing
+
+Syntax highlighting covers PHP, JavaScript, TypeScript, JSX, TSX, HTML, Vue, Svelte, CSS, SCSS, Sass, Less, JSON, Markdown, SQL, YAML, TOML, XML, Rust, Python, shell and PowerShell scripts, Dockerfiles, `.env` and `.ini` files, and `.gitignore`. The language is taken from the file's name or its `#!` line. Other files are plain text.
+
+Completion offers words from the file and, in many languages, keywords, HTML tags or CSS properties. Inside a quoted path, typing `/` lists the files and folders there. Enter or Tab accepts a suggestion.
+
+Indentation follows what the file already uses. Word wrap is on for Markdown and off for other files, and Alt+Z or the button under the text changes it. The same line shows the cursor position, the language, the encoding and the line ending. The terminals' font, font size, colour scheme and zoom apply to the editor too.
+
+| Keys | Action |
+|---|---|
+| Ctrl+S | Save |
+| Ctrl+F, Ctrl+H | Find, replace |
+| F3, Shift+F3 | Next match, previous match |
+| Ctrl+G | Go to line |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+Space | Show suggestions |
+| Tab, Shift+Tab | Indent, unindent |
+| Ctrl+M | Switch Tab between indenting and moving the focus |
+| Ctrl+/ | Comment or uncomment |
+| Alt+Up, Alt+Down | Move the line |
+| Shift+Alt+Up, Shift+Alt+Down | Copy the line |
+| Ctrl+Shift+K | Delete the line |
+| Ctrl+D | Select the next occurrence |
+| Ctrl+Shift+L | Select all occurrences |
+| Alt+click | Add a cursor |
+| Alt+Shift+drag | Select a rectangle |
+| Alt+Z | Word wrap |
+
+The shortcuts for tabs, projects, the Sessions view, F6, zoom and Ctrl+P work in the editor too.
+
+### Saving
+
+A file is written only when you press Ctrl+S or choose to save when DogEar asks. Until then its tab has a dot. The file keeps its encoding and line endings. DogEar reads UTF-8, with or without a byte order mark, and UTF-16 with one; any other text is taken as Windows-1252. A file with mixed line endings keeps each of them. If you type a character that Windows-1252 does not have, nothing is saved and a bar offers "Save as UTF-8". A file with the read-only attribute opens read-only.
+
+A save writes the new text to a temporary file in the same folder and then puts it in place of the old one, after checking that the file has not changed since DogEar read it.
+
+### Files changed on disk
+
+When a file that you have not edited changes on disk, for instance because Claude wrote to it, its tab reloads it, and Ctrl+Z undoes the reload. If you have unsaved edits, a bar appears and saving waits for your choice:
+
+- "Keep mine" keeps your text. The next save writes over the file.
+- "Reload from disk" replaces your text with the file's. Ctrl+Z brings yours back.
+- "Compare" shows the two side by side.
+
+A tab whose file was deleted keeps the text and offers "Save to create it again". If you had not edited the file, closing its tab does not ask. Closing a group or a project that holds the tab does ask, because the text is then only in that tab. If the file comes back, DogEar does not write over it unasked: a tab without edits reloads it, and a tab whose edits differ from it shows the bar above.
+
+### Unsaved text and closing
+
+Unsaved text is kept over a restart. Within a few seconds of a change, DogEar writes the whole text to `%APPDATA%\DogEar\drafts\`, one file per tab. These files are not encrypted. Saving the file or discarding the changes deletes its draft. At the next start the tab has its dot again, and if the file has changed in the meantime, the bar above appears. The cursor and scroll position of each open file come back too.
+
+Closing a tab, a group or a project with unsaved files asks first: "Save", "Don't save" or "Cancel". Closing DogEar offers "Save all and close", "Close and keep for next time" and "Cancel". If a file cannot be saved, that tab is shown and nothing is closed. If a draft cannot be written, DogEar says so and keeps trying. If a draft or DogEar's own state still cannot be written when you close the app, the dialog says so and no longer offers to keep the text for next time.
+
+A draft that belongs to no tab at startup, for instance after the list of tabs was damaged, is moved to `drafts\orphans`. It is deleted after 30 days, or sooner if more than 50 gather there.
+
+### Size limits
+
+| File | What opens |
+|---|---|
+| Up to 5 MB | The editor |
+| Over 5 MB, up to 50 MB | Read-only, without highlighting or completion |
+| Over 50 MB | Nothing; the tab says the file is too large |
+| Binary, with a zero byte near the start | Nothing; the tab says so |
+
+For a file it does not open, the tab has a button that shows it in Explorer.
+
 ## Saved terminal history
 
 After a restart, a Shell tab, or a tab of another profile that does not run Claude, shows the text it held before, then a line with the date that session ended, then the new program's output. Only the text comes back. Programs that were running are not started again. Claude tabs are not saved, because resuming shows the conversation.
@@ -111,11 +232,11 @@ Closing a tab deletes its file. The "Clear saved terminal history" button in Set
 
 ## Appearance
 
-The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, and the cursor shape (block, bar or underline). The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
+The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, and the cursor shape (block, bar or underline). The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals and files.
 
 "Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting (found under "Copy and paste"), and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
 
-Ctrl with the mouse wheel over a terminal, or Ctrl+plus and Ctrl+minus, zooms the text of all terminals. Ctrl+0 returns to the saved size. A zoom is not saved.
+Ctrl with the mouse wheel over a terminal or a file, or Ctrl+plus and Ctrl+minus, zooms the text of all of them. Ctrl+0 returns to the saved size. A zoom is not saved.
 
 ## Copying and pasting
 
@@ -123,7 +244,7 @@ The "Copy and paste" section of Settings has "Copy on select", "Clean copied tex
 
 Copy on select is off by default, and a right click in a terminal then opens a context menu. With it on, a mouse selection is copied when you release the button and a right click pastes. In a program that takes the mouse, hold Shift for either.
 
-"Clean copied text" is on by default and works in every tab, for block selections (Alt+drag) too. It drops:
+"Clean copied text" is on by default and works in every terminal tab, for block selections (Alt+drag) too. It drops:
 
 - blank lines and spaces around the selection, and spaces at the ends of lines;
 - the indentation that all selected lines share, while lines indented further keep the difference. Claude Code prints its answers two columns in, and without this a copied command that starts with `!` would no longer start with it;
@@ -202,12 +323,13 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | `appearanceImported` | `false` | Set once the first-start import from Windows Terminal has been tried. |
 | `confirmMultilinePaste` | `true` | Ask before pasting several lines. |
 | `saveTerminalHistory` | `true` | Keep the text of tabs that do not run Claude between restarts. |
+| `ctrlPOpensFiles` | `true` | Ctrl+P in a terminal opens the file box. With `false` it goes to the program in the terminal. |
 | `idleAfterMinutes` | `60` | Minutes of waiting after which a Claude session is idle, 1 to 10080. |
 | `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`, and `claudeOptions` for a Claude profile set up with fields. |
 
 A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. Until the file is corrected and DogEar restarted, or settings are saved, tabs with a Claude profile open as plain shells and keep their sessions, because the options of their profiles are not known. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
 
-Projects, groups and tabs are stored in `state.json` in the same folder; a file written by a version without groups is copied to `state.v1.json` before it is rewritten. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
+Projects, groups and tabs are stored in `state.json` in the same folder; a file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
 Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 
@@ -238,7 +360,20 @@ An older version does not always understand what a newer one saved:
 - A `settings.json` in a newer format is read as far as possible and not changed.
 - In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats.
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`.
+
+### Going back from 0.2.0
+
+The first time 0.2.0 reads a list of projects written by 0.1.0, 0.1.1 or 0.1.2, it keeps a copy beside it as `state.v2.json`. A later update that finds a different list of that format keeps it as `state.v2-<time>.json`. To go back with your projects:
+
+1. Save your open files, or copy the text you want to keep. The older versions have no editor.
+2. Close DogEar and copy the whole `%APPDATA%\DogEar` folder somewhere safe.
+3. In `%APPDATA%\DogEar`, replace `state.json` with a copy of `state.v2.json`, or of the newest `state.v2` file if there are several. Without this step the older version starts with no projects.
+4. Uninstall DogEar and run the older installer. With the portable zip, unpack the older version in place of 0.2.0.
+
+Projects, groups and tabs return as they were when you updated. Later changes to them are lost, and the saved text of terminal tabs opened since then is deleted.
+
+Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave alone. To get it back, close DogEar before you return to 0.2.0 and put the version 3 list back as `state.json`. It is the `state.json` in the folder you copied, or `state.v3-<time>.json` if an older version was started on that list. Without this, the first start of 0.2.0 leaves the drafts alone, and a later start moves them to `drafts\orphans`, where they are kept for 30 days, up to 50 files.
 
 ## Known limitations
 
@@ -249,6 +384,10 @@ An older version does not always understand what a newer one saved:
 - If the WebView2 page crashes, the app reloads it and all terminals start again.
 - When the window gets narrower, a program that redraws a block of lines in place can leave repeated rows in the scrollback. The terminal rewraps the old lines into more rows, but the program moves up only as many lines as it printed, so the top of the old block stays.
 - Files copied in Explorer cannot be pasted into a terminal as paths.
+- With "Ctrl+P opens files from terminals" on, programs in a terminal do not get Ctrl+P. Where a shell or Claude Code uses it for the previous command, press the Up arrow or turn the option off.
+- Relative paths in a terminal are read from the folder the tab started in, not from the folder the shell is in now.
+- A file in another encoding, such as Windows-1250, is read as Windows-1252, so some letters look wrong. Saving keeps the bytes of the text you did not change.
+- The file tree cannot move files, and the editor has no "Save as".
 - With Claude Code older than 2.1.335, pressing Esc or refusing a permission is not reported. The tab can go on showing Claude as working or asking until your next message.
 - While `/compact` runs, the tab shows Claude as waiting for you. The same happens while a `Stop` hook of your own keeps Claude working.
 - DogEar cannot tell a dev server from a command that will end. A server started by a subagent keeps the tab showing work in the background for 30 minutes, and a command that needs longer than that leaves the tab showing Claude as waiting for you while it is still running.

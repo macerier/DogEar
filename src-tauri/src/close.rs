@@ -1,5 +1,5 @@
-//! Closing the window: at once when nothing runs, otherwise after a confirmation from the page,
-//! or from a native dialog when the page does not answer.
+//! Closing the window: at once when nothing runs and no file is open, otherwise after a
+//! confirmation from the page, or from a native dialog when the page does not answer.
 
 use std::thread;
 use std::time::Duration;
@@ -35,8 +35,9 @@ pub fn requested(handle: AppHandle) {
         return;
     }
     thread::spawn(move || {
-        let busy = busy_tabs(&app, &app.tab_ids());
-        if busy.is_empty() {
+        let busy = busy_tabs(&app, &app.terminal_tab_ids());
+        let files = app.store.read(|state| state.file_tabs().next().is_some());
+        if !asks_the_page(&busy, files) {
             let confirmed = lock(&app.close).confirm();
             if confirmed {
                 state::exit(&handle);
@@ -48,23 +49,43 @@ pub fn requested(handle: AppHandle) {
         thread::sleep(ACK_TIMEOUT);
         let unanswered = lock(&app.close).timeout(round);
         if unanswered {
-            ask_natively(&handle, &app, &busy);
+            ask_natively(&handle, &app, &busy, files);
         }
     });
 }
 
-fn ask_natively(handle: &AppHandle, app: &Shared, busy: &[BusyTab]) {
+/// Only the page knows whether a file has changes that are not saved.
+fn asks_the_page(busy: &[BusyTab], file_tabs: bool) -> bool {
+    !busy.is_empty() || file_tabs
+}
+
+/// The question when the page does not answer.
+fn native_question(busy: &[BusyTab], file_tabs: bool) -> String {
     let names: Vec<&str> = busy
         .iter()
         .flat_map(|tab| tab.processes.iter().map(String::as_str))
         .take(10)
         .collect();
+    if names.is_empty() {
+        return "The window is not responding, and unsaved changes to files may be lost.\n\
+                Close anyway?"
+            .into();
+    }
+    let unsaved = if file_tabs {
+        "\nThe window is not responding, and unsaved changes to files may be lost."
+    } else {
+        ""
+    };
+    format!(
+        "Terminals are still running: {}.{unsaved}\nClose and stop them?",
+        names.join(", ")
+    )
+}
+
+fn ask_natively(handle: &AppHandle, app: &Shared, busy: &[BusyTab], file_tabs: bool) {
     let mut dialog = handle
         .dialog()
-        .message(format!(
-            "Terminals are still running: {}.\nClose and stop them?",
-            names.join(", ")
-        ))
+        .message(native_question(busy, file_tabs))
         .title("DogEar")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -191,6 +212,22 @@ impl CloseFlow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_is_asked_about_processes_and_open_files() {
+        let busy = [BusyTab {
+            tab_id: "t".into(),
+            processes: vec!["node.exe".into()],
+        }];
+        assert!(!asks_the_page(&[], false));
+        assert!(asks_the_page(&busy, false));
+        assert!(asks_the_page(&[], true));
+        assert!(native_question(&busy, false).contains("node.exe"));
+        assert!(!native_question(&busy, false).contains("unsaved"));
+        let both = native_question(&busy, true);
+        assert!(both.contains("node.exe") && both.contains("unsaved changes"));
+        assert!(native_question(&[], true).contains("unsaved changes"));
+    }
 
     #[test]
     fn nothing_busy_closes_once() {
