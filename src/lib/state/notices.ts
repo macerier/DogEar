@@ -44,6 +44,7 @@ const UNTRACKED: Record<string, string> = {
 
 // About the whole application, with a detail that is part of the sentence.
 const DETAILED: Record<string, (detail: string) => string> = {
+  whats_new: (version) => `DogEar was updated to ${version}.`,
   claude_outdated: (version) =>
     `Claude Code ${version} is older than 2.1.139. Claude tabs work, but may not return to their session after a restart. Update Claude Code.`,
 };

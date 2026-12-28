@@ -109,8 +109,8 @@ pub async fn app_bootstrap(app: Store<'_>) -> Answer<Bootstrap> {
 }
 
 #[tauri::command]
-pub async fn app_ready(handle: AppHandle) {
-    window::show(&handle);
+pub async fn app_ready(handle: AppHandle) -> bool {
+    window::show(&handle)
 }
 
 #[tauri::command]

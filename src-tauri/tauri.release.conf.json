@@ -12,10 +12,12 @@
       "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
     },
     "windows": {
+      "allowDowngrades": false,
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
-        "customLanguageFiles": { "English": "nsis/English.nsh" }
+        "customLanguageFiles": { "English": "nsis/English.nsh" },
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

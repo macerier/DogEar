@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { get } from "svelte/store";
   import type { AppController } from "../lib/state/controller";
+  import AboutSettings from "./AboutSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
+  import CopySettings from "./CopySettings.svelte";
   import GeneralSettings from "./GeneralSettings.svelte";
   import HookSettings from "./HookSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
@@ -10,7 +13,22 @@
   // Modal: the terminals behind keep running but take no input, and Escape raises `cancel`.
   function show(element: HTMLDialogElement) {
     element.showModal();
-    element.querySelector<HTMLButtonElement>("[data-default]")?.focus();
+    // Read without following it, or a change of the state would open the view again.
+    const at = get(app.state).settingsAt;
+    const heading = at && element.querySelector<HTMLElement>(`#${at}-title`);
+    if (!heading) return element.querySelector<HTMLButtonElement>("[data-default]")?.focus();
+    heading.focus({ preventScroll: true });
+    return keepInView(element, heading);
+  }
+
+  /** Sections above fill in after they are first drawn; until the user acts, the heading stays. */
+  function keepInView(view: HTMLElement, heading: HTMLElement) {
+    if (!("ResizeObserver" in window)) return;
+    const observer = new ResizeObserver(() => heading.scrollIntoView());
+    for (const section of view.querySelectorAll("section")) observer.observe(section);
+    const stop = () => observer.disconnect();
+    for (const type of ["wheel", "pointerdown", "keydown"]) view.addEventListener(type, stop, { once: true });
+    return stop;
   }
 </script>
 
@@ -32,7 +50,9 @@
     <ProfileSettings {app} />
     <GeneralSettings {app} />
     <AppearanceSettings {app} />
+    <CopySettings {app} />
     <HookSettings {app} />
+    <AboutSettings {app} />
   </div>
 </dialog>
 

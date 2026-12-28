@@ -16,6 +16,9 @@
       {#if notice.offersSettings}
         <button class="action" onclick={() => app.openSettings()}>Open Settings</button>
       {/if}
+      {#if notice.link}
+        <button class="action" onclick={() => notice.link && void app.openUrl(notice.link.url)}>{notice.link.label}</button>
+      {/if}
       {#if !notice.persistent}
         <button
           aria-label="Dismiss"
@@ -48,6 +51,10 @@
     border-bottom: 1px solid var(--line);
     border-left: 3px solid var(--warn);
     overflow-wrap: anywhere;
+  }
+  /* News, not a problem. */
+  .notice[data-code="whats_new"] {
+    border-left-color: var(--accent);
   }
   span {
     flex: 1;

@@ -377,6 +377,8 @@ fn follow_events(
     if running.ended.load(Ordering::SeqCst) {
         follower.machine.shell_ended(now_ms());
     }
+    // A command left in the background stops counting as work with time alone.
+    follower.machine.tick(now_ms());
     settle(app, id, &mut follower);
     report(app, handle, id, running, follower.machine.status());
 }

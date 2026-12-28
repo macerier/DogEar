@@ -1,5 +1,6 @@
 //! DogEar: the Tauri application around `dogear-core` and `dogear-pty`.
 
+mod about;
 mod appearance;
 mod badge;
 mod claude;
@@ -17,6 +18,8 @@ mod session_delete;
 mod sessions;
 mod state;
 mod tracker;
+mod update;
+mod whats_new;
 mod window;
 
 use std::ffi::OsString;
@@ -105,6 +108,10 @@ pub fn run() {
             commands::pty_ack,
             commands::pty_busy,
             commands::open_url,
+            about::about_info,
+            about::about_claude,
+            about::data_folder_open,
+            about::update_check,
             commands::close_ack,
             commands::close_confirm,
             commands::close_cancel,

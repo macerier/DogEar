@@ -100,11 +100,6 @@
     </p>
 
     <label class="check">
-      <input type="checkbox" checked={values.confirmMultilinePaste} onchange={(e) => set({ confirmMultilinePaste: e.currentTarget.checked })} />
-      Ask before pasting several lines into a shell that would run them
-    </label>
-
-    <label class="check">
       <input type="checkbox" checked={values.saveTerminalHistory} onchange={(e) => set({ saveTerminalHistory: e.currentTarget.checked })} />
       Keep the text of tabs that do not run Claude between restarts
     </label>

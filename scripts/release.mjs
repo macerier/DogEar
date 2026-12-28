@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tauriDir = join(root, "src-tauri");
 const target = join(tauriDir, "target/release-build");
-const { productName, version } = JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8"));
+const { productName } = JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8"));
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const out = join(root, "release", version);
 const name = `${productName}_${version}_x64`;
 
@@ -32,6 +33,20 @@ const flags = prefixes.map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
 // The linker would name the debug symbols by their full path.
 flags.push("-Clink-arg=/PDBALTPATH:%_PDB%");
 const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: flags.join("\x1f") };
+
+// Shown in Settings under About. Without a `.git` of its own there is no commit: git is not asked,
+// since it would answer for a repository around this folder.
+function git(...args) {
+  const result = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8" });
+  if (result.error || result.status !== 0) fail(`git ${args.join(" ")}: ${result.error?.message ?? result.stderr}`);
+  return result.stdout.trim();
+}
+env.DOGEAR_BUILD_DATE = new Date().toISOString().slice(0, 10);
+env.DOGEAR_COMMIT = "";
+if (existsSync(join(root, ".git"))) {
+  const changed = git("status", "--porcelain", "--untracked-files=no") ? ", with local changes" : "";
+  env.DOGEAR_COMMIT = git("rev-parse", "--short", "HEAD") + changed;
+}
 
 function run(program, args, cwd = root) {
   const result = spawnSync(program, args, { cwd, stdio: "inherit", env });
@@ -56,6 +71,36 @@ for (const file of [exe, hook]) {
     for (const text of [path, path.replaceAll("\\", "/")]) {
       if (bytes.includes(text) || bytes.includes(text, 0, "utf16le")) fail(`${file} contains ${text}`);
     }
+  }
+}
+
+// src-tauri/nsis/hooks.nsh relies on the layout of Tauri's installer template, which an update of
+// the Tauri CLI may change without makensis noticing.
+for (const [file, needs] of [
+  [
+    "installer.nsi",
+    [
+      /!include "[^"\n]*hooks\.nsh"/,
+      /!define ALLOWDOWNGRADES "false"/,
+      /^(?:(?!!insertmacro MUI_PAGE_)[\s\S])*!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive\s+!insertmacro MUI_PAGE_WELCOME/,
+      /!insertmacro MUI_PAGE_WELCOME[\s\S]*Page custom PageReinstall PageLeaveReinstall/,
+      /!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive\s+!insertmacro MUI_PAGE_DIRECTORY/,
+      // The hook's section there has to run before every section of the template.
+      /(?<![\s\S])(?:(?!\nSection )[\s\S])*?!insertmacro NSIS_HOOK_PREFINISHPAGE(?:(?!\nSection )[\s\S])*?!include "webview2\.nsh"/,
+      /\bVar PassiveMode\b/,
+      /\bVar UpdateMode\b/,
+      /Function GetPreviousInstallLocation\b/,
+    ],
+  ],
+  [
+    "pages/reinstall.nsh",
+    [/\$\{If\} \$PassiveMode = 1\s+Call PageLeaveReinstall/, /\$\{If\} \$UpdateMode = 1\s+Goto reinst_done/],
+  ],
+]) {
+  const script = readFileSync(join(built, "nsis/x64", file), "utf8");
+  const missing = needs.find((need) => !need.test(script));
+  if (missing) {
+    fail(`The generated ${file} no longer has ${missing}. Check src-tauri/nsis/hooks.nsh against it.`);
   }
 }
 

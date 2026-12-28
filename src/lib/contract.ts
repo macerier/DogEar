@@ -223,6 +223,27 @@ export interface AppearanceImport {
   appearance: Appearance;
 }
 
+export interface AboutInfo {
+  version: string;
+  /** Both null for a local build. */
+  buildDate: string | null;
+  commit: string | null;
+  dataDir: string;
+}
+
+/** The Claude Code on the `PATH`. */
+export interface DetectedClaude {
+  found: boolean;
+  version: string | null;
+  outdated: boolean;
+  /** The first version whose sessions can be resumed. */
+  minimum: string;
+}
+
+export type UpdateAnswer =
+  | { kind: "newer"; version: string; url: string }
+  | { kind: "current" | "noRelease" | "offline" | "unreadable" };
+
 export interface Notice {
   code: string;
   detail: string;
@@ -308,6 +329,8 @@ export interface TabStatus {
   background: boolean;
   /** When this state began, Unix ms; null while unknown. */
   since: number | null;
+  /** While it waits: since when the oldest command left running in the background runs, Unix ms. */
+  commandSince?: number;
 }
 
 export const GROUP_CHANGED = "the tabs of the group have changed";
@@ -409,6 +432,12 @@ export interface Backend {
   /** `poll`: the regular look, which may repeat the last answer while the processes are the same. */
   ptyBusy(tabIds: string[], poll?: boolean): Promise<BusyTab[]>;
   openUrl(url: string): Promise<void>;
+  aboutInfo(): Promise<AboutInfo>;
+  aboutClaude(): Promise<DetectedClaude>;
+  /** The state folder, in Explorer. */
+  openDataFolder(): Promise<void>;
+  /** The only request DogEar makes over the network; made when the user asks. */
+  updateCheck(): Promise<UpdateAnswer>;
   closeAck(): Promise<void>;
   closeConfirm(): Promise<void>;
   closeCancel(): Promise<void>;
@@ -426,8 +455,11 @@ export interface Backend {
   sessionsDelete(ids: string[]): Promise<DeleteResult[]>;
   /** Explorer with the transcript selected. */
   sessionReveal(id: string): Promise<void>;
-  /** The page has drawn its first state; the window may be shown. */
-  appReady(): Promise<void>;
+  /**
+   * The page has drawn its first state; the window may be shown. True when it takes another size
+   * as it is shown, being maximised.
+   */
+  appReady(): Promise<boolean>;
   onPtyExit(handler: (exit: PtyExit) => void): Promise<Unlisten>;
   onCloseRequested(handler: (request: CloseRequested) => void): Promise<Unlisten>;
   /** A snapshot no command asked for, such as the result of a folder check. */
@@ -488,6 +520,10 @@ export const tauriBackend: Backend = {
   ptyAck: ({ tabId, generation }, bytes) => invoke("pty_ack", { tabId, generation, bytes }),
   ptyBusy: (tabIds, poll) => invoke("pty_busy", { tabIds, poll }),
   openUrl: (url) => invoke("open_url", { url }),
+  aboutInfo: () => invoke("about_info"),
+  aboutClaude: () => invoke("about_claude"),
+  openDataFolder: () => invoke("data_folder_open"),
+  updateCheck: () => invoke("update_check"),
   closeAck: () => invoke("close_ack"),
   closeConfirm: () => invoke("close_confirm"),
   closeCancel: () => invoke("close_cancel"),

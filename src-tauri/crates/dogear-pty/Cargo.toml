@@ -1,6 +1,6 @@
 [package]
 name = "dogear-pty"
-version = "0.1.1"
+version.workspace = true
 edition = "2021"
 description = "The terminals of DogEar, on Windows ConPTY."
 license.workspace = true

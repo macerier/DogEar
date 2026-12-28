@@ -1,6 +1,6 @@
 // A terminal without a screen, for tests of everything above xterm.
 import type { Settings } from "../contract";
-import type { TerminalView, ViewEvents } from "../terminal/view";
+import type { Size, TerminalView, ViewEvents } from "../terminal/view";
 
 export class FakeView implements TerminalView {
   cols: number;
@@ -54,6 +54,12 @@ export class FakeView implements TerminalView {
   fit(): void {
     this.fits += 1;
     const { cols, rows } = this.fitsTo;
+    if (cols === this.cols && rows === this.rows) return;
+    this.cols = cols;
+    this.rows = rows;
+    this.events.resize(cols, rows);
+  }
+  resize({ cols, rows }: Size): void {
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols;
     this.rows = rows;

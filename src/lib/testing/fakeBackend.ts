@@ -1,5 +1,6 @@
 // An in-memory stand-in for the Rust side, used by the tests and by the `?fake` dev page.
 import type {
+  AboutInfo,
   AppearanceImport,
   Backend,
   Bootstrap,
@@ -7,6 +8,7 @@ import type {
   ClaudeCapabilities,
   CloseRequested,
   DeletePlan,
+  DetectedClaude,
   ColorScheme,
   Group,
   GroupPatch,
@@ -30,6 +32,7 @@ import type {
   Snapshot,
   Tab,
   TabStatus,
+  UpdateAnswer,
 } from "../contract";
 import { GROUP_CHANGED } from "../contract";
 
@@ -221,6 +224,14 @@ export class FakeBackend implements Backend {
   /** What the bootstrap says. */
   statuses: TabStatus[] = [];
   private statusHandlers: ((status: TabStatus) => void)[] = [];
+  about: AboutInfo = {
+    version: "0.0.0",
+    buildDate: null,
+    commit: null,
+    dataDir: "C:\\Users\\you\\AppData\\Roaming\\DogEar",
+  };
+  claude: DetectedClaude = { found: true, version: "2.1.358", outdated: false, minimum: "2.1.139" };
+  update: UpdateAnswer = { kind: "current" };
   /** What an import from Windows Terminal would find. */
   importPreview: AppearanceImport | null = null;
   /** By project id. */
@@ -493,6 +504,19 @@ export class FakeBackend implements Backend {
   async openUrl(url: string) {
     this.call("openUrl", url);
   }
+  async aboutInfo() {
+    return structuredClone(this.about);
+  }
+  async aboutClaude() {
+    return structuredClone(this.claude);
+  }
+  async openDataFolder() {
+    this.call("openDataFolder");
+  }
+  async updateCheck() {
+    this.call("updateCheck");
+    return structuredClone(this.update);
+  }
   async closeAck() {
     this.call("closeAck");
   }
@@ -656,8 +680,11 @@ export class FakeBackend implements Backend {
   emitHistoryFlush() {
     for (const handler of this.flushHandlers) handler();
   }
+  /** The window is still to take its size when shown. */
+  maximized = false;
   async appReady() {
     this.call("appReady");
+    return this.maximized;
   }
   async windowBadge(waiting: number, asking: boolean) {
     this.call("windowBadge", waiting, asking);

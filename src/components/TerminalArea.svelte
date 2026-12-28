@@ -14,7 +14,7 @@
   const background = $derived($ui.settings ? schemeOf($ui.settings, $ui.schemes)?.background : undefined);
 
   function fitOnResize(element: HTMLElement) {
-    const observer = new ResizeObserver(() => app.terminals?.refit());
+    const observer = new ResizeObserver(() => app.resized());
     observer.observe(element);
     return () => observer.disconnect();
   }

@@ -11,6 +11,10 @@ use crate::events::{Event, Line, Source};
 /// larger than this means that the clock was set back.
 const HELD_UP_MS: u64 = 10_000;
 
+/// How long a command a subagent left running counts as its work. After that it is taken
+/// for one left on purpose, such as a dev server.
+pub const COMMAND_COUNTS_MS: u64 = 30 * 60 * 1000;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionState {
@@ -30,6 +34,10 @@ pub struct Status {
     pub background: bool,
     /// When this state began, Unix milliseconds.
     pub since: Option<u64>,
+    /// Set while the session waits and a command is left running in the background: since
+    /// when the oldest one runs.
+    #[serde(rename = "commandSince", skip_serializing_if = "Option::is_none")]
+    pub command_since: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -38,6 +46,25 @@ struct Dialog {
     agent: Option<String>,
     tool: Option<String>,
     at: u64,
+}
+
+/// Whether a line of time `at` was only held up, being a little older than `than`.
+fn held_up(at: u64, than: u64) -> bool {
+    at < than && than - at <= HELD_UP_MS
+}
+
+/// A shell or a Monitor in the background.
+#[derive(Debug)]
+struct Command {
+    /// The subagent that started it; `None` for the main session, or when the start was
+    /// not seen.
+    owner: Option<String>,
+    /// When it started, or when it was first listed.
+    at: u64,
+    /// The newest list of background tasks has it.
+    listed: bool,
+    /// Past `COMMAND_COUNTS_MS`.
+    old: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -85,6 +112,10 @@ struct Session {
     agents: HashMap<String, u64>,
     /// Ended subagents: a start that arrives late must not bring one back.
     gone: HashMap<String, u64>,
+    /// Commands in the background, by task id.
+    commands: HashMap<String, Command>,
+    /// When the newest list of them was made.
+    listed_at: u64,
 }
 
 impl Session {
@@ -127,6 +158,82 @@ impl Session {
                     interrupted,
                 });
             }
+        }
+    }
+
+    /// Whether a command counts as work: a subagent ended a run and still waits for it.
+    /// Those of the main session do not.
+    fn counts(&self, command: &Command) -> bool {
+        command.listed
+            && !command.old
+            && command.owner.as_ref().is_some_and(|owner| {
+                self.gone.contains_key(owner) && !self.agents.contains_key(owner)
+            })
+    }
+
+    /// Since when the oldest command runs that is left there, not counted as work.
+    fn left_since(&self) -> Option<u64> {
+        let works = |c: &Command| {
+            !c.old
+                && c.owner
+                    .as_ref()
+                    .is_some_and(|o| self.agents.contains_key(o))
+        };
+        self.commands
+            .values()
+            .filter(|c| c.listed && !self.counts(c) && !works(c))
+            .map(|c| c.at)
+            .min()
+    }
+
+    fn started(&mut self, task: &str, owner: Option<&str>, at: u64) {
+        let command = self.commands.entry(task.to_string()).or_insert(Command {
+            owner: None,
+            at,
+            listed: false,
+            old: false,
+        });
+        command.owner = owner.map(String::from);
+        command.at = command.at.min(at);
+    }
+
+    /// The commands that run, as a `Stop` or a `SubagentStop` of time `at` lists them.
+    fn list(&mut self, running: &[String], at: u64) {
+        // A held up list is older than what is known already.
+        if held_up(at, self.listed_at) {
+            return;
+        }
+        self.listed_at = at;
+        let agents = &self.agents;
+        self.commands.retain(|id, command| {
+            command.listed = running.contains(id);
+            // Kept: one started after the list was made, and one of a subagent that
+            // still works, whose own end tells.
+            command.listed
+                || held_up(at, command.at)
+                || command
+                    .owner
+                    .as_ref()
+                    .is_some_and(|o| agents.contains_key(o))
+        });
+        for id in running {
+            self.commands.entry(id.clone()).or_insert(Command {
+                owner: None,
+                at,
+                listed: true,
+                old: false,
+            });
+        }
+    }
+
+    /// Marks the commands past the limit.
+    fn expire(&mut self, now: u64) {
+        for command in self.commands.values_mut() {
+            // The clock was set back: counted from here, or it would count for hours.
+            if command.at > now + HELD_UP_MS {
+                command.at = now;
+            }
+            command.old |= now >= command.at + COMMAND_COUNTS_MS;
         }
     }
 
@@ -178,7 +285,10 @@ impl Session {
                     });
                 }
             }
-            Event::Tool { tool } => {
+            Event::Tool { tool, started } => {
+                if let Some(task) = started {
+                    self.started(task, agent, at);
+                }
                 self.close(agent, tool.as_deref(), at);
                 if agent.is_none() {
                     self.turn(at, true);
@@ -190,15 +300,18 @@ impl Session {
                     self.queued = None;
                 }
             }
-            Event::Stop { agents } => {
+            Event::Stop { agents, commands } => {
                 self.end_turn(at, false);
                 if let Some(running) = agents {
-                    self.agents.retain(|_, started| *started > at);
+                    self.agents.retain(|_, started| held_up(at, *started));
                     for id in running {
                         if !self.gone.contains_key(id) {
                             self.agents.entry(id.clone()).or_insert(at);
                         }
                     }
+                }
+                if let Some(commands) = commands {
+                    self.list(commands, at);
                 }
             }
             Event::Interrupt => self.end_turn(at, true),
@@ -210,18 +323,26 @@ impl Session {
             }
             Event::AgentStart => {
                 let Some(agent) = agent else { return };
-                if self.gone.get(agent).is_none_or(|gone| *gone < at) {
+                let late = self
+                    .gone
+                    .get(agent)
+                    .is_some_and(|gone| *gone == at || held_up(at, *gone));
+                if !late {
                     self.gone.remove(agent);
                     self.agents.insert(agent.to_string(), at);
                 }
             }
-            Event::AgentStop { typed } => {
-                let Some(agent) = agent.filter(|_| *typed) else {
-                    return;
-                };
-                self.agents.remove(agent);
-                self.gone.insert(agent.to_string(), at);
-                self.dialogs.retain(|d| d.agent.as_deref() != Some(agent));
+            Event::AgentStop { typed, commands } => {
+                if let Some(agent) = agent.filter(|_| *typed) {
+                    self.agents.remove(agent);
+                    self.gone.insert(agent.to_string(), at);
+                    self.dialogs.retain(|d| d.agent.as_deref() != Some(agent));
+                }
+                // The internal agents list the same tasks. After the removal: the list
+                // judges the commands of the agent that ends.
+                if let Some(commands) = commands {
+                    self.list(commands, at);
+                }
             }
         }
     }
@@ -238,6 +359,7 @@ impl Machine {
     /// A line of the tab's file. `last_activity` is that of the transcript, for a
     /// resumed session.
     pub fn event(&mut self, line: &Line, last_activity: Option<u64>) {
+        self.tick(line.at);
         let same = self
             .session
             .as_ref()
@@ -322,6 +444,20 @@ impl Machine {
         self.refresh(at);
     }
 
+    /// What only the passing of time changes: a command past `COMMAND_COUNTS_MS`.
+    pub fn tick(&mut self, now: u64) {
+        if self.ended.is_some() {
+            return;
+        }
+        let Some(session) = self.session.as_mut().filter(|s| s.followed) else {
+            return;
+        };
+        session.expire(now);
+        // Not the moment the limit passed: after a sleep the wait would be hours old at
+        // once, and the session would never be counted as waiting.
+        self.refresh(now);
+    }
+
     pub fn doubt(&self) -> Option<Doubt> {
         self.session.as_ref().and_then(|s| s.doubt.clone())
     }
@@ -372,6 +508,7 @@ impl Machine {
             session.doubt = None;
             session.dialogs.clear();
             session.agents.clear();
+            session.commands.clear();
         }
     }
 
@@ -380,12 +517,16 @@ impl Machine {
         if self.ended.is_some() {
             now.state = SessionState::Ended;
         } else if let Some(session) = self.session.as_ref().filter(|s| s.followed) {
-            now.background = !session.busy && !session.agents.is_empty();
+            let waits = session.commands.values().any(|c| session.counts(c));
+            now.background = !session.busy && (!session.agents.is_empty() || waits);
             now.attention = !session.dialogs.is_empty();
             now.state = match now.attention || !(session.busy || now.background) {
                 true => SessionState::Waiting,
                 false => SessionState::Working,
             };
+            if now.state == SessionState::Waiting {
+                now.command_since = session.left_since();
+            }
         }
         let before = self.status;
         let changed = (now.state, now.attention, now.background)

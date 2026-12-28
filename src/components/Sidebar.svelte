@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { APP_VERSION } from "../lib/about";
   import { clock } from "../lib/state/clock";
   import { SIDEBAR_MAX, SIDEBAR_MIN, type AppController } from "../lib/state/controller";
   import { sessionRows } from "../lib/state/sessions";
@@ -60,6 +61,13 @@
   <PastSessions {app} />
   <!-- Reserved for the git status and Pull / Push. -->
   <section class="git" aria-label="Git" hidden></section>
+  <button
+    class="version"
+    aria-label="v{APP_VERSION}, about DogEar"
+    aria-haspopup="dialog"
+    title="About DogEar"
+    onclick={() => app.openSettings("about")}>v{APP_VERSION}</button
+  >
   <div
     class="resize"
     role="slider"
@@ -144,6 +152,17 @@
     text-align: left;
   }
   .add:hover {
+    color: var(--text);
+  }
+  .version {
+    flex: none;
+    align-self: flex-start;
+    margin: auto 8px 4px;
+    padding: 0 4px;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .version:hover {
     color: var(--text);
   }
   .resize {

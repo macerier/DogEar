@@ -4,6 +4,7 @@ import { check, E2E_EXE, RELEASE_EXE, run } from "./lib/harness.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import about from "./suites/about.mjs";
 import appearance from "./suites/appearance.mjs";
 import basic from "./suites/basic.mjs";
 import claude from "./suites/claude.mjs";
@@ -29,7 +30,7 @@ import terminal from "./suites/terminal.mjs";
 import upgrade from "./suites/upgrade.mjs";
 
 // A run has four minutes, so the suite goes in parts, one after the other.
-const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade]];
+const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade], [about]];
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const part = process.argv.find((a) => a.startsWith("--part="));

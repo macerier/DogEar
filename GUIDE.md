@@ -18,9 +18,10 @@ What the app writes, all in `%APPDATA%\DogEar`:
 
 - `claude-plugin\`, `claude-plugin-interrupt\` and `hook\dogear-hook.exe`, the plugin (in two variants, one with `Interrupt`) and the hook program. The app checks them at every start and restores them if they are missing or out of date.
 - `sessions\<tab id>.json`, written by the hook when a session starts or ends in a tab: the session ID, the transcript path, the folder, the event and its source, and the time.
-- `sessions\<tab id>.events`, one line for each hook event that bears on the state: the time, the session ID, the kind of event and, where there is one, the tool's name, the ID of the prompt or subagent and a few flags. It starts empty each time the tab's terminal starts.
+- `sessions\<tab id>.events`, one line for each hook event that bears on the state: the time, the session ID, the kind of event and, where there is one, the tool's name, the ID of the prompt or subagent and a few flags. When Claude ends a turn, the line also has the IDs of the subagents and background commands that are running. When a subagent ends a turn, it has the IDs of the background commands. When a tool leaves a command running in the background, its ID. It starts empty each time the tab's terminal starts.
+- `last-version`, the version of DogEar that ran last, so that an update is mentioned once.
 
-Neither file holds text of the conversation: no prompts, no answers, nothing a tool was given or returned. The hook looks at how a prompt begins to tell a background task's report from a message of yours, and records only which of the two it was.
+The files in `sessions\` hold no text of the conversation: no prompts, no answers, no commands, and nothing a tool was given or returned apart from the ID of a background command. The hook looks at how a prompt begins to tell a background task's report from a message of yours, and records only which of the two it was.
 
 ### The state of a session
 
@@ -33,13 +34,18 @@ Each tab has a mark in the tree and in the tab bar, and hovering it says the sam
 | Dimmer amber disc, half filled | The same, and you have already looked at it |
 | Small, dim amber dot | It has been idle: waiting for 60 minutes or more without you looking at it, a time you can change in Settings |
 | Blue ring that turns | Working |
-| Blue ring that turns around a dot | Its turn is over and subagents are still working |
+| Blue ring that turns around a dot | Its turn is over, and subagents, or commands they wait for, are still running |
+| Small grey square at the lower right of an amber mark | Claude waits, and a command is still running in the background |
 | Grey dashed ring | State not known yet |
 | Grey square | Claude has exited and the shell remains |
 | Grey dash | The terminal is not started yet |
 | Red cross | The terminal failed to start or has exited |
 
-The tree also shows how long a session has been waiting for you. A command that Claude leaves running in the background, such as a dev server, does not count as work.
+The tree also shows how long a session has been waiting for you.
+
+A command that Claude's main session leaves running in the background, such as a dev server, does not count as work. A subagent's command is different. A subagent can start a shell command or a monitor in the background and stop to wait for it, so the tab goes on showing work in the background while that command runs. This lasts at most 30 minutes from the start of the command. After that DogEar takes the command for one left there on purpose, and the tab shows Claude as waiting for you.
+
+While a session waits and a command is still running, its mark has a small grey square, on the tab, in the tree and in the Sessions view. Hovering it adds "A background command is still running, started 12m ago", with the age of the oldest one. A session that needs your answer keeps its usual mark and text. DogEar learns which commands are running from the list that Claude Code gives when Claude or a subagent ends a turn.
 
 The rings stand still when animation effects are turned off in Windows.
 
@@ -77,7 +83,7 @@ The app reads Claude Code's transcripts for titles, for Past sessions and, when 
 
 The app adds its option only to the command of a profile. If you leave Claude in a Claude tab and type `claude` there again, or if your launcher does not pass its arguments on, the new session is not recorded. "Track sessions started by hand" in Settings covers both cases. This is optional, and it is the only feature that changes a file of Claude Code: it adds one entry under `SessionStart` and one under `SessionEnd` in Claude's `settings.json` (in the folder named by `CLAUDE_CONFIG_DIR`, otherwise `%USERPROFILE%\.claude`).
 
-The changes are shown first and written only after you confirm. The rest of the file stays byte for byte as it was, and a copy is made next to it as `settings.json.dogear-backup-<time>`. A file that is not valid, or has an unexpected shape, is left alone. Outside DogEar's terminals the hook does nothing.
+The changes are shown first and written only after you confirm. The rest of the file stays byte for byte as it was, and a copy is made next to it as `settings.json.dogear-backup-<time>`. If another program writes to the file while DogEar is changing it, that version is kept and you are asked for a new preview. Should the file change twice in that moment, the message names the file that holds the other version. A file that is not valid, or has an unexpected shape, is left alone. Outside DogEar's terminals the hook does nothing.
 
 These two entries tell which session a tab is in and when it ends, and nothing about what it is doing, so the tab of a session followed only through them says that its state is not known.
 
@@ -105,17 +111,19 @@ Closing a tab deletes its file. The "Clear saved terminal history" button in Set
 
 ## Appearance
 
-The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, the cursor shape (block, bar or underline) and three options for copying. The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
+The Appearance section of Settings has the font, its size in pixels and weight, the colour scheme, and the cursor shape (block, bar or underline). The schemes are DogEar's own, which is the default, and those that come with Windows Terminal. More can be added under `customSchemes` in the settings file, or arrive with an import. Saved changes apply to open terminals.
 
-"Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting, and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
+"Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting (found under "Copy and paste"), and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
 
 Ctrl with the mouse wheel over a terminal, or Ctrl+plus and Ctrl+minus, zooms the text of all terminals. Ctrl+0 returns to the saved size. A zoom is not saved.
 
 ## Copying and pasting
 
+The "Copy and paste" section of Settings has "Copy on select", "Clean copied text", "Trim Claude's indentation when copying" and "Ask before pasting several lines into a shell that would run them". The last one is on by default. "Save copy and paste" saves them.
+
 Copy on select is off by default, and a right click in a terminal then opens a context menu. With it on, a mouse selection is copied when you release the button and a right click pastes. In a program that takes the mouse, hold Shift for either.
 
-"Clean copied text", under Appearance, is on by default and works in every tab, for block selections (Alt+drag) too. It drops:
+"Clean copied text" is on by default and works in every tab, for block selections (Alt+drag) too. It drops:
 
 - blank lines and spaces around the selection, and spaces at the ends of lines;
 - the indentation that all selected lines share, while lines indented further keep the difference. Claude Code prints its answers two columns in, and without this a copied command that starts with `!` would no longer start with it;
@@ -129,7 +137,7 @@ In its fullscreen interface Claude Code takes the mouse and copies by itself, so
 
 ## Settings
 
-The gear above the project list opens the settings screen: the launch profiles, the general options, the appearance and the optional tracking of sessions started by hand. What is typed there and not saved is kept until you save or cancel it, or close the app.
+The gear above the project list opens the settings screen: the launch profiles, the general options, the appearance, copying and pasting, the optional tracking of sessions started by hand and About. What is typed there and not saved is kept until you save or cancel it, or close the app.
 
 ### Launch profiles
 
@@ -205,6 +213,33 @@ Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays th
 
 The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APPDATA%\DogEar` does not, the first start copies the projects, tabs, settings and session records to the new folder and leaves the old one as it was.
 
+## About and updates
+
+The bottom of the sidebar shows the version you run, and a click on it opens the About section at the end of Settings. It gives:
+
+- the version, and the date and commit of the build. A build not made with `npm run release` says "Local build" instead;
+- the Claude Code found on the `PATH`, and whether it is new enough to resume sessions. A program that a profile names itself is not looked at;
+- the data folder, with a button that opens it in Explorer;
+- links to the project page, this guide, the changelog, the license and the third-party notices, which open on GitHub in your browser.
+
+"Check for updates" compares your version with the latest release on GitHub. DogEar asks only when you press the button, never at start or on a timer. It sends a request for the page of the latest release, with "DogEar" as the program name, without cookies or a sign-in, and reads from the answer which version that is. If there is a newer one, a button opens its release page. DogEar downloads and installs nothing by itself.
+
+The first start after an update shows a note with the new version and a "Changelog" button, which stays until you close it. A new installation shows none.
+
+## Updating and going back to an older version
+
+To update, run the newer installer. It replaces the installed copy in its folder without uninstalling it first, and leaves your projects, tabs, settings and session records in `%APPDATA%\DogEar` as they are. If DogEar is open, the installer asks before closing it, which ends every terminal and session in it. In silent mode (`/S`) it closes it without asking. With the portable zip, close DogEar and unpack the new version in place of the old one.
+
+From 0.1.2 on, an installer refuses to install over a newer version. The installers of 0.1.0 and 0.1.1 allow it. To go back, copy `%APPDATA%\DogEar` somewhere safe, uninstall DogEar, which leaves that folder in place, then run the older installer.
+
+An older version does not always understand what a newer one saved:
+
+- A `state.json` in a newer format is copied to `state.v<number>-<time>.json`, and DogEar starts with no projects and says why.
+- A `settings.json` in a newer format is read as far as possible and not changed.
+- In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
+
+0.1.1 and 0.1.2 use the same formats.
+
 ## Known limitations
 
 - Closing a tab stops the console programs started from it and leaves windowed applications open. If DogEar itself crashes or is killed, those windowed applications are closed too.
@@ -216,7 +251,8 @@ The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APP
 - Files copied in Explorer cannot be pasted into a terminal as paths.
 - With Claude Code older than 2.1.335, pressing Esc or refusing a permission is not reported. The tab can go on showing Claude as working or asking until your next message.
 - While `/compact` runs, the tab shows Claude as waiting for you. The same happens while a `Stop` hook of your own keeps Claude working.
-- A subagent that stops to wait for a command it left running in the background counts as finished until it continues. If nothing else is working, the tab shows Claude as waiting for you meanwhile.
+- DogEar cannot tell a dev server from a command that will end. A server started by a subagent keeps the tab showing work in the background for 30 minutes, and a command that needs longer than that leaves the tab showing Claude as waiting for you while it is still running.
+- If you stop a waiting subagent in Claude's tasks view, Claude Code reports nothing. The tab goes on showing work in the background until Claude or another subagent ends a turn, or until the 30 minutes are over.
 - Closing a waiting session from the Sessions view does not ask first, so text you typed in its prompt and did not send is lost.
 - If Explorer restarts, the number on the taskbar icon is missing until it next changes.
 - When Windows shuts down, the last ten seconds of a shell tab's saved text can be lost.

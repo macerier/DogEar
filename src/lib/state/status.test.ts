@@ -130,3 +130,36 @@ describe("several tabs", () => {
     expect(countText(counts(idle))).toBe("");
   });
 });
+
+describe("a command left running in the background", () => {
+  const left = { commandSince: now - 40 * 60_000 };
+  const said = ". A background command is still running, started 40m ago";
+  const read = (extra: Partial<TabStatus>, more: Partial<Subject> = {}) =>
+    conditionOf(claude({ status: status({ ...left, ...extra }), ...more }), now);
+
+  it("is told and marked while the session waits, seen or idle", () => {
+    expect(read({})).toMatchObject({ indicator: "waiting", text: `Waiting for you, 12m${said}`, command: true });
+    expect(read({}, { seen: () => true })).toMatchObject({
+      indicator: "seen",
+      text: `Waiting for you, seen, 12m${said}`,
+      command: true,
+    });
+    expect(read({}, { idleAfterMinutes: 10 })).toMatchObject({
+      indicator: "idle",
+      text: `Idle for 12m${said}`,
+      command: true,
+    });
+    expect(read({ since: null }).text).toBe(`Waiting for you${said}`);
+  });
+
+  it("changes nothing in what counts as waiting", () => {
+    expect(countsOf([read({})])).toEqual({ waiting: 1, asking: 0, working: 0 });
+  });
+
+  it("is left out of a question and of work", () => {
+    expect(read({ attention: true })).toMatchObject({ indicator: "attention", text: "Needs your answer, 12m" });
+    expect(read({ attention: true }).command).toBeUndefined();
+    expect(read({ state: "working" })).toMatchObject({ text: "Working" });
+    expect(read({ state: "working" }).command).toBeUndefined();
+  });
+});

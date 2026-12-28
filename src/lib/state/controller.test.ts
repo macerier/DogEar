@@ -63,6 +63,58 @@ describe("lazy start", () => {
   });
 });
 
+describe("a window that is maximised as it is shown", () => {
+  async function start(beforeTheAnswer?: (app: AppController, views: Map<string, FakeView>) => void) {
+    vi.useFakeTimers();
+    const backend = new FakeBackend([makeProject("p1", [makeTab("a"), makeTab("b")], { activeTabId: "b" })]);
+    backend.maximized = true;
+    const views = new Map<string, FakeView>();
+    const app = new AppController(backend, (tabId, events, size) => {
+      const view = new FakeView(events, size);
+      views.set(tabId, view);
+      return view;
+    });
+    const ready = backend.appReady.bind(backend);
+    backend.appReady = () => {
+      beforeTheAnswer?.(app, views);
+      return ready();
+    };
+    await app.boot();
+    await vi.advanceTimersByTimeAsync(0);
+    return { app, backend, views };
+  }
+
+  it("starts the hidden terminals once it has its size", async () => {
+    const { app, backend, views } = await start();
+    expect(started(backend)).toEqual(["b"]);
+    views.get("b")!.fitsTo = { cols: 200, rows: 50 };
+    app.resized();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(started(backend)).toEqual(["b"]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(started(backend)).toEqual(["b", "a"]);
+    expect(backend.pty("a")).toMatchObject({ cols: 200, rows: 50 });
+  });
+
+  it("counts a size that comes before the answer", async () => {
+    const { backend } = await start((app, views) => {
+      views.get("b")!.fitsTo = { cols: 200, rows: 50 };
+      app.resized();
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(started(backend)).toEqual(["b", "a"]);
+    expect(backend.pty("a")).toMatchObject({ cols: 200, rows: 50 });
+  });
+
+  it("does not wait for a size that never comes", async () => {
+    const { backend } = await start();
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(started(backend)).toEqual(["b"]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(started(backend)).toEqual(["b", "a"]);
+  });
+});
+
 describe("snapshots", () => {
   it("ignores one older than the one shown", async () => {
     const { app, state } = await setup(two());

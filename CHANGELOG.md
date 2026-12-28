@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.2
+
+- Settings has an About section with the version, the build, the Claude Code that was found and DogEar's data folder. The version also shows at the bottom of the sidebar, and a click on it opens About.
+- "Check for updates" in About tells you whether a newer release is published. It asks GitHub only when you press it.
+- The first start after an update says which version you now have, with a link to this list.
+- The options for copying and pasting have their own section in Settings, "Copy and paste". Your choices are kept.
+- The installer replaces an installed copy directly, without the "Already Installed" page and without uninstalling first. It refuses to put an older version over a newer one.
+- Fixed: while a subagent waited for a command it had left running, the tab could say that Claude waits for you. It now shows work in the background, for up to 30 minutes from the start of the command.
+- A waiting session with a command still running in the background has a small grey square on its mark.
+- Fixed: a change that another program made to Claude's `settings.json` while DogEar was replacing it could be lost.
+- Fixed: when DogEar opened maximized, terminals behind the one on screen could start at the size of the smaller window, and programs in them drew their screens at the wrong width.
+
 ## 0.1.1
 
 - Claude profiles can be set up in the form: model, permission mode, text for the system prompt, extra settings, MCP servers, tools, folders and more. DogEar builds the command and shows it before you save. Existing profiles stay as they are.

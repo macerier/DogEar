@@ -1,0 +1,11 @@
+{"at":0.0,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"UserPromptSubmit","prompt_id":"00000000-0000-4000-8000-000000000015","prompt":"go"}}
+{"at":1.7,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"PostToolUse","prompt_id":"00000000-0000-4000-8000-000000000015","tool_name":"Bash","tool_response":{"backgroundTaskId":"b00000004"}}}
+{"at":1.7,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"PostToolBatch","prompt_id":"00000000-0000-4000-8000-000000000015"}}
+{"at":2.4,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"Stop","prompt_id":"00000000-0000-4000-8000-000000000015","background_tasks":[{"id":"b00000004","type":"shell","status":"running"}]}}
+{"at":3.4,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStop","prompt_id":"00000000-0000-4000-8000-000000000015","agent_id":"a0000000000000013","agent_type":"","background_tasks":[{"id":"b00000004","type":"shell","status":"running"}]}}
+{"at":31.1,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"UserPromptSubmit","prompt_id":"00000000-0000-4000-8000-000000000016","prompt":"go"}}
+{"at":31.9,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"Stop","prompt_id":"00000000-0000-4000-8000-000000000016","background_tasks":[{"id":"b00000004","type":"shell","status":"running"}]}}
+{"at":32.9,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStop","prompt_id":"00000000-0000-4000-8000-000000000016","agent_id":"a0000000000000014","agent_type":"","background_tasks":[{"id":"b00000004","type":"shell","status":"running"}]}}
+{"at":78.3,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"UserPromptSubmit","prompt_id":"00000000-0000-4000-8000-000000000017","prompt":"<task-notification>"}}
+{"at":80.0,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"Stop","prompt_id":"00000000-0000-4000-8000-000000000017","background_tasks":[]}}
+{"at":81.2,"payload":{"session_id":"00000000-0000-4000-8000-000000000001","hook_event_name":"SubagentStop","prompt_id":"00000000-0000-4000-8000-000000000017","agent_id":"a0000000000000015","agent_type":"","background_tasks":[]}}

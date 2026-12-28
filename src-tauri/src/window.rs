@@ -145,12 +145,16 @@ fn harden(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
-/// Shows the window, once.
-pub fn show(handle: &AppHandle) {
+/// Shows the window, once. `true` when showing it maximises it, so that its size is yet to come.
+pub fn show(handle: &AppHandle) -> bool {
     let app = handle.state::<Shared>();
     if app.shown.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
+    let maximizes = !in_background()
+        && app
+            .store
+            .read(|state| state.window.as_ref().is_some_and(|w| w.maximized));
     if let Some(window) = handle.get_webview_window(LABEL) {
         if in_background() {
             let _ = window.set_position(PhysicalPosition::new(-20_000, -20_000));
@@ -164,6 +168,7 @@ pub fn show(handle: &AppHandle) {
         }
         remember(&window.as_ref().window());
     }
+    maximizes
 }
 
 /// The number of sessions that wait, in the title and over the taskbar icon; neither at zero.

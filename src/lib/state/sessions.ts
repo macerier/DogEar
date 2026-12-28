@@ -18,6 +18,7 @@ export interface SessionRow {
   since: number | null;
   /** The user has looked at what it waits with. */
   seen?: boolean;
+  command?: boolean;
   /** Set when an earlier tab holds the same session. */
   twin: string | null;
 }
@@ -75,6 +76,7 @@ export function sessionRows(
           text: condition.text,
           since: known ? status.since : null,
           seen: condition.seen,
+          command: condition.command,
           twin: twinText(snapshot!, profiles, shared[tab.id]),
         };
       });

@@ -20,6 +20,7 @@
 //   !agent <ms>     a subagent outlives the turn, then the session wakes by itself
 //   !agentask <ms>  that subagent asks for permission after the turn
 //   !agentpeer <ms> as !agent, and the turn takes a message from another session after its last tool
+//   !agentshell <ms> that subagent ends its run while its own shell runs, and starts again when it ends
 //   !fail           the turn ends with an API error
 //   !die            gone without a word, as when killed
 // Every session start is added to `stand-in.log` in its folder. The session whose id is in the
@@ -178,9 +179,11 @@ const prompt = (text) => {
   submit(text);
 };
 
+const running = (type, ids) => ids.map((id) => ({ id, type, status: "running", description: "stand-in" }));
+
 /** The end of a turn, and the internal agent that ends right after it. */
-function stop(agents = []) {
-  const background_tasks = agents.map((agent) => ({ id: agent, type: "subagent", status: "running", description: "stand-in" }));
+function stop(agents = [], shells = []) {
+  const background_tasks = [...running("subagent", agents), ...running("shell", shells)];
   runHooks("Stop", { background_tasks, stop_hook_active: false });
   runHooks("SubagentStop", { agent_id: "internal", agent_type: "" });
 }
@@ -291,6 +294,43 @@ function subagent(ms, asks, peer) {
   else end();
 }
 
+/** The subagent waits for its command: its first run ends, a second one when the command does. */
+function subagentShell(ms) {
+  const agent = randomUUID().slice(0, 17);
+  const shell = `b${randomUUID().slice(0, 8)}`;
+  const named = { agent_id: agent, agent_type: "general-purpose" };
+  const agentStop = (shells) =>
+    runHooks("SubagentStop", { ...named, background_tasks: [...running("subagent", [agent]), ...running("shell", shells)] });
+  const wake = (text, shells, then) => {
+    prompt(text);
+    setTimeout(() => {
+      stop([], shells);
+      then();
+    }, THINKS);
+  };
+  const later = (steps) => steps.reduceRight((next, step) => () => setTimeout(() => step(next), THINKS), () => {})();
+
+  runHooks("PostToolUse", { tool_name: "Agent" });
+  runHooks("SubagentStart", named);
+  runHooks("PostToolBatch", {});
+  stop([agent]);
+  say("agent running");
+  later([
+    (next) => {
+      runHooks("PostToolUse", { tool_name: "Bash", ...named, tool_response: { backgroundTaskId: shell } });
+      agentStop([shell]);
+      next();
+    },
+    (next) => wake("<agent-message>waiting for a command</agent-message>", [shell], next),
+    () =>
+      setTimeout(() => {
+        runHooks("SubagentStart", named);
+        agentStop([]);
+        later([() => wake("<task-notification>the agent is done</task-notification>", [], () => say("agent reported"))]);
+      }, ms),
+  ]);
+}
+
 /** Such a message waits for a tool to end; its hook runs only when the turn takes it. */
 function takePeerMessage(end) {
   queueLine("enqueue", "from another session");
@@ -342,6 +382,7 @@ const scenarios = {
   "!agent": after((ms) => subagent(ms, false)),
   "!agentask": after((ms) => subagent(ms, true)),
   "!agentpeer": after((ms) => subagent(ms, false, true)),
+  "!agentshell": after(subagentShell),
   "!fail": after(() => {
     runHooks("StopFailure", { error: "server_error" });
     say("failed");

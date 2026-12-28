@@ -90,7 +90,13 @@ fn the_other_events_are_only_appended() {
     assert_eq!(
         found,
         [
-            (&events::Event::Tool { tool: None }, true),
+            (
+                &events::Event::Tool {
+                    tool: None,
+                    started: None
+                },
+                true
+            ),
             (&events::Event::Interrupt, true)
         ]
     );

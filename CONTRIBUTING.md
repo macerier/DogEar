@@ -22,6 +22,8 @@ src-tauri\target\release\dogear.exe --state-dir C:\temp\dogear-dev
 
 `npm run release` builds the installer and the portable zip into `release\<version>\`.
 
+The version is set in `package.json` and in `[workspace.package]` of `src-tauri/Cargo.toml`. After changing both, run `npm install` and build once so that `package-lock.json` and `Cargo.lock` follow. A test in `src/lib/version.test.ts` fails if any of them differ.
+
 ## Tests
 
 These open no windows, and GitHub Actions runs them on every push:

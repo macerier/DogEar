@@ -24,9 +24,16 @@ export interface AppearanceDraft {
   fontWeight: string;
   colorScheme: string;
   cursorShape: CursorShape;
-  copyOnSelect: boolean;
-  cleanCopiedText: boolean;
-  trimClaudeIndent: boolean;
+}
+
+export type CopyDraft = Pick<
+  Settings,
+  "copyOnSelect" | "cleanCopiedText" | "trimClaudeIndent" | "confirmMultilinePaste"
+>;
+
+export function copyFrom(settings: Settings): CopyDraft {
+  const { copyOnSelect, cleanCopiedText, trimClaudeIndent, confirmMultilinePaste } = settings;
+  return { copyOnSelect, cleanCopiedText, trimClaudeIndent, confirmMultilinePaste };
 }
 
 /** Sizes imported from points have many decimals. */
@@ -34,10 +41,8 @@ const shownSize = (size: number) => String(Math.round(size * 100) / 100);
 
 export function appearanceFrom(settings: Settings): AppearanceDraft {
   const { fontFamily, fontWeight, colorScheme, cursorShape } = settings;
-  const { copyOnSelect, cleanCopiedText, trimClaudeIndent } = settings;
   const fontSize = shownSize(settings.fontSize);
-  const look = { fontFamily, fontSize, fontWeight, colorScheme, cursorShape };
-  return { ...look, copyOnSelect, cleanCopiedText, trimClaudeIndent };
+  return { fontFamily, fontSize, fontWeight, colorScheme, cursorShape };
 }
 
 /** Only what differs from `base` is written, so that a size shown rounded is not saved rounded. */
@@ -107,6 +112,8 @@ export interface FormsState {
   generalError: string;
   appearance: Draft<AppearanceDraft> | null;
   appearanceError: string;
+  copy: Draft<CopyDraft> | null;
+  copyError: string;
   busy: boolean;
 }
 
@@ -123,6 +130,8 @@ export class SettingsForms {
     generalError: "",
     appearance: null,
     appearanceError: "",
+    copy: null,
+    copyError: "",
     busy: false,
   });
 
@@ -283,9 +292,28 @@ export class SettingsForms {
     return error === null;
   }
 
+  copy(): CopyDraft {
+    return get(this.state).copy?.values ?? copyFrom(this.settings());
+  }
+
+  changeCopy(values: CopyDraft): void {
+    const base = get(this.state).copy?.base ?? copyFrom(this.settings());
+    this.patch({ copy: same(base, values) ? null : { base, values }, copyError: "" });
+  }
+
+  async saveCopy(): Promise<boolean> {
+    const { copy, busy } = get(this.state);
+    if (!copy || busy) return false;
+    // Only what was changed is written over what the settings hold now.
+    const changed = Object.entries(copy.values).filter(([k, v]) => v !== copy.base[k as keyof CopyDraft]);
+    const error = await this.store({ ...this.settings(), ...Object.fromEntries(changed) });
+    this.patch(error === null ? { copy: null, copyError: "" } : { copyError: error });
+    return error === null;
+  }
+
   /** The settings changed: what was not typed over follows them. */
   rebase(settings: Settings): void {
-    const { drafts, general, appearance } = get(this.state);
+    const { drafts, general, appearance, copy } = get(this.state);
     const moved = Object.entries(drafts).map(([id, draft]) => {
       const profile = settings.profiles.find((p) => p.id === id);
       if (!profile) return [id, draft];
@@ -296,10 +324,13 @@ export class SettingsForms {
     const values = general && rebase(general.base, general.values, base);
     const look = appearanceFrom(settings);
     const chosen = appearance && rebase(appearance.base, appearance.values, look);
+    const stored = copyFrom(settings);
+    const ticked = copy && rebase(copy.base, copy.values, stored);
     this.patch({
       drafts: Object.fromEntries(moved),
       general: values && !same(base, values) ? { base, values } : null,
       appearance: chosen && !same(look, chosen) ? { base: look, values: chosen } : null,
+      copy: ticked && !same(stored, ticked) ? { base: stored, values: ticked } : null,
     });
   }
 }

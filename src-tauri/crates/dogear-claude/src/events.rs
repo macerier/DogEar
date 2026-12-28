@@ -55,12 +55,18 @@ pub enum Event {
     Tool {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool: Option<String>,
+        /// The id of the command the tool left running in the background.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<String>,
     },
     Batch,
     Stop {
         /// The subagents still running; `None` on versions that do not say.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agents: Option<Vec<String>>,
+        /// The commands still running in the background, a session-wide list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commands: Option<Vec<String>>,
     },
     Failure,
     Interrupt,
@@ -68,6 +74,9 @@ pub enum Event {
     AgentStop {
         /// Claude Code's internal agents have no type.
         typed: bool,
+        /// As for `Stop`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commands: Option<Vec<String>>,
     },
     /// Claude says it has waited a minute for the next message.
     Idle,
@@ -104,6 +113,7 @@ struct Payload {
     agent_id: Option<Value>,
     agent_type: Option<Value>,
     tool_name: Option<Value>,
+    tool_response: Option<Value>,
     notification_type: Option<Value>,
     background_tasks: Option<Value>,
 }
@@ -123,6 +133,28 @@ fn id(value: Option<&str>) -> Option<String> {
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         })
         .map(String::from)
+}
+
+/// The ids of the running background tasks of one kind: subagents, or the rest.
+fn running(payload: &Payload, subagents: bool) -> Option<Vec<String>> {
+    let tasks = payload.background_tasks.as_ref()?.as_array()?;
+    let ids = tasks
+        .iter()
+        .filter(|task| (task["type"] == "subagent") == subagents && task["status"] == "running")
+        .filter_map(|task| id(task["id"].as_str()))
+        .take(AGENTS_LIMIT)
+        .collect();
+    Some(ids)
+}
+
+/// A shell moved to the background, or a Monitor. Other tools use `taskId` for other things.
+fn started(payload: &Payload) -> Option<String> {
+    let response = payload.tool_response.as_ref()?;
+    let monitor = text(&payload.tool_name) == Some("Monitor");
+    let task = response["backgroundTaskId"]
+        .as_str()
+        .or_else(|| response["taskId"].as_str().filter(|_| monitor));
+    id(task)
 }
 
 /// The line for a hook's payload, or `None` when the event says nothing about the state.
@@ -153,27 +185,19 @@ pub fn line(payload: &[u8], at: u64, plugin: bool) -> Option<Line> {
         },
         "PostToolUse" | "PostToolUseFailure" => Event::Tool {
             tool: id(text(&payload.tool_name)),
+            started: started(&payload),
         },
         "PostToolBatch" => Event::Batch,
         "Stop" => Event::Stop {
-            agents: payload
-                .background_tasks
-                .as_ref()
-                .and_then(Value::as_array)
-                .map(|tasks| {
-                    tasks
-                        .iter()
-                        .filter(|task| task["type"] == "subagent" && task["status"] == "running")
-                        .filter_map(|task| id(task["id"].as_str()))
-                        .take(AGENTS_LIMIT)
-                        .collect()
-                }),
+            agents: running(&payload, true),
+            commands: running(&payload, false),
         },
         "StopFailure" => Event::Failure,
         "Interrupt" => Event::Interrupt,
         "SubagentStart" => Event::AgentStart,
         "SubagentStop" => Event::AgentStop {
             typed: text(&payload.agent_type).is_some_and(|t| !t.is_empty()),
+            commands: running(&payload, false),
         },
         "Notification" if text(&payload.notification_type) == Some("idle_prompt") => Event::Idle,
         _ => return None,
@@ -351,13 +375,23 @@ mod tests {
                     {"id":"a2","type":"subagent","status":"completed"}]"#
             ),
             Some(Event::Stop {
-                agents: Some(vec!["a1".into()])
+                agents: Some(vec!["a1".into()]),
+                commands: Some(vec!["s".into()])
             })
         );
-        assert_eq!(event("Stop", ""), Some(Event::Stop { agents: None }));
+        assert_eq!(
+            event("Stop", ""),
+            Some(Event::Stop {
+                agents: None,
+                commands: None
+            })
+        );
         assert_eq!(
             event("SubagentStop", r#","agent_type":"""#),
-            Some(Event::AgentStop { typed: false })
+            Some(Event::AgentStop {
+                typed: false,
+                commands: None
+            })
         );
         assert_eq!(
             event("Notification", r#","notification_type":"idle_prompt""#),
@@ -377,6 +411,47 @@ mod tests {
         assert_eq!(event("SessionStart", r#","source":"other""#), started);
         assert!(line(br#"{"session_id":"x","hook_event_name":"Stop"}"#, 1, true).is_none());
         assert!(line(b"{oops", 1, true).is_none());
+    }
+
+    #[test]
+    fn the_ids_of_commands_in_the_background() {
+        let started = |tool: &str, response: &str| {
+            let more = format!(r#","tool_name":"{tool}","tool_response":{response}"#);
+            match line(&payload("PostToolUse", &more), 1, true).unwrap().event {
+                Event::Tool { started, .. } => started,
+                other => panic!("{other:?}"),
+            }
+        };
+        let id = |id: &str| Some(id.to_string());
+        for shell in ["Bash", "PowerShell"] {
+            assert_eq!(started(shell, r#"{"backgroundTaskId":"b1"}"#), id("b1"));
+        }
+        assert_eq!(started("Monitor", r#"{"taskId":"m1"}"#), id("m1"));
+        for (tool, response) in [
+            ("TaskUpdate", r#"{"taskId":"7"}"#),
+            ("TaskStop", r#"{"task_id":"a1","task_type":"local_agent"}"#),
+            ("SendMessage", r#"{"resumedAgentId":"a1"}"#),
+            ("Agent", r#"{"agentId":"a1","status":"async_launched"}"#),
+            ("Bash", r#"{"stdout":"backgroundTaskId"}"#),
+            ("Bash", r#"{"backgroundTaskId":"not an id"}"#),
+            ("Bash", r#""text""#),
+        ] {
+            assert_eq!(started(tool, response), None, "{tool} {response}");
+        }
+
+        let tasks = r#","background_tasks":[{"id":"a1","type":"subagent","status":"running"},
+            {"id":"b1","type":"shell","status":"running","command":"SECRET"},
+            {"id":"m1","type":"monitor","status":"running"},
+            {"id":"b2","type":"shell","status":"completed"}]"#;
+        let both = Some(vec!["b1".to_string(), "m1".to_string()]);
+        for name in ["Stop", "SubagentStop"] {
+            match line(&payload(name, tasks), 1, true).unwrap().event {
+                Event::Stop { commands, .. } | Event::AgentStop { commands, .. } => {
+                    assert_eq!(commands, both)
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

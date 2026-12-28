@@ -13,7 +13,7 @@ use dogear_core::model::{Settings, State, Tab};
 use dogear_core::{
     clear_history, keep_history_of, load_settings, load_state, save_settings, LoadOutcome,
     LoadedSettings, LoadedState, Notice, SettingsError, Snapshot, StateLock, StateStore,
-    StoreOptions,
+    StoreOptions, STATE_FILE,
 };
 use dogear_pty::env::Sources;
 use dogear_pty::PtyManager;
@@ -29,6 +29,7 @@ use crate::folders::Folders;
 use crate::history::History;
 use crate::sessions::{self, TabSession};
 use crate::tracker::{self, Tracker};
+use crate::whats_new;
 
 /// Longest the exit waits for the terminals; their job objects kill what is left anyway.
 const TEARDOWN_MAX: Duration = Duration::from_secs(5);
@@ -170,6 +171,7 @@ impl App {
         let mut settings = load_settings(&state_dir);
         // Before the page can ask for the settings.
         import_at_first_start(&state_dir, &wt, &mut settings);
+        let used_before = state_dir.join(STATE_FILE).exists();
         let mut loaded = load_state(&state_dir);
         let understood = settings.understood();
         take_records(&state_dir, &settings.settings, understood, &mut loaded);
@@ -186,6 +188,13 @@ impl App {
             notices.push(Notice {
                 code: "state_saving_disabled".into(),
                 detail: "changes made now will be lost when the application closes".into(),
+            });
+        }
+        let version = env!("CARGO_PKG_VERSION");
+        if whats_new::note_due(&state_dir, version, used_before) {
+            notices.push(Notice {
+                code: "whats_new".into(),
+                detail: version.into(),
             });
         }
         let notices = Arc::new(Mutex::new(notices));

@@ -30,6 +30,8 @@ export interface Condition {
   since: number | null;
   /** The user has looked at what it waits with. */
   seen?: boolean;
+  /** It waits, and a command is left running in the background. */
+  command?: boolean;
 }
 
 /** The default of the setting `idleAfterMinutes`, for as long as the settings are not there. */
@@ -84,10 +86,19 @@ export function conditionOf(subject: Subject, now: number): Condition {
   if (status.attention) return { ...is("attention", `Needs your answer${said}`, status.since), seen };
   if (status.background) return is("background", "Working in the background");
   if (status.state === "working") return is("working", "Working");
-  if (seen) return { ...is("seen", `Waiting for you${said}`, status.since), seen };
+  const { commandSince } = status;
+  const command = commandSince !== undefined;
+  const left = command
+    ? `. A background command is still running, started ${idleText(Math.max(0, now - commandSince))} ago`
+    : "";
+  const waits = (indicator: Indicator, text: string) => ({
+    ...is(indicator, text + left, status.since),
+    ...(command && { command }),
+  });
+  if (seen) return { ...waits("seen", `Waiting for you${said}`), seen };
   return waited >= (subject.idleAfterMinutes ?? IDLE_AFTER_MINUTES) * 60_000
-    ? is("idle", `Idle for ${idleText(waited)}`, status.since)
-    : is("waiting", `Waiting for you${time}`, status.since);
+    ? waits("idle", `Idle for ${idleText(waited)}`)
+    : waits("waiting", `Waiting for you${time}`);
 }
 
 export interface TabSources {

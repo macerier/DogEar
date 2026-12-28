@@ -9,6 +9,7 @@ import { FakeBackend, makeGroup, makeProject, makeTab } from "../lib/testing/fak
 import { FakeView } from "../lib/testing/fakeView";
 import Dialogs from "./Dialogs.svelte";
 import Sidebar from "./Sidebar.svelte";
+import TabBar from "./TabBar.svelte";
 import TerminalArea from "./TerminalArea.svelte";
 
 const flush = async () => {
@@ -446,5 +447,27 @@ describe("closing several", () => {
     expect(calls(backend, "tabsClose")).toEqual([]);
     expect(checked()).toEqual(["old"]);
     expect(view()!.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("a command left running in the background", () => {
+  it("is told and marked on the tab, in the tree and in the Sessions view", async () => {
+    const { app, backend } = await shown();
+    mounted.push(mount(TabBar, { target: document.body, props: { app } }));
+    backend.emitStatus(status("old", 5, { commandSince: Date.now() - 2 * HOUR - 30_000 }));
+    await flush();
+    const said = "Idle for 5h. A background command is still running, started 2h ago";
+    const marks = (root: ParentNode) => [...root.querySelectorAll(".status:has(.command)")];
+    // The tree's row and the tab, without hovering.
+    expect(marks(document).map((m) => m.getAttribute("aria-label"))).toEqual([said, said]);
+    expect([...document.querySelectorAll("[title]")].filter((e) => e.getAttribute("title")!.includes(said)).length)
+      .toBeGreaterThanOrEqual(2);
+    await open();
+    expect(marks(row("old"))).toHaveLength(1);
+    expect(row("old").querySelector("td.state")!.getAttribute("title")).toBe(said);
+    expect(marks(row("fresh"))).toEqual([]);
+    backend.emitStatus(status("old", 5));
+    await flush();
+    expect(marks(document)).toEqual([]);
   });
 });

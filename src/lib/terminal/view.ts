@@ -22,6 +22,8 @@ export interface TerminalView extends Size {
   hide(): void;
   /** Adapts to the container; only meaningful while shown. */
   fit(): void;
+  /** A size measured on another terminal. */
+  resize(size: Size): void;
   focus(): void;
   /** As if the user had typed it. */
   input(data: string): void;

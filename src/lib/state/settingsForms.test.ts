@@ -162,18 +162,18 @@ describe("general draft", () => {
 
   it("disappears when the values are put back", async () => {
     const { forms, state } = await setup();
-    forms.changeGeneral({ ...forms.general(), confirmMultilinePaste: false });
-    forms.changeGeneral({ ...forms.general(), confirmMultilinePaste: true });
+    forms.changeGeneral({ ...forms.general(), saveTerminalHistory: false });
+    forms.changeGeneral({ ...forms.general(), saveTerminalHistory: true });
     expect(state().general).toBeNull();
   });
 
   it("keeps what was typed when the file changed outside", async () => {
     const { forms, backend, state } = await setup();
     forms.changeGeneral({ ...forms.general(), scrollback: "100" });
-    backend.changedOnDisk = makeSettings({ confirmMultilinePaste: false });
+    backend.changedOnDisk = makeSettings({ saveTerminalHistory: false });
     expect(await forms.saveGeneral()).toBe(false);
     expect(state().generalError).toContain("changed outside");
-    expect(forms.general()).toMatchObject({ scrollback: "100", confirmMultilinePaste: false });
+    expect(forms.general()).toMatchObject({ scrollback: "100", saveTerminalHistory: false });
   });
 });
 
@@ -183,10 +183,10 @@ describe("the appearance form", () => {
       new FakeBackend([], makeSettings({ fontSize: 14.666666666666666 })),
     );
     expect(forms.appearance().fontSize).toBe("14.67");
-    forms.changeAppearance({ ...forms.appearance(), colorScheme: "Campbell", copyOnSelect: true });
+    forms.changeAppearance({ ...forms.appearance(), colorScheme: "Campbell", cursorShape: "bar" });
     expect(await forms.saveAppearance()).toBe(true);
     // The size shown rounded is not written back rounded.
-    expect(settings()).toMatchObject({ colorScheme: "Campbell", copyOnSelect: true, fontSize: 14.666666666666666 });
+    expect(settings()).toMatchObject({ colorScheme: "Campbell", cursorShape: "bar", fontSize: 14.666666666666666 });
     expect(saves(backend)).toBe(1);
   });
 
@@ -207,6 +207,18 @@ describe("the appearance form", () => {
     expect(forms.appearance()).toMatchObject({ fontFamily: "Hack", fontSize: "20" });
     forms.changeAppearance(appearanceFrom(makeSettings({ fontSize: 20 })));
     expect(forms.appearance().fontFamily).toBe("Cascadia Mono, Consolas, monospace");
+  });
+});
+
+describe("the copy and paste form", () => {
+  it("writes only what was changed and follows the rest", async () => {
+    const { app, forms, state, settings } = await setup();
+    forms.changeCopy({ ...forms.copy(), copyOnSelect: true });
+    await app.saveSettings(makeSettings({ confirmMultilinePaste: false }));
+    expect(forms.copy()).toMatchObject({ copyOnSelect: true, confirmMultilinePaste: false });
+    expect(await forms.saveCopy()).toBe(true);
+    expect(settings()).toMatchObject({ copyOnSelect: true, confirmMultilinePaste: false });
+    expect(state().copy).toBeNull();
   });
 });
 

@@ -119,6 +119,9 @@ async function throughASession(dir) {
   // The same with a message from another session taken late into the turn.
   await step(type("!agentpeer 2500"), "working", "background", "waiting", "working", "waiting");
 
+  // The subagent ends its run while its shell runs: background until its second run.
+  await step(type("!agentshell 1500"), "working", "background", "working", "background", "waiting", "working", "waiting");
+
   await step(type("!agentask 1200"), "working", "background", "attention+background");
   // The answer, the agent's end, the session waking by itself.
   await step(press("1"), "background", "waiting", "working", "waiting");

@@ -1,6 +1,6 @@
 [package]
 name = "dogear-core"
-version = "0.1.1"
+version.workspace = true
 edition = "2021"
 description = "The saved state of DogEar: projects, tabs, settings and history."
 license.workspace = true

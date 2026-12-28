@@ -35,6 +35,21 @@ describe("TerminalManager", () => {
     expect(views.get("b")!.fits).toBeGreaterThan(0);
   });
 
+  it("gives the new size of the area to the terminals never shown", () => {
+    const { manager, views } = setup();
+    manager.ensure("a");
+    manager.show("a");
+    manager.ensure("b");
+    manager.ensure("seen");
+    manager.show("seen");
+    manager.show("a");
+    for (const view of views.values()) view.fitsTo = { cols: 200, rows: 50 };
+    manager.refit();
+    expect(views.get("a")!.cols).toBe(200);
+    expect(views.get("b")).toMatchObject({ cols: 200, rows: 50, fits: 0, visible: false });
+    expect(views.get("seen")!.cols).toBe(120);
+  });
+
   it("gives a new hidden terminal the size of the visible one", () => {
     const { manager, views } = setup();
     manager.ensure("a");

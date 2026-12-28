@@ -295,7 +295,6 @@ export interface GeneralDraft {
   shellChoice: string;
   shellPath: string;
   scrollback: string;
-  confirmMultilinePaste: boolean;
   saveTerminalHistory: boolean;
   idleAfterMinutes: string;
 }
@@ -308,7 +307,6 @@ export function generalFrom(settings: Settings): GeneralDraft {
     shellChoice: named ? shell : "path",
     shellPath: named ? "" : shell,
     scrollback: String(settings.scrollback),
-    confirmMultilinePaste: settings.confirmMultilinePaste,
     saveTerminalHistory: settings.saveTerminalHistory,
     idleAfterMinutes: String(settings.idleAfterMinutes),
   };
@@ -322,9 +320,6 @@ export function generalToSettings(
 ): { settings: Settings } | { error: string } {
   const next = { ...settings };
   if (values.defaultProfileId !== base.defaultProfileId) next.defaultProfileId = values.defaultProfileId;
-  if (values.confirmMultilinePaste !== base.confirmMultilinePaste) {
-    next.confirmMultilinePaste = values.confirmMultilinePaste;
-  }
   if (values.saveTerminalHistory !== base.saveTerminalHistory) {
     next.saveTerminalHistory = values.saveTerminalHistory;
   }

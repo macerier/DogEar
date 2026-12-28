@@ -2,7 +2,8 @@
   import type { Indicator } from "../lib/state/status";
 
   // Each state has a shape of its own besides its colour. Only the rings of work move.
-  let { indicator, text }: { indicator: Indicator; text: string } = $props();
+  // `command`: one is left running in the background, a small square beside the dot.
+  let { indicator, text, command = false }: { indicator: Indicator; text: string; command?: boolean } = $props();
 </script>
 
 <span class="status {indicator}" role="img" aria-label={text} title={text}>
@@ -37,6 +38,9 @@
     {:else}
       <path class="stroke" d="M3.5 6h5" />
     {/if}
+    {#if command}
+      <rect class="command" x="8.5" y="8.5" width="4.5" height="4.5" />
+    {/if}
   </svg>
 </span>
 
@@ -51,6 +55,14 @@
   svg {
     width: 100%;
     height: 100%;
+    overflow: visible;
+  }
+  /* The edge in the background's colour keeps it apart from the dot. */
+  .command {
+    fill: var(--dim);
+    stroke: var(--bg);
+    stroke-width: 1.4;
+    paint-order: stroke;
   }
   .fill {
     fill: currentColor;

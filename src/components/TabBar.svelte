@@ -163,7 +163,7 @@
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void app.closeTab(tab.id)}
           >
-            <StatusDot indicator={condition.indicator} text={condition.text} />
+            <StatusDot indicator={condition.indicator} text={condition.text} command={condition.command} />
             {#if renaming === tab.id}
               <RenameInput value={titles[tab.id]} label="Tab title" done={(t) => finishRename(tab, t)} />
             {:else}

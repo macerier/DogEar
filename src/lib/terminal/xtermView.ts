@@ -286,6 +286,7 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
       element.style.display = "none";
     },
     fit,
+    resize: ({ cols, rows }) => terminal.resize(cols, rows),
     focus: () => terminal.focus(),
     input: (data) => terminal.input(data),
     paste: (text) => terminal.paste(text),

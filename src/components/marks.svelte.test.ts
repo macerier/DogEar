@@ -15,8 +15,8 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-function dot(indicator: Indicator) {
-  mounted.push(mount(StatusDot, { target: document.body, props: { indicator, text: indicator } }));
+function dot(indicator: Indicator, command?: boolean) {
+  mounted.push(mount(StatusDot, { target: document.body, props: { indicator, text: indicator, command } }));
   flushSync();
   return document.body.lastElementChild!;
 }
@@ -40,6 +40,18 @@ describe("StatusDot", () => {
     const others: Indicator[] = ["attention", "waiting", "idle", "unknown", "starting", "ended", "failed", "running", "prompt"];
     for (const indicator of others) {
       expect([...dot(indicator).classList].filter((c) => c === "working" || c === "background")).toEqual([]);
+    }
+  });
+});
+
+describe("the mark of a command left running", () => {
+  it("is a still square beside the dot of every waiting state, and of no other mark", () => {
+    for (const indicator of ["waiting", "seen", "idle"] as const) {
+      const marked = dot(indicator, true);
+      expect(marked.querySelectorAll("rect.command")).toHaveLength(1);
+      expect(shapes(marked).slice(0, -1)).toEqual(shapes(dot(indicator)));
+      expect([...marked.classList].filter((c) => c === "working" || c === "background")).toEqual([]);
+      expect(dot(indicator).querySelector(".command")).toBeNull();
     }
   });
 });

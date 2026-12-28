@@ -9,6 +9,7 @@ export type ViewFactory = (tabId: string, events: ViewEvents, size: Size) => Ter
 export class TerminalManager {
   visibleId: string | null = null;
   private sessions = new Map<string, TerminalSession>();
+  private unshown = new Set<string>();
   private pool: WebglPool;
   /** Size of the last visible terminal, used to start the hidden ones. */
   private size: Size = { cols: 80, rows: 24 };
@@ -21,7 +22,7 @@ export class TerminalManager {
   ) {
     // The renderers differ in cell width, so a change of renderer needs a new fit.
     this.pool = new WebglPool(webglLimit, (tabId) => {
-      if (tabId === this.visibleId) this.refit();
+      if (tabId === this.visibleId) this.fitVisible();
     });
   }
 
@@ -47,6 +48,7 @@ export class TerminalManager {
         this.hooks,
       );
       this.sessions.set(tabId, session);
+      this.unshown.add(tabId);
     }
     return session;
   }
@@ -57,13 +59,21 @@ export class TerminalManager {
     this.visibleId = tabId;
     const session = this.visible;
     if (!session) return;
+    this.unshown.delete(session.tabId);
     session.view.show();
     // Before the fit: the size must be measured with the renderer that will draw.
     this.pool.shown(session.tabId, session.view);
     this.refit();
   }
 
+  /** The area changed: the terminals never shown take the new size too. */
   refit(): void {
+    this.fitVisible();
+    if (!this.visibleId) return;
+    for (const id of this.unshown) this.sessions.get(id)!.view.resize(this.size);
+  }
+
+  private fitVisible(): void {
     const view = this.visible?.view;
     if (!view) return;
     view.fit();
@@ -75,7 +85,7 @@ export class TerminalManager {
     for (const session of this.sessions.values()) session.view.configure(settings);
     this.pool.limit = settings.webglLimit;
     // The others are fitted when they are shown.
-    this.refit();
+    this.fitVisible();
   }
 
   private saves: Promise<void> = Promise.resolve();
@@ -113,6 +123,7 @@ export class TerminalManager {
     this.pool.remove(tabId);
     this.sessions.get(tabId)?.dispose();
     this.sessions.delete(tabId);
+    this.unshown.delete(tabId);
     if (this.visibleId === tabId) this.visibleId = null;
   }
 }

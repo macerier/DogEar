@@ -1,7 +1,8 @@
 // Output, size and lifetime of terminals in the real application.
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as app from "../lib/app.mjs";
+import { writeSettings } from "../lib/claude.mjs";
 import { check, gone, sleep, until, win, onScreen } from "../lib/harness.mjs";
 import { compareLines, node, resizeWindow, sameSize } from "../lib/terminal.mjs";
 import { addProject, cmdState, folders } from "./basic.mjs";
@@ -193,6 +194,41 @@ async function minimumSize(dir) {
   return note;
 }
 
+/** The terminals behind the one on screen start with the size the maximised window ends with. */
+async function maximisedStart(dir) {
+  const [state, work] = folders(dir, "state", "work");
+  const ids = ["first", "front", "last"];
+  const files = ids.map((id) => join(dir, `${id}.json`));
+  writeSettings(state, ids.map((id, i) => ({ id, name: id, command: node("size.mjs", `"${files[i]}"`) })));
+  const sizes = () =>
+    until("the three sizes", () => files.every(existsSync) && files.map((f) => JSON.parse(readFileSync(f, "utf8"))));
+
+  let one = await app.start(state);
+  let snapshot = await app.command(one, "projectAdd", work);
+  const project = snapshot.activeProjectId;
+  for (const id of ids) snapshot = await app.command(one, "tabCreate", project, id);
+  const tabs = snapshot.projects[0].tabs.map((t) => t.id);
+  await app.running(one, tabs);
+  await app.command(one, "tabActivate", tabs[1]);
+  await sizes();
+  await gone(await app.quit(one));
+
+  const file = join(state, "state.json");
+  const window = { x: 60, y: 70, width: 900, height: 600, maximized: true };
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), window }));
+  files.forEach((f) => rmSync(f));
+  one = await app.start(state);
+  const started = await sizes();
+  const front = await app.size(one);
+  check(one.window.zoomed, "not maximised");
+  check(
+    started.every((s) => s.cols === front.cols && s.rows === front.rows),
+    `terminal on screen ${front.cols}x${front.rows}, started with ${started.map((s) => `${s.cols}x${s.rows}`)}`,
+  );
+  await gone(await app.quit(one));
+  return `${front.cols}x${front.rows}`;
+}
+
 /** Pixels of the terminal that differ clearly from its background, from a screenshot. */
 async function inked(one) {
   const clip = await app.onTerminal(
@@ -273,6 +309,7 @@ export default [
   ["resize during output", onScreen(resizeDuringOutput)],
   ["switching tabs and projects during output", onScreen(switchingDuringOutput)],
   ["minimum window size", onScreen(minimumSize)],
+  ["hidden terminals of a maximised start", onScreen(maximisedStart)],
   ["resize while typing", onScreen(resizeWhileTyping)],
   ["restart of an exited shell", restartExited],
   ["ten terminals", tenTerminals],

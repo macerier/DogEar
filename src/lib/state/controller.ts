@@ -2,6 +2,7 @@
 import { tick } from "svelte";
 import { GROUP_CHANGED } from "../contract";
 import { derived, get, writable } from "svelte/store";
+import { CHANGELOG_URL } from "../about";
 import type {
   AppearanceImport,
   Backend,
@@ -57,6 +58,9 @@ export const SIDEBAR_MAX = 720;
 const PANELS_DEBOUNCE_MS = 300;
 /** How often the shell tabs are asked what runs in them. */
 export const BUSY_POLL_MS = 3000;
+/** For the size of a window that is maximised as it is shown: at most, and quiet for. */
+const SIZE_WAIT_MS = 1500;
+const SIZE_QUIET_MS = 100;
 
 export interface BusyItem {
   label: string;
@@ -105,6 +109,8 @@ export interface Notice {
   tabId?: string;
   /** The notice has a button that opens Settings. */
   offersSettings?: boolean;
+  /** A button that opens a page in the browser. */
+  link?: { label: string; url: string };
   /** Cannot be dismissed: the condition lasts as long as the application runs. */
   persistent: boolean;
 }
@@ -119,6 +125,8 @@ export interface AppState {
   dialog: Dialog | null;
   notices: Notice[];
   settingsOpen: boolean;
+  /** The section Settings opens at; null: the top. */
+  settingsAt: "about" | null;
   /** The Sessions view lies over the terminals. */
   sessionsOpen: boolean;
   /** Which of them the view lists. */
@@ -167,6 +175,7 @@ export class AppController {
     dialog: null,
     notices: [],
     settingsOpen: false,
+    settingsAt: null,
     sessionsOpen: false,
     sessionsFilter: "all",
     sessionsNote: "",
@@ -251,6 +260,9 @@ export class AppController {
     await this.command(this.backend.tabSeen(tabId, null));
   }
 
+  private holdStarts = false;
+  private onResized: (() => void) | null = null;
+
   async boot(): Promise<void> {
     try {
       await this.backend.onPtyExit((exit) => this.onExit(exit));
@@ -307,6 +319,7 @@ export class AppController {
       for (const notice of notices) this.onNotice(notice);
       // The first fit must see the final layout, or every launch resizes the shells.
       await tick();
+      this.holdStarts = true;
       this.apply(snapshot);
       if (this.early) this.apply(this.early);
       this.early = null;
@@ -318,7 +331,37 @@ export class AppController {
     } catch (error) {
       this.notify(`Could not load: ${error}`);
     }
-    void this.guard(this.backend.appReady());
+    // Listens from before the call: the size can change before the answer arrives.
+    const sized = this.sized();
+    void this.guard(this.backend.appReady()).then(async (coming) => {
+      if (coming) await sized;
+      this.holdStarts = false;
+      this.startDue();
+    });
+  }
+
+  /** The area of the terminals changed its size. */
+  resized(): void {
+    this.terminals?.refit();
+    this.onResized?.();
+  }
+
+  /** Resolves once the size has changed and is quiet again, or after a while. */
+  private sized(): Promise<void> {
+    return new Promise((done) => {
+      let quiet: ReturnType<typeof setTimeout> | undefined;
+      const end = () => {
+        clearTimeout(quiet);
+        clearTimeout(limit);
+        this.onResized = null;
+        done();
+      };
+      const limit = setTimeout(end, SIZE_WAIT_MS);
+      this.onResized = () => {
+        clearTimeout(quiet);
+        quiet = setTimeout(end, SIZE_QUIET_MS);
+      };
+    });
   }
 
   private onNotice({ code, detail, tabId }: BackendNotice): void {
@@ -332,6 +375,7 @@ export class AppController {
       tabId,
       ...describeNotice(code, about, tabId ? this.nameTab(tabId) : undefined),
       offersSettings: code === "session_untracked" && detail === "no_args",
+      link: code === "whats_new" ? { label: "Changelog", url: CHANGELOG_URL } : undefined,
       persistent: PERSISTENT_NOTICES.has(code),
     });
   }
@@ -458,10 +502,22 @@ export class AppController {
     this.terminals.show(displayable ? tab.id : null);
     if (before !== this.terminals.visibleId) this.focusTerminal();
 
-    for (const each of snapshot.projects) {
-      if (!this.shown.has(each.id) || each.missing) continue;
-      for (const { id } of each.tabs) if (!this.current.runtime[id]) void this.start(id);
-    }
+    this.startDue();
+  }
+
+  /**
+   * Starts the terminals of the projects shown so far that have none. While the size of the
+   * window is yet to come, only the one on screen.
+   */
+  private startDue(): void {
+    const { snapshot } = this.current;
+    if (!snapshot || !this.terminals) return;
+    const { visibleId } = this.terminals;
+    const due = snapshot.projects
+      .filter((p) => this.shown.has(p.id) && !p.missing)
+      .flatMap((p) => p.tabs)
+      .filter((t) => !this.current.runtime[t.id] && (!this.holdStarts || t.id === visibleId));
+    for (const { id } of due) void this.start(id);
   }
 
   applyStatus(status: TabStatus): void {
@@ -973,14 +1029,36 @@ export class AppController {
 
   // Settings and Claude sessions
 
-  openSettings(): void {
-    this.patch({ settingsOpen: true });
+  openSettings(at: AppState["settingsAt"] = null): void {
+    this.patch({ settingsOpen: true, settingsAt: at });
   }
 
   closeSettings(): void {
     if (!this.current.settingsOpen) return;
     this.patch({ settingsOpen: false });
     this.focusTerminal();
+  }
+
+  // About
+
+  openUrl(url: string): Promise<void> {
+    return this.guard(this.backend.openUrl(url));
+  }
+
+  aboutInfo() {
+    return this.guard(this.backend.aboutInfo());
+  }
+
+  aboutClaude() {
+    return this.guard(this.backend.aboutClaude());
+  }
+
+  openDataFolder(): Promise<void> {
+    return this.guard(this.backend.openDataFolder());
+  }
+
+  checkForUpdate() {
+    return this.guard(this.backend.updateCheck());
   }
 
   /** Null once saved, otherwise why the backend refused. */

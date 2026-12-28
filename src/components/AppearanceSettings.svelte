@@ -161,34 +161,6 @@
       </div>
     {/if}
 
-    <label class="check">
-      <input type="checkbox" checked={values.copyOnSelect} onchange={(e) => set({ copyOnSelect: e.currentTarget.checked })} />
-      Copy on select
-    </label>
-    <p class="dim hint">
-      What you select is copied at once, and a right click pastes. In a program that takes the mouse,
-      hold Shift.
-    </p>
-
-    <label class="check">
-      <input type="checkbox" checked={values.cleanCopiedText} onchange={(e) => set({ cleanCopiedText: e.currentTarget.checked })} />
-      Clean copied text
-    </label>
-    <p class="dim hint">
-      Drops invisible characters, blank space around the selection and the indentation that all its
-      lines share.
-    </p>
-
-    <label class="check">
-      <input type="checkbox" checked={values.trimClaudeIndent} disabled={values.cleanCopiedText} onchange={(e) => set({ trimClaudeIndent: e.currentTarget.checked })} />
-      Trim Claude's indentation when copying
-    </label>
-    <p class="dim hint">
-      {#if values.cleanCopiedText}Covered by "Clean copied text".{/if}
-      Claude prints its answers two columns in. Without the margin a copied command still starts with
-      its "!".
-    </p>
-
     {#if $typed.appearanceError}<p class="error" role="alert">{$typed.appearanceError}</p>{/if}
     <div class="actions">
       <button bind:this={saveButton} class="primary" type="submit" disabled={$typed.busy}>Save appearance</button>

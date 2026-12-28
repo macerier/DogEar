@@ -304,7 +304,7 @@
               </td>
               <td class="state" title={row.text}>
                 <span class="dot" aria-hidden="true">
-                  <StatusDot indicator={row.indicator} text={row.text} />
+                  <StatusDot indicator={row.indicator} text={row.text} command={row.command} />
                 </span>
                 <span class="label">{row.label}</span>
               </td>

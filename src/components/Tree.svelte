@@ -287,7 +287,11 @@
           >
             {#if row.kind === "tab"}
               <span class="lead" data-indent>
-                <StatusDot indicator={row.condition.indicator} text={row.condition.text} />
+                <StatusDot
+                  indicator={row.condition.indicator}
+                  text={row.condition.text}
+                  command={row.condition.command}
+                />
               </span>
               <span class="name">{row.title}</span>
               {#if row.twin}<span class="twin" role="img" aria-label={row.twin}>⧉</span>{/if}

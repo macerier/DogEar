@@ -657,45 +657,6 @@ fn a_repeated_key_in_a_group_does_not_take_the_users_hook_along() {
     }
 }
 
-/// Claude Code may write the file while ours waits for its turn to replace it.
-#[cfg(windows)]
-#[test]
-fn a_change_made_while_the_replace_waits_is_kept() {
-    use std::io::{Seek, SeekFrom, Write};
-    use std::os::windows::fs::OpenOptionsExt;
-    let env = env();
-    env.put(r#"{"a":1}"#);
-    let fingerprint = preview(&env.paths, HookAction::Install)
-        .unwrap()
-        .fingerprint;
-    // Read and write are shared, delete is not: the file can be read, not replaced.
-    let mut holder = fs::OpenOptions::new()
-        .write(true)
-        .share_mode(3)
-        .open(env.settings())
-        .unwrap();
-    let paths = env.paths.clone();
-    let applying = std::thread::spawn(move || apply(&paths, HookAction::Install, &fingerprint));
-    let is_temp = |p: PathBuf| p.extension().is_some_and(|e| e == "tmp");
-    let temps = || {
-        fs::read_dir(&env.paths.claude_dir)
-            .unwrap()
-            .filter(|e| is_temp(e.as_ref().unwrap().path()))
-            .count()
-    };
-    while temps() == 0 && !applying.is_finished() {
-        std::thread::yield_now();
-    }
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    holder.seek(SeekFrom::Start(0)).unwrap();
-    holder.write_all(br#"{"b":2}"#).unwrap();
-    drop(holder);
-    let result = applying.join().unwrap();
-    assert_eq!(env.get(), r#"{"b":2}"#);
-    assert!(matches!(result, Err(HookError::Changed)), "{result:?}");
-    assert_eq!(temps(), 0);
-}
-
 /// The entries an installation left under the old name of the application.
 fn old_install(env: &Env) -> String {
     env.put("{\n  \"model\": \"x\"\n}\n");

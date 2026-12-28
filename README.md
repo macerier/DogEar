@@ -17,6 +17,7 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 - Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab. Ones you no longer need can be sent to the Recycle Bin.
 - Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
 - The font, colour scheme and cursor can be imported from Windows Terminal.
+- The version you run is shown in the sidebar. "Check for updates" under About looks for a newer release on GitHub, only when you press it.
 
 ![DogEar's Sessions view listing seven Claude Code sessions with their status, project, group and elapsed time](assets/screenshot-sessions.png)
 
@@ -40,12 +41,14 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.1.1_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
-- `DogEar_0.1.1_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.1.2_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 15 MB.
+- `DogEar_0.1.2_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 
 **Close DogEar before you install a new version.** If the installed copy is running, the installer asks and then ends it, along with every terminal and Claude session open in it. In silent mode (`/S`) it does so without asking.
+
+The installer replaces an older version directly and keeps your projects and settings. It refuses to install over a newer version; the [guide](GUIDE.md#updating-and-going-back-to-an-older-version) tells how to go back.
 
 ### Build from source
 
