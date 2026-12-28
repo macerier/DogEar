@@ -172,3 +172,142 @@ fn a_late_answer_takes_the_remembered_one_and_a_failure_is_asked_again() {
     fake(folder, "ping -n 3 127.0.0.1 >nul");
     assert_eq!(get(&next, Duration::ZERO), None);
 }
+
+const HELP: &str = include_str!("fixtures/claude-help.txt");
+
+#[test]
+fn the_help_says_what_claude_knows() {
+    use dogear_claude::capabilities::{parse_help, parse_probe};
+    for text in [HELP.to_string(), HELP.replace('\n', "\r\n")] {
+        let found = parse_help(&text).unwrap();
+        for name in [
+            "--add-dir",
+            "--allowedTools",
+            "--allowed-tools",
+            "--disallowed-tools",
+            "--bg",
+            "--background",
+            "-c",
+            "--continue",
+            "-r",
+            "-n",
+            "--settings",
+            "--strict-mcp-config",
+        ] {
+            assert!(found.has(name), "{name}");
+        }
+        // Only mentioned in descriptions.
+        assert!(!found.options.contains("--system-prompt"));
+        assert!(!found.has("--mcp"));
+        assert!(found.has("--append-system-prompt-file"), "not asked yet");
+        assert_eq!(
+            found.permission_modes,
+            [
+                "acceptEdits",
+                "auto",
+                "bypassPermissions",
+                "manual",
+                "dontAsk",
+                "plan"
+            ]
+        );
+    }
+    assert_eq!(parse_help("not the help\n  --x\n"), None);
+    assert_eq!(
+        parse_probe("error: unknown option '--append-system-prompt-file'"),
+        Some(false)
+    );
+    assert_eq!(
+        parse_probe("error: option '--append-system-prompt-file <file>' argument missing"),
+        Some(true)
+    );
+    assert_eq!(parse_probe("The system cannot find the path"), None);
+}
+
+/// A claude that counts its runs and answers `--version`, `--help` and the
+/// hidden option.
+fn knowing(folder: &Path, version: &str, probe: &str) {
+    fs::write(folder.join("help.txt"), HELP).unwrap();
+    fake(
+        folder,
+        &format!(
+            "echo %1>>\"%~dp0runs.txt\"\r\n\
+             if \"%1\"==\"--version\" echo {version} (Claude Code)\r\n\
+             if \"%1\"==\"--help\" type \"%~dp0help.txt\"\r\n\
+             if \"%1\"==\"--append-system-prompt-file\" {probe}"
+        ),
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn what_claude_knows_is_asked_once_for_each_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let file = folder.join("versions.json");
+    let wait = Duration::from_secs(10);
+    let get = |check: &VersionCheck| check.capabilities(&env(folder), None, folder, wait);
+    let asked_help = || {
+        let runs = fs::read_to_string(folder.join("runs.txt")).unwrap();
+        runs.lines().filter(|run| run.trim() == "--help").count()
+    };
+    assert_eq!(get(&VersionCheck::default()), None, "not found");
+
+    knowing(folder, "2.1.200", "echo error: unknown option '%1' 1>&2");
+    // A file written before this was kept.
+    let check = VersionCheck::remembering(file.clone());
+    assert_eq!(
+        check.get(&env(folder), None, folder, wait),
+        Some(Version(2, 1, 200))
+    );
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    old[0].as_object_mut().unwrap().remove("capabilities");
+    fs::write(&file, old.to_string()).unwrap();
+
+    let found = get(&check).unwrap();
+    assert_eq!(found.version, Some((2, 1, 200)));
+    assert!(found.has("--settings"));
+    assert!(!found.has("--append-system-prompt-file"));
+    assert_eq!(get(&check), Some(found.clone()));
+    // Another run of the application asks the version, not the help.
+    let next = VersionCheck::remembering(file.clone());
+    assert_eq!(get(&next), Some(found));
+    assert_eq!(asked_help(), 1);
+
+    // No answer about the hidden option: it counts as there, and is not kept.
+    knowing(folder, "2.1.201", "echo something else 1>&2");
+    for _ in 0..2 {
+        let found = get(&VersionCheck::remembering(file.clone())).unwrap();
+        assert!(found.has("--append-system-prompt-file"));
+        assert_eq!(found.version, Some((2, 1, 201)));
+    }
+    assert_eq!(asked_help(), 3);
+}
+
+#[test]
+#[cfg(windows)]
+fn the_program_of_a_profile_answers_for_itself_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    fake(folder, "echo 2.0.14 (Claude Code)");
+    let answers = |name: &str, body: &str| {
+        fs::write(folder.join(name), format!("@echo off\r\n{body}\r\n")).unwrap();
+    };
+    answers("claude-next.cmd", "echo 2.1.200 (Claude Code)");
+    answers("claude-mute.cmd", "echo hello");
+    answers("other.cmd", "echo x>>ran.txt\r\necho 2.1.300 (Claude Code)");
+    let check = VersionCheck::default();
+    let get = |program: &str| {
+        let wait = Duration::from_secs(10);
+        check.get(&env(folder), Asked::Program(program), folder, wait)
+    };
+    let next = folder.join("claude-next.cmd");
+    assert_eq!(get(next.to_str().unwrap()), Some(Version(2, 1, 200)));
+    assert_eq!(get("claude-next"), Some(Version(2, 1, 200)));
+    assert_eq!(get(""), Some(Version(2, 0, 14)));
+    assert_eq!(get("claude"), Some(Version(2, 0, 14)));
+    assert_eq!(get("claude-mute"), None);
+    assert_eq!(get("claude-none"), None);
+    assert_eq!(get("other"), None);
+    assert!(!folder.join("ran.txt").exists(), "another program was run");
+}

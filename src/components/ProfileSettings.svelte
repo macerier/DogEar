@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import type { Profile } from "../lib/contract";
   import type { AppController } from "../lib/state/controller";
-  import { SHELL_ID } from "../lib/state/profileForm";
+  import { profileSummary, SHELL_ID } from "../lib/state/profileForm";
   import { NEW_PROFILE } from "../lib/state/settingsForms";
   import ProfileForm from "./ProfileForm.svelte";
   import { reorderable } from "./reorderable";
@@ -28,6 +29,29 @@
   async function leave(id: string) {
     await tick();
     (button(id, "edit") ?? addButton)?.focus();
+  }
+
+  const tools = {
+    preview: (profile: Profile) => app.profilePreview(profile),
+    capabilities: (program: string, path: string | null) => app.claudeCapabilities(program, path),
+    pickFile: () => app.pickProfileFile(),
+    pickFolder: () => app.pickProfileFolder(),
+  };
+  const exportable = $derived(profiles.filter((p) => p.id !== SHELL_ID).map((p) => p.id));
+
+  /** The focus goes back to the button once the dialog is gone. */
+  async function exportAndReturn(ids: string[], event: MouseEvent) {
+    const from = event.currentTarget as HTMLButtonElement;
+    await app.exportProfiles(ids);
+    await tick();
+    from.focus();
+  }
+
+  async function importAndReturn(event: MouseEvent) {
+    const from = event.currentTarget as HTMLButtonElement;
+    await app.importProfiles();
+    await tick();
+    from.focus();
   }
 
   async function save(id: string) {
@@ -61,9 +85,13 @@
   {#if draft}
     {#key id}
       <ProfileForm
+        {id}
+        {tools}
+        stored={profiles.find((p) => p.id === id)}
         values={draft.values}
         base={draft.base}
         shell={id === SHELL_ID}
+        shellChoice={$ui.settings?.shell ?? null}
         {label}
         error={$typed.errors[id] ?? ""}
         busy={$typed.busy}
@@ -84,14 +112,15 @@
         <div class="row">
           <span class="swatch" style:background={profile.color} aria-hidden="true"></span>
           <span class="name" title={profile.name}>{profile.name}</span>
-          <code title={profile.command}>{profile.command ?? "default shell"}</code>
+          <code title={profileSummary(profile)}>{profileSummary(profile)}</code>
           {#if unsaved(profile.id)}<span class="warning note">Unsaved</span>{/if}
           {#if profile.kind === "claude"}<span class="dim note">Claude Code</span>{/if}
           <span class="buttons">
             <button data-act="up" data-nodrag disabled={index === 0} aria-label="Move {profile.name} up" title="Move up" onclick={() => void move(profile.id, index - 1, "up")}>↑</button>
             <button data-act="down" data-nodrag disabled={index === profiles.length - 1} aria-label="Move {profile.name} down" title="Move down" onclick={() => void move(profile.id, index + 1, "down")}>↓</button>
             <button data-act="edit" data-nodrag aria-label="Edit {profile.name}" aria-expanded={$typed.editing === profile.id} onclick={() => forms.edit(profile.id)}>Edit</button>
-            <!-- Shell stays; the empty place keeps the columns in line. -->
+            <button data-act="export" data-nodrag class={{ absent: profile.id === SHELL_ID }} disabled={profile.id === SHELL_ID} aria-label="Export {profile.name}" onclick={(e) => void exportAndReturn([profile.id], e)}>Export…</button>
+            <!-- Shell stays; the empty places keep the columns in line. -->
             <button data-act="delete" data-nodrag class={{ absent: profile.id === SHELL_ID }} disabled={profile.id === SHELL_ID} aria-label="Delete {profile.name}" onclick={() => void remove(profile.id, index)}>Delete</button>
           </span>
         </div>
@@ -102,12 +131,19 @@
   {#if $typed.listError}<p class="error" role="alert">{$typed.listError}</p>{/if}
   {#if loose !== null}
     {@render form(loose, loose === NEW_PROFILE ? "New profile" : "Removed profile")}
-  {:else}
-    <div class="actions">
-      <button bind:this={addButton} onclick={() => forms.edit(NEW_PROFILE)}>+ Add profile</button>
-      {#if unsaved(NEW_PROFILE)}<span class="warning">A new profile is not saved yet.</span>{/if}
-    </div>
   {/if}
+  <div class="actions">
+    {#if loose === null}
+      <button bind:this={addButton} onclick={() => forms.edit(NEW_PROFILE)}>+ Add profile</button>
+    {/if}
+      <button onclick={(e) => void importAndReturn(e)}>Import…</button>
+      <button disabled={!exportable.length} onclick={(e) => void exportAndReturn(exportable, e)}>Export all…</button>
+    {#if loose === null && unsaved(NEW_PROFILE)}<span class="warning">A new profile is not saved yet.</span>{/if}
+  </div>
+  <p class="dim">
+    An export holds commands, templates, extra arguments and the added prompt as they are. Keep secrets out of them.
+    Without variables, the file is written with no question first.
+  </p>
 </section>
 
 <style>

@@ -76,6 +76,8 @@ pub fn session_ending() -> bool {
 struct SettingsInUse {
     settings: Arc<Settings>,
     content: Option<Vec<u8>>,
+    /// `false` while defaults stand in for a file that was not understood.
+    understood: bool,
 }
 
 pub enum SaveFailure {
@@ -98,6 +100,7 @@ fn save_or_reload(
     match save_settings(folder, settings, &mut current.content) {
         Ok(saved) => {
             current.settings = Arc::new(saved.clone());
+            current.understood = true;
             Ok(saved)
         }
         Err(SettingsError::Changed) => {
@@ -111,6 +114,11 @@ fn save_or_reload(
                 notice.code = INVALID_KEPT.into();
                 loaded.settings = (*current.settings).clone();
             }
+            // Kept settings are as well known as before.
+            current.understood = match loaded.notices.iter().any(|n| n.code == INVALID_KEPT) {
+                true => current.understood,
+                false => loaded.understood(),
+            };
             current.settings = Arc::new(loaded.settings.clone());
             current.content = loaded.content.clone();
             Err(SaveFailure::Reloaded(Box::new(loaded)))
@@ -165,6 +173,10 @@ impl App {
         let mut loaded = load_state(&state_dir);
         let understood = settings.understood();
         take_records(&state_dir, &settings.settings, understood, &mut loaded);
+        // No terminal runs yet. What stays behind is removed another time.
+        if understood {
+            let _ = sessions::clean_up_files(&state_dir, &settings.settings);
+        }
         let claude = Claude::new(claude_dir, &state_dir, &inherited);
         let environment = inherited.clone();
         let mut notices: Vec<Notice> = not_copied.into_iter().collect();
@@ -196,6 +208,7 @@ impl App {
             settings: Mutex::new(SettingsInUse {
                 settings: Arc::new(settings.settings),
                 content: settings.content,
+                understood,
             }),
             claude,
             wt,
@@ -221,6 +234,12 @@ impl App {
 
     pub fn settings(&self) -> Arc<Settings> {
         lock(&self.settings).settings.clone()
+    }
+
+    /// The settings, and whether they are what the file says.
+    pub fn settings_in_use(&self) -> (Arc<Settings>, bool) {
+        let current = lock(&self.settings);
+        (current.settings.clone(), current.understood)
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<Settings, SaveFailure> {
@@ -471,6 +490,7 @@ mod tests {
         let mut current = SettingsInUse {
             settings: Arc::new(loaded.settings.clone()),
             content: loaded.content,
+            understood: true,
         };
         let file = dir.path().join("settings.json");
         std::fs::write(&file, r#"{"version":3,"scrollback":11}"#).unwrap();
@@ -499,6 +519,7 @@ mod tests {
         let mut current = SettingsInUse {
             settings: Arc::new(loaded.settings.clone()),
             content: loaded.content,
+            understood: true,
         };
         std::fs::write(&file, "{oops").unwrap();
         let typed = Settings {
@@ -517,6 +538,37 @@ mod tests {
         assert!(save_or_reload(dir.path(), &mut current, &typed).is_ok());
         assert!(has_mine(&load_settings(dir.path()).settings));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_file_not_understood_counts_until_it_is_repaired_or_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let start = || {
+            std::fs::write(&file, "{oops").unwrap();
+            let loaded = load_settings(dir.path());
+            SettingsInUse {
+                understood: loaded.understood(),
+                settings: Arc::new(loaded.settings),
+                content: loaded.content,
+            }
+        };
+        // Saved over.
+        let mut current = start();
+        assert!(!current.understood);
+        let typed = (*current.settings).clone();
+        assert!(save_or_reload(dir.path(), &mut current, &typed).is_ok());
+        assert!(current.understood);
+        // Repaired by hand, then loaded by the save that finds it changed.
+        let mut current = start();
+        std::fs::write(&file, r#"{"version":3}"#).unwrap();
+        assert!(save_or_reload(dir.path(), &mut current, &typed).is_err());
+        assert!(current.understood);
+        // Broken again in another way: the defaults stay, and stay unknown.
+        let mut current = start();
+        std::fs::write(&file, "{still").unwrap();
+        assert!(save_or_reload(dir.path(), &mut current, &typed).is_err());
+        assert!(!current.understood);
     }
 
     #[test]

@@ -135,6 +135,43 @@ The gear above the project list opens the settings screen: the launch profiles, 
 
 Profiles can be added, edited, deleted and reordered; their order is the order of the + menu. Each has a name, a command, whether it starts Claude Code, environment variables and an optional colour. The Shell profile cannot be deleted and has no command. A changed profile is used the next time a tab starts. Tabs of a deleted profile keep running and come back as Shell.
 
+Environment variables are stored unencrypted in DogEar's settings file, and so are the extra settings described below. Keep that in mind before you put a key there.
+
+### Claude profiles set up in the form
+
+A profile that starts Claude Code can use a command of your own, as described under [Launchers and the added option](#launchers-and-the-added-option), or be set up with fields. "Set it up here" and "Use my own command" switch between the two. New Claude profiles start with fields. All fields are optional:
+
+| Field | What Claude Code gets |
+|---|---|
+| Program | The program to start, `claude` if left empty |
+| Model | `--model`: an alias such as `opus` or `sonnet`, or a full name |
+| Permission mode | `--permission-mode`, with the modes your version knows |
+| Added to the system prompt | Text of any length, added after Claude's own system prompt |
+| Extra settings (JSON) | `--settings`: used on top of your own Claude settings, for this profile only |
+| MCP servers | Your usual ones, only those in a file you choose, or none. The last two also leave out the claude.ai connectors |
+| Claude in Chrome | `--chrome` or `--no-chrome` |
+| Allowed tools, Disallowed tools | One per line, for example `Bash(git *)` |
+| Additional folders | `--add-dir`, one per line |
+| Extra arguments | Anything else, split at spaces. Double quotes keep words together |
+
+For example, a "Reviewer" profile could use the `plan` permission mode, disallow `Write` and `Edit`, and add "Review the changes. Report problems, do not fix them." to the system prompt. A "Docs" profile could use a cheaper model and no MCP servers.
+
+The form shows the exact commands that will start and resume Claude, and the files they point to. The system prompt and the extra settings are written to files in `%APPDATA%\DogEar\profiles\`, so quotes, line breaks and `$` reach Claude as you typed them. Values of variables are hidden in the preview until you click "Show values".
+
+Every option is given again when a session is resumed. The system prompt is the exception on Claude's side: Claude Code keeps the one a conversation began with, so changed text applies to new conversations, and to existing ones only after they are compacted.
+
+DogEar adds its own plugin option and `--resume`, so extra arguments cannot contain `--resume`, `--continue`, `--session-id` and similar options, or one that has its own field. `--bare`, `--safe-mode` and `"disableAllHooks": true` are accepted with a warning: they turn off the hooks that DogEar uses to follow the session.
+
+Claude is never started with an option left out. If your version of Claude Code does not have one, or a value contains characters that the shell cannot pass on, the tab opens as a plain shell and says which field is the cause. The session is kept, and the tab resumes it once the profile is corrected. Git Bash and programs that are `.cmd` or `.ps1` launchers refuse more values than PowerShell or cmd do with an `.exe`.
+
+DogEar learns what your version of Claude Code has by asking the program itself, if its name starts with `claude` and it is an `.exe` or a `.cmd`. Fields it lacks are greyed out in the form. For any other program, all options are assumed to be there.
+
+### Moving profiles to another computer
+
+"Export..." on a profile, or "Export all...", writes a JSON file. If a profile has variables, or an `env` block in its extra settings, DogEar asks whether to include them, because they can be secrets. "Leave them out" is the default. It does not look for secrets anywhere else: commands, the system prompt, extra arguments and the rest of the extra settings are exported as they are.
+
+"Import..." shows the name and program of each profile, and what it can run or allow, before anything is saved. The rest, such as the model and the system prompt text, you can read in the form afterwards. A file can hold up to 200 profiles. Imported profiles are added at the end of the list, and nothing is overwritten. A profile decides which program runs and with which permissions, so import only files from people you trust.
+
 ### The settings file
 
 The same settings are in `%APPDATA%\DogEar\settings.json`, created on first start and read at every start.
@@ -158,9 +195,9 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | `confirmMultilinePaste` | `true` | Ask before pasting several lines. |
 | `saveTerminalHistory` | `true` | Keep the text of tabs that do not run Claude between restarts. |
 | `idleAfterMinutes` | `60` | Minutes of waiting after which a Claude session is idle, 1 to 10080. |
-| `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`. |
+| `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`, and `claudeOptions` for a Claude profile set up with fields. |
 
-A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
+A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. Until the file is corrected and DogEar restarted, or settings are saved, tabs with a Claude profile open as plain shells and keep their sessions, because the options of their profiles are not known. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
 
 Projects, groups and tabs are stored in `state.json` in the same folder; a file written by a version without groups is copied to `state.v1.json` before it is rewritten. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
@@ -179,6 +216,7 @@ The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APP
 - Files copied in Explorer cannot be pasted into a terminal as paths.
 - With Claude Code older than 2.1.335, pressing Esc or refusing a permission is not reported. The tab can go on showing Claude as working or asking until your next message.
 - While `/compact` runs, the tab shows Claude as waiting for you. The same happens while a `Stop` hook of your own keeps Claude working.
+- A subagent that stops to wait for a command it left running in the background counts as finished until it continues. If nothing else is working, the tab shows Claude as waiting for you meanwhile.
 - Closing a waiting session from the Sessions view does not ask first, so text you typed in its prompt and did not send is lost.
 - If Explorer restarts, the number on the taskbar icon is missing until it next changes.
 - When Windows shuts down, the last ten seconds of a shell tab's saved text can be lost.
@@ -194,6 +232,9 @@ The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APP
 - A Claude Code run inside a program with its own window that was started from a tab, such as the terminal of an editor, is not recorded as the tab's session.
 - A session without any messages is not kept: the tab starts a new one without saying so.
 - A resume that fails may go unreported when the shell profile leaves a helper process running.
+- In cmd with delayed expansion turned on (it is off by default), `!NAME!` in a field of a Claude profile is replaced by the value of that variable.
+- The variables of a profile are set for the whole tab, so they also apply to what you run in the shell after Claude exits.
+- DogEar 0.1.0 starts plain Claude for a profile set up with fields, without its options.
 - Turning the tracking of sessions started by hand on or off replaces `settings.json` with a new file, so a hard link to it is no longer linked.
 - The backups of Claude's `settings.json` are not removed automatically.
 

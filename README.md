@@ -10,7 +10,7 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 
 - A project is any folder. Each project has its own terminal tabs, which keep running while you look at another project.
 - When you start the app again, the projects, tabs, groups and window come back. A Claude Code tab resumes the exact session it was in.
-- Each tab starts from a launch profile, which is a shell or any command. A script or alias of your own that starts Claude Code works too, as long as it passes its arguments on.
+- Each tab starts from a launch profile, which is a shell or any command. A Claude profile can have its own model, permission mode, system prompt text, MCP servers and tools, set in a form. A script or alias of your own that starts Claude Code works too, as long as it passes its arguments on.
 - Every Claude tab shows whether Claude is working, waits for your next message or needs an answer. Groups and projects count the sessions that work or wait, and the taskbar icon shows how many wait for you that you have not looked at yet.
 - The Sessions view lists the Claude sessions of all projects and closes the ones you no longer need.
 - Tabs can be put in named groups with a colour. The sidebar shows projects, groups and tabs as a tree.
@@ -65,7 +65,7 @@ The build puts `conpty.dll`, `OpenConsole.exe` and `dogear-hook.exe` next to `do
 
 1. Click "+ Add project" and choose a folder.
 2. Open the + menu in the tab bar and pick a profile. Shell and Claude are there from the start.
-3. To add your own, open Settings with the gear above the project list and click "+ Add profile". Enter a name and a command, for example `claude --model opus` or the name of your script. Tick "This starts Claude Code" if it does.
+3. To add your own, open Settings with the gear above the project list and click "+ Add profile". For a Claude profile, tick "This starts Claude Code" and fill in only the fields you need. For anything else, enter a name and a command.
 4. Close the app and start it again. The tabs come back, and the Claude tabs that had a conversation continue it. Terminals of the other projects start when you first open those projects.
 
 Open Claude from a Claude profile. If you type `claude` in a Shell tab, the tab comes back as a shell, and you will find the session under "Past sessions".
@@ -82,7 +82,7 @@ There is one optional exception. If you type `claude` by hand in a Claude tab, o
 
 ## Your data
 
-Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session records, the plugin and the saved terminal text. WebView2 keeps its own profile in `%LOCALAPPDATA%\app.dogear.desktop`.
+Everything is in `%APPDATA%\DogEar`: projects and tabs, settings, session records, the plugin, the files of Claude profiles and the saved terminal text. WebView2 keeps its own profile in `%LOCALAPPDATA%\app.dogear.desktop`.
 
 **The saved terminal text is not encrypted.** It holds whatever the terminal showed, which may include tokens or passwords. It covers shell tabs and other tabs whose profile does not start Claude, including a `claude` you typed in one by hand. Closing a tab deletes its text. In Settings, "Clear saved terminal history" deletes all of it. To turn the feature off, untick "Keep the text of tabs that do not run Claude between restarts" and save.
 

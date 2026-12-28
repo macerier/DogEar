@@ -12,8 +12,8 @@ use crate::atomic::{write_atomic, RetryPolicy};
 use crate::json::{clamp_integer, parse_object};
 use crate::load::{back_up, preserve, read, LoadOptions};
 use crate::model::{
-    is_color, is_font_weight, ColorScheme, Profile, ProfileKind, Settings, CURSOR_SHAPES,
-    SETTINGS_VERSION, SHELL_PROFILE_ID,
+    is_color, is_font_weight, unknown_option_keys, ColorScheme, Profile, ProfileKind, Settings,
+    CURSOR_SHAPES, SETTINGS_VERSION, SHELL_PROFILE_ID,
 };
 use crate::notice::Notice;
 use crate::schemes::DEFAULT_SCHEME;
@@ -27,7 +27,7 @@ const IDLE_MINUTES_MAX: i64 = 10_080;
 
 /// Variables with these prefixes are set by the application itself, or were
 /// under its old name.
-const RESERVED_ENV_PREFIXES: [&str; 2] = ["DOGEAR_", "ORGANISATOR_"];
+pub const RESERVED_ENV_PREFIXES: [&str; 2] = ["DOGEAR_", "ORGANISATOR_"];
 
 #[derive(Debug, Clone)]
 pub struct LoadedSettings {
@@ -123,7 +123,8 @@ fn check_loaded(settings: &mut Settings, notices: &mut Vec<Notice>) {
             .command
             .as_deref()
             .is_none_or(|c| c.trim().is_empty());
-        if profile.kind == ProfileKind::Claude && bare {
+        // With fields, no program means `claude`.
+        if profile.kind == ProfileKind::Claude && bare && profile.claude_options.is_none() {
             let detail = format!("\"{}\"", profile.name);
             notices.push(Notice::new("settings_claude_without_command", detail));
         }
@@ -200,9 +201,43 @@ fn keep_unknown_profile_fields(existing: &Map<String, Value>, known: &mut Map<St
     for profile in profiles {
         let old = before.iter().find(|p| p.get("id") == profile.get("id"));
         if let (Some(Value::Object(old)), Value::Object(new)) = (old, profile) {
-            for (key, value) in old {
+            // Known, and left out when there is none.
+            for (key, value) in old.iter().filter(|(key, _)| *key != "claudeOptions") {
                 new.entry(key).or_insert_with(|| value.clone());
             }
+            keep_unknown_option_keys(old, new);
+        }
+    }
+}
+
+fn keep_unknown_option_keys(old: &Map<String, Value>, new: &mut Map<String, Value>) {
+    let (Some(old), Some(new)) = (old.get("claudeOptions"), new.get_mut("claudeOptions")) else {
+        return;
+    };
+    for path in unknown_option_keys(old) {
+        let (parent, key) = match path.strip_prefix("mcp.") {
+            Some(key) => ("/mcp", key),
+            None => ("", path.as_str()),
+        };
+        let value = old.pointer(parent).and_then(|object| object.get(key));
+        let target = new.pointer_mut(parent).and_then(Value::as_object_mut);
+        if let (Some(value), Some(target)) = (value, target) {
+            target.insert(key.into(), value.clone());
+        }
+    }
+}
+
+fn notice_unknown_options(object: &Map<String, Value>, notices: &mut Vec<Notice>) {
+    let profiles = object.get("profiles").and_then(Value::as_array);
+    for profile in profiles.into_iter().flatten() {
+        let Some(options) = profile.get("claudeOptions") else {
+            continue;
+        };
+        let unknown = unknown_option_keys(options);
+        if !unknown.is_empty() {
+            let name = profile.get("name").and_then(Value::as_str).unwrap_or("");
+            let detail = format!("\"{name}\": {}", unknown.join(", "));
+            notices.push(Notice::new("settings_unknown_option", detail));
         }
     }
 }
@@ -244,6 +279,7 @@ fn from_file(
         notices.push(Notice::new("settings_invalid_scheme", detail));
     }
     let mut settings = parse(object.clone())?;
+    notice_unknown_options(&object, notices);
     if version < u64::from(SETTINGS_VERSION) {
         migrate(&mut object, &mut settings, version)?;
         let written_now = preserve(folder, OLD_SETTINGS_COPY, bytes)
@@ -404,6 +440,14 @@ fn validated(settings: &Settings) -> Result<Settings, SettingsError> {
         profile.launch_template = non_blank(&profile.launch_template);
         profile.color = non_blank(&profile.color);
         profile.icon = non_blank(&profile.icon);
+        if profile.kind != ProfileKind::Claude {
+            profile.claude_options = None;
+        } else if profile.claude_options.is_some() {
+            // An older version still starts plain Claude from the command.
+            profile.command.get_or_insert_with(|| "claude".into());
+            profile.launch_template = None;
+            profile.resume_template = None;
+        }
 
         if profile.id.is_empty() {
             return invalid("a profile has no id".into());

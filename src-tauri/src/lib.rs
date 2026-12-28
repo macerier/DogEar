@@ -11,6 +11,7 @@ mod geometry;
 mod history;
 mod instance;
 mod links;
+mod profiles;
 mod recycle;
 mod session_delete;
 mod sessions;
@@ -73,6 +74,11 @@ pub fn run() {
             commands::app_bootstrap,
             commands::app_ready,
             commands::pick_folder,
+            profiles::pick_file,
+            profiles::profile_preview,
+            profiles::claude_capabilities,
+            profiles::profiles_export,
+            profiles::profiles_import_read,
             commands::project_add,
             commands::project_rename,
             commands::project_remove,

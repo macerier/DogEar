@@ -1,14 +1,22 @@
 //! What a tab knows about its Claude session and what it starts with. No Tauri, no threads.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use dogear_claude::capabilities::Capabilities;
 use dogear_claude::launch::{self, find_transcript, in_folder_of, Launch, LaunchInput};
+use dogear_claude::options::{self, BuildInput, Problem, EXECUTABLE};
+use dogear_claude::profile_files::{clean_up, profile_dir, write_files, ProfileFile};
 use dogear_claude::record::SessionRecord;
 use dogear_claude::transcripts::{first_cwd, TitleFollower};
-use dogear_core::model::{Profile, ProfileKind, Settings, State, Tab, SHELL_PROFILE_ID};
+use dogear_core::model::{
+    ClaudeOptions, Profile, ProfileKind, Settings, State, Tab, SHELL_PROFILE_ID,
+};
+use dogear_pty::args::{resolve_program, Dialect};
+use dogear_pty::shell::Shell;
 use uuid::Uuid;
 
 /// The part of a tab that follows its Claude session.
@@ -62,7 +70,111 @@ pub fn claude_program(
 ) -> Option<(String, Vec<(String, String)>)> {
     profile_of(settings, profile_id)
         .filter(|p| p.kind == ProfileKind::Claude)
-        .and_then(|p| Some((p.command.clone()?, p.env.clone().into_iter().collect())))
+        .and_then(|p| {
+            let command = match Fields::of(p) {
+                Some(fields) => fields.executable.to_string(),
+                None => p.command.clone()?,
+            };
+            Some((command, p.env.clone().into_iter().collect()))
+        })
+}
+
+/// A Claude profile set up with fields.
+pub struct Fields<'a> {
+    pub id: &'a str,
+    pub options: &'a ClaudeOptions,
+    /// A name or a path; empty for `claude`.
+    pub executable: &'a str,
+}
+
+pub fn fields_of<'a>(settings: &'a Settings, profile_id: &str) -> Option<Fields<'a>> {
+    profile_of(settings, profile_id).and_then(Fields::of)
+}
+
+impl<'a> Fields<'a> {
+    pub fn of(profile: &'a Profile) -> Option<Self> {
+        let options = profile.claude_options.as_ref();
+        let options = options.filter(|_| profile.kind == ProfileKind::Claude)?;
+        Some(Self {
+            id: &profile.id,
+            options,
+            executable: profile.command.as_deref().unwrap_or_default(),
+        })
+    }
+}
+
+/// What building the line of a profile with fields takes.
+pub struct Composing<'a> {
+    pub fields: Fields<'a>,
+    pub state_dir: &'a Path,
+    pub plugin_dir: Option<&'a Path>,
+    pub resume_id: Option<&'a str>,
+    pub capabilities: Option<&'a Capabilities>,
+    pub shell: &'a Shell,
+    /// The environment of the tab.
+    pub env: &'a [(OsString, OsString)],
+    pub cwd: &'a Path,
+}
+
+/// The line and the files it points at. Writes nothing.
+pub fn compose(input: &Composing) -> Result<(String, Vec<ProfileFile>), Problem> {
+    let var = |wanted: &str| {
+        input
+            .env
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.as_os_str())
+    };
+    let files_dir = profile_dir(input.state_dir, input.fields.id);
+    let built = options::build(&BuildInput {
+        options: input.fields.options,
+        executable: input.fields.executable,
+        files_dir: &files_dir,
+        plugin_dir: input.plugin_dir,
+        resume_id: input.resume_id,
+        capabilities: input.capabilities,
+    })?;
+    let dialect = Dialect::of(input.shell);
+    let program = resolve_program(
+        &built.executable,
+        var("PATH").unwrap_or_default(),
+        var("PATHEXT"),
+        Some(input.cwd),
+        dialect,
+    );
+    let line = options::line(&built, dialect, program.program)?;
+    Ok((line.text, built.files))
+}
+
+/// [`compose`], with the files written: the line to run, or why Claude is not
+/// to be started, in a sentence that names the field.
+pub fn prepare(input: &Composing) -> Result<String, String> {
+    let (line, files) = compose(input).map_err(|problem| problem.to_string())?;
+    for file in &files {
+        write_files(input.state_dir, input.fields.id, std::slice::from_ref(file)).map_err(
+            |error| {
+                let field = options::file_field(&file.name).label();
+                format!("{field}: its file could not be written ({error}).")
+            },
+        )?;
+    }
+    Ok(line)
+}
+
+/// Removes the files of profiles that no profile needs any more. Only while no
+/// session runs.
+pub fn clean_up_files(state_dir: &Path, settings: &Settings) -> std::io::Result<()> {
+    let current: Vec<(&str, Vec<ProfileFile>)> = settings
+        .profiles
+        .iter()
+        .filter_map(Fields::of)
+        .map(|fields| (fields.id, options::files(fields.options)))
+        .collect();
+    let current: Vec<(&str, &[ProfileFile])> = current
+        .iter()
+        .map(|(id, files)| (*id, files.as_slice()))
+        .collect();
+    clean_up(state_dir, &current)
 }
 
 /// Brings the Claude tabs of a loaded state up to what the hook last recorded. Returns whether
@@ -136,7 +248,13 @@ pub fn plan(
     let claude_command = profile
         .as_ref()
         .filter(|p| p.kind == ProfileKind::Claude)
-        .and_then(|p| p.command.as_deref());
+        .and_then(|p| {
+            let bare = p.claude_options.as_ref().map(|_| EXECUTABLE);
+            let named = p.command.as_deref();
+            named
+                .filter(|c| bare.is_none() || !c.trim().is_empty())
+                .or(bare)
+        });
     let what = match (&profile, claude_command) {
         (None, _) => launch::Profile::Deleted,
         (Some(profile), Some(command)) => {
@@ -191,6 +309,20 @@ pub fn plan(
 }
 
 impl Plan {
+    /// While the settings are not understood: what a profile allows is not
+    /// known, so a Claude tab is a shell that keeps its session. Says why, when
+    /// Claude would have been started.
+    pub fn without_claude(&mut self) -> Option<&'static str> {
+        self.session.as_ref()?;
+        self.launch.command.take()?;
+        self.launch.resumed = false;
+        self.launch.notice = None;
+        Some(
+            "settings.json could not be understood or read, so what this profile allows is not \
+             known. Correct the file, then restart DogEar or save a setting; the session is kept.",
+        )
+    }
+
     /// For a tab whose session another tab has: a plain shell, and from here on
     /// a Claude tab without a session.
     pub fn without_the_session(&mut self) {
@@ -364,6 +496,37 @@ mod tests {
         assert_eq!((other.title, other.had_conversation), (None, false));
         // Claude was left with /exit.
         assert_eq!(held.after(Some(&record(None))), TabSession::default());
+    }
+
+    #[test]
+    fn an_empty_program_is_claude() {
+        let mut settings = Settings::default();
+        let mut profile = Profile::claude();
+        profile.id = "bare".into();
+        profile.command = Some(" ".into());
+        profile.claude_options = Some(Default::default());
+        settings.profiles.push(profile);
+        let planned = plan(Path::new("."), &settings, &tab("bare", None), None, "");
+        assert_eq!(planned.launch.command.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn without_understood_settings_claude_is_held_back_and_the_session_kept() {
+        let settings = Settings::default();
+        let mut planned = plan(
+            Path::new("."),
+            &settings,
+            &tab("claude", Some(ONE)),
+            None,
+            "",
+        );
+        assert!(planned.launch.command.is_some());
+        assert!(planned.without_claude().is_some());
+        assert_eq!(planned.launch.command, None);
+        assert!(!planned.launch.resumed);
+        assert_eq!(planned.session.unwrap().id.as_deref(), Some(ONE));
+        let mut shell = plan(Path::new("."), &settings, &tab("shell", None), None, "");
+        assert_eq!(shell.without_claude(), None);
     }
 
     #[test]
@@ -573,5 +736,52 @@ mod tests {
             let ran_in = plan(dir.path(), &settings, &held, record, "").ran_in;
             assert_eq!(ran_in.as_deref(), Some(r"C:\work\other"));
         }
+    }
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::*;
+    use dogear_pty::shell::ShellKind;
+
+    fn line(shell: &str, kind: ShellKind, options: ClaudeOptions) -> Result<String, String> {
+        let shell = Shell {
+            path: shell.into(),
+            kind,
+        };
+        compose(&Composing {
+            fields: Fields {
+                id: "work",
+                options: &options,
+                executable: "",
+            },
+            state_dir: Path::new(r"C:\state"),
+            plugin_dir: Some(Path::new(r"C:\state\plugin")),
+            resume_id: None,
+            capabilities: None,
+            shell: &shell,
+            env: &[],
+            cwd: Path::new(r"C:\"),
+        })
+        .map(|(line, _)| line)
+        .map_err(|problem| problem.to_string())
+    }
+
+    #[test]
+    fn git_bash_is_not_given_what_it_would_take_for_a_path() {
+        let bash = |options| line("bash.exe", ShellKind::Other, options);
+        let tool = |tool: &str| ClaudeOptions {
+            allowed_tools: vec![tool.into()],
+            ..ClaudeOptions::default()
+        };
+        let why = bash(tool("/x")).unwrap_err();
+        assert!(why.starts_with("Allowed tools: Git Bash"), "{why}");
+        assert!(bash(tool("Read(/x)")).is_ok());
+        let extra = ClaudeOptions {
+            extra_args: Some("--name=/x".into()),
+            ..ClaudeOptions::default()
+        };
+        assert!(bash(extra.clone()).is_err());
+        assert!(line("pwsh.exe", ShellKind::PowerShell, extra).is_ok());
     }
 }

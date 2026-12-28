@@ -56,7 +56,7 @@ fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
         .find(|candidate| is_program(candidate))
 }
 
-fn is_program(path: &Path) -> bool {
+pub(crate) fn is_program(path: &Path) -> bool {
     // Store app aliases cannot be followed, only looked at.
     match std::fs::metadata(path) {
         Ok(meta) => meta.is_file(),

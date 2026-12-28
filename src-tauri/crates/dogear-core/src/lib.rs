@@ -31,7 +31,10 @@ pub use paths::{normalize_path, path_key};
 pub use pe::{subsystem, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 pub use registry::RegistryError;
 pub use schemes::{builtin_schemes, DEFAULT_SCHEME};
-pub use settings::{load_settings, save_settings, LoadedSettings, SettingsError, SETTINGS_FILE};
+pub use settings::{
+    load_settings, save_settings, LoadedSettings, SettingsError, RESERVED_ENV_PREFIXES,
+    SETTINGS_FILE,
+};
 pub use snapshot::{Snapshot, SnapshotProject};
 pub use store::{StateStore, StoreOptions};
 pub use wt_import::{apply_import, find_wt_settings, import_appearance, Appearance};

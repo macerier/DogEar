@@ -358,6 +358,64 @@ pub struct Profile {
     pub color: Option<String>,
     pub icon: Option<String>,
     pub env: BTreeMap<String, String>,
+    /// Claude profiles set up with fields; `command` is then the program.
+    /// Left out when there is none, so that other files stay as they were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_options: Option<ClaudeOptions>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClaudeOptions {
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub append_system_prompt: Option<String>,
+    /// The text of a settings file.
+    pub settings: Option<String>,
+    pub mcp: Option<Mcp>,
+    pub chrome: Option<bool>,
+    pub allowed_tools: Vec<String>,
+    pub disallowed_tools: Vec<String>,
+    pub add_dirs: Vec<String>,
+    /// Arguments as typed, split when Claude is started.
+    pub extra_args: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mcp {
+    pub mode: McpMode,
+    pub file: Option<String>,
+}
+
+/// The keys of a `claudeOptions` object that mean nothing here, such as a
+/// misspelled one; those of `mcp` as `mcp.name`.
+pub fn unknown_option_keys(options: &serde_json::Value) -> Vec<String> {
+    fn extra<T: Default + Serialize>(
+        value: Option<&serde_json::Value>,
+        prefix: &str,
+    ) -> Vec<String> {
+        let known = serde_json::to_value(T::default()).unwrap_or_default();
+        let given = value.and_then(serde_json::Value::as_object);
+        given
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .filter(|key| known.get(key.as_str()).is_none())
+            .map(|key| format!("{prefix}{key}"))
+            .collect()
+    }
+    let mut found = extra::<ClaudeOptions>(Some(options), "");
+    found.extend(extra::<Mcp>(options.get("mcp"), "mcp."));
+    found
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpMode {
+    #[default]
+    Default,
+    File,
+    None,
 }
 
 impl Profile {

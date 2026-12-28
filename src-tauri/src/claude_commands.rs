@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::claude::TabNotice;
 use crate::commands::{blocking, refresh_active, Answer, Store};
+use crate::profiles::refused_fields;
 use crate::sessions;
 use crate::state::{lock, SaveFailure, Shared, INVALID_KEPT};
 
@@ -77,6 +78,9 @@ pub async fn settings_save(
     settings: Settings,
 ) -> Answer<Settings> {
     let app = app.inner().clone();
+    if let Some(why) = refused_fields(&settings, &app.settings()) {
+        return Err(why);
+    }
     blocking(move || match app.save_settings(&settings) {
         Ok(saved) => Ok(saved),
         Err(SaveFailure::Reloaded(loaded)) => {

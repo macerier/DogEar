@@ -6,11 +6,15 @@ import type {
   AppearanceImport,
   Backend,
   BusyTab,
+  ClaudeCapabilities,
   CloseRequested,
   DeletePlan,
   ColorScheme,
   Notice as BackendNotice,
   NoticeCleared,
+  Profile,
+  ProfilePreview,
+  ProfilesImport,
   PtyExit,
   Seen,
   Settings,
@@ -29,7 +33,7 @@ import { describeNotice, PERSISTENT_NOTICES } from "./notices";
 import { HISTORY_SAVE_MS } from "../terminal/session";
 import { PastSessions } from "./pastSessions";
 import type { TabRuntime } from "./runtime";
-import { SHELL_ID } from "./profileForm";
+import { hasSecrets, SHELL_ID } from "./profileForm";
 import {
   idleFor,
   idleLonger,
@@ -75,12 +79,15 @@ export type Dialog =
   | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
   | { type: "paste"; lines: number; shown: string; hidden: number }
   | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean }
-  | { type: "deleteSessions"; plans: DeletePlan[] };
+  | { type: "deleteSessions"; plans: DeletePlan[] }
+  | { type: "exportProfiles"; names: string[] }
+  | { type: "importProfiles"; profiles: Profile[]; notes: string[] };
 
 /** A dialog that is shown or waits for its turn. */
 interface Question {
   dialog: Dialog;
-  confirm(): void | Promise<void>;
+  /** `alternative` is the second way to accept, where the dialog has one. */
+  confirm(alternative: boolean): void | Promise<void>;
   cancel?(): void;
   /** False once what it asks about is gone. */
   relevant(snapshot: Snapshot): boolean;
@@ -197,6 +204,8 @@ export class AppController {
   /** What the window was last told. */
   private badge = "";
   private readonly look = new Look(() => this.patch({}));
+
+  private readingImport = false;
 
   constructor(
     private backend: Backend,
@@ -499,7 +508,7 @@ export class AppController {
     const generation = ++this.generation;
     const session = this.terminals.ensure(tabId);
     // What was said about the shell that is being replaced no longer holds.
-    for (const code of ["resume_failed", "session_untracked", "session_elsewhere"]) {
+    for (const code of ["resume_failed", "session_untracked", "session_elsewhere", "claude_not_started"]) {
       this.onNoticeCleared({ code, tabId });
     }
     this.setRuntime(tabId, { status: "starting", generation });
@@ -936,14 +945,14 @@ export class AppController {
     return question;
   }
 
-  async confirmDialog(): Promise<void> {
+  async confirmDialog(alternative = false): Promise<void> {
     const question = this.answer();
     // Nothing else is worth asking while the application closes.
     if (question?.dialog.type === "closeApp") {
       this.questions = [];
       this.showQuestion();
     }
-    await question?.confirm();
+    await question?.confirm(alternative);
   }
 
   cancelDialog(): void {
@@ -996,6 +1005,70 @@ export class AppController {
         dialog: { type: "deleteProfile", name: profile.name, tabs, isDefault: settings!.defaultProfileId === id },
         confirm: async () => done(await this.settingsForms.remove(id)),
         cancel: () => done(false),
+        relevant: () => true,
+      });
+    });
+  }
+
+  // Profiles set up with fields
+
+  /** Writes nothing; rejects with why there is no preview. */
+  profilePreview(profile: Profile): Promise<ProfilePreview> {
+    return this.backend.profilePreview(profile);
+  }
+
+  claudeCapabilities(program: string, path: string | null): Promise<ClaudeCapabilities> {
+    return this.backend.claudeCapabilities(program, path);
+  }
+
+  async pickProfileFile(): Promise<string | null> {
+    return (await this.guard(this.backend.pickFile())) ?? null;
+  }
+
+  async pickProfileFolder(): Promise<string | null> {
+    return (await this.guard(this.backend.pickFolder())) ?? null;
+  }
+
+  /** Asks about secrets first; resolves once the file is written or nothing is to be. */
+  exportProfiles(ids: string[]): Promise<void> {
+    const profiles = this.current.settings?.profiles.filter((p) => ids.includes(p.id) && p.id !== SHELL_ID) ?? [];
+    if (!profiles.length || this.current.dialog) return Promise.resolve();
+    const write = async (withVariables: boolean) => {
+      await this.settingsForms.attempt(() => this.backend.profilesExport(profiles.map((p) => p.id), withVariables));
+    };
+    const secret = profiles.filter(hasSecrets);
+    // With nothing secret there is nothing to leave out.
+    if (!secret.length) return write(true);
+    return new Promise((done) => {
+      this.ask({
+        dialog: { type: "exportProfiles", names: secret.map((p) => p.name) },
+        confirm: async (include) => {
+          await write(include);
+          done();
+        },
+        cancel: done,
+        relevant: () => true,
+      });
+    });
+  }
+
+  /** Shows what the file holds before anything is saved. */
+  async importProfiles(): Promise<void> {
+    if (this.current.dialog || this.readingImport) return;
+    this.readingImport = true;
+    let found: ProfilesImport | null = null;
+    await this.settingsForms.attempt(async () => (found = await this.backend.profilesImportRead()));
+    this.readingImport = false;
+    const read = found as ProfilesImport | null;
+    if (!read || this.current.dialog) return;
+    await new Promise<void>((done) => {
+      this.ask({
+        dialog: { type: "importProfiles", ...read },
+        confirm: async () => {
+          await this.settingsForms.add(read.profiles);
+          done();
+        },
+        cancel: done,
         relevant: () => true,
       });
     });

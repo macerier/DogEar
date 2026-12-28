@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeSettings } from "../testing/fakeBackend";
 import {
-  customTemplates, DEFAULT_LAUNCH, DEFAULT_RESUME, draftFrom, emptyDraft, envError, generalFrom, generalToSettings, profileFromDraft, rebase,
+  customTemplates, hasMoreOptions, hasSecrets, MASK, maskedSettings, profileSummary, importRisks, DEFAULT_LAUNCH, DEFAULT_RESUME, draftFrom, emptyDraft, envError, generalFrom, generalToSettings, profileFromDraft, rebase,
 } from "./profileForm";
 
 const claude = () => makeSettings().profiles[1];
@@ -15,7 +15,7 @@ describe("profileFromDraft", () => {
   });
 
   it("saves the default commands, the old one too, as null", () => {
-    const draft = { ...emptyDraft(), name: "C", command: "c", claude: true };
+    const draft = { ...emptyDraft(), name: "C", command: "c", claude: true, setup: "command" as const };
     const none = { launchTemplate: null, resumeTemplate: null };
     expect(profileFromDraft("i", draft)).toMatchObject(none);
     expect(profileFromDraft("i", { ...draft, resumeTemplate: " {command} --resume {session_id} " })).toMatchObject(none);
@@ -44,6 +44,7 @@ describe("profileFromDraft", () => {
       name: " Work ",
       command: " claude --model x ",
       claude: true,
+      setup: "command" as const,
       color: "#6c9ef8",
       env: [{ name: " A ", value: " keeps spaces " }, { name: "", value: "" }, { name: "__proto__", value: "p" }],
     };
@@ -133,5 +134,119 @@ describe("general settings", () => {
   it("leaves a bare shell name from the file alone while something else is changed", () => {
     const result = apply({ scrollback: "10" }, makeSettings({ shell: "bash" }));
     expect(result).toHaveProperty("settings.shell", "bash");
+  });
+});
+
+const options = () => ({
+  model: "opus",
+  permissionMode: "plan",
+  appendSystemPrompt: "  Two\nlines with \"quotes\" and $ \n",
+  settings: '{\n  "env": { "A": "secret" }\n}',
+  mcp: { mode: "file" as const, file: "C:\\mcp.json" },
+  chrome: false,
+  allowedTools: ["Read", "Bash(git log *)"],
+  disallowedTools: ["Write"],
+  addDirs: ["C:\\a b"],
+  extraArgs: "--verbose",
+});
+const none = {
+  model: null, permissionMode: null, appendSystemPrompt: null, settings: null, mcp: null, chrome: null,
+  allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
+};
+const structured = () => ({ ...claude(), command: "claude", claudeOptions: options() });
+
+describe("a profile set up with fields", () => {
+  it("is saved as it was when nothing was touched", () => {
+    for (const stored of [
+      structured(),
+      { ...structured(), claudeOptions: none },
+      { ...structured(), command: "C:\\tools\\claude.cmd", claudeOptions: { ...none, mcp: { mode: "none" as const, file: null } } },
+      { ...structured(), claudeOptions: { ...none, mcp: { mode: "default" as const, file: null }, chrome: true } },
+      // A profile with its own command, as this and as earlier versions write it.
+      claude(),
+      { ...claude(), claudeOptions: null },
+    ]) {
+      expect(profileFromDraft(stored.id, draftFrom(stored), stored)).toStrictEqual(stored);
+    }
+  });
+
+  it("starts from a new draft with the program claude", () => {
+    const draft = { ...emptyDraft(), name: "New", claude: true };
+    expect(profileFromDraft("i", draft)).toMatchObject({
+      command: "claude", kind: "claude", launchTemplate: null, resumeTemplate: null, claudeOptions: none,
+    });
+  });
+
+  it("takes one entry on a line and drops the quotes of a copied path", () => {
+    const draft = {
+      ...emptyDraft(), claude: true, allowedTools: " Read \n\nEdit\n", addDirs: '"C:\\a b"\n', mcp: "file" as const,
+      mcpFile: ' "C:\\m.json" ', appendSystemPrompt: "  \n ",
+    };
+    expect(profileFromDraft("i", draft).claudeOptions).toMatchObject({
+      allowedTools: ["Read", "Edit"], addDirs: ["C:\\a b"], mcp: { mode: "file", file: "C:\\m.json" },
+      appendSystemPrompt: null,
+    });
+  });
+
+  it("keeps both ways of setting it up while typing, and saves the chosen one", () => {
+    const typed = { ...draftFrom(claude()), setup: "fields" as const, model: "opus" };
+    expect(typed.command).toBe("claude");
+    expect(profileFromDraft("i", typed)).toMatchObject({ command: "claude", claudeOptions: { model: "opus" } });
+    const back = profileFromDraft("i", { ...typed, setup: "command" }, claude());
+    expect(back).not.toHaveProperty("claudeOptions");
+    expect(profileFromDraft("i", { ...typed, claude: false }).claudeOptions).toBeUndefined();
+  });
+
+  it("opens More options only when something in it is set", () => {
+    expect(hasMoreOptions({ ...emptyDraft(), model: "opus", appendSystemPrompt: "x" })).toBe(false);
+    expect(hasMoreOptions({ ...emptyDraft(), chrome: "off" })).toBe(true);
+    expect(hasMoreOptions({ ...emptyDraft(), mcp: "none" })).toBe(true);
+  });
+
+  it("hides the values of the env block, or all of what cannot be read", () => {
+    const content = '{"env":{"A":"secret","B":2},"model":"x"}';
+    expect(maskedSettings(content)).not.toContain("secret");
+    expect(JSON.parse(maskedSettings(content))).toEqual({ env: { A: MASK, B: MASK }, model: "x" });
+    expect(maskedSettings('{"env":"secret"}')).not.toContain("secret");
+    expect(maskedSettings('{"env": secret')).toBe(MASK);
+    expect(maskedSettings('{ "model": "x" }')).toBe('{ "model": "x" }');
+  });
+
+  it("knows what can hold secrets", () => {
+    expect(hasSecrets(claude())).toBe(false);
+    expect(hasSecrets({ ...claude(), env: { A: "1" } })).toBe(true);
+    expect(hasSecrets(structured())).toBe(true);
+    expect(hasSecrets({ ...structured(), claudeOptions: { ...none, settings: '{"model":"x"}' } })).toBe(false);
+  });
+
+  it("names everything an imported one can run or allow, without values", () => {
+    const settings = JSON.stringify({
+      hooks: {}, env: { A: "hidden" }, apiKeyHelper: "run-me", enabledPlugins: { "x@y": false },
+    });
+    const lines = importRisks({
+      ...structured(),
+      env: { TOKEN: "hidden" },
+      claudeOptions: {
+        ...none, permissionMode: "bypassPermissions", settings, mcp: { mode: "file", file: "m.json" }, chrome: true,
+        allowedTools: ["Bash"], addDirs: ["D:\\data"], extraArgs: "--dangerously-skip-permissions",
+      },
+    });
+    expect(lines).toEqual([
+      "Permission mode: bypassPermissions",
+      "Allowed without asking: Bash",
+      "Extra settings (JSON), with hooks, env, apiKeyHelper",
+      "MCP file: m.json",
+      "Claude in Chrome: on",
+      "Additional folders: D:\\data",
+      "Extra arguments: --dangerously-skip-permissions",
+      "Variables: TOKEN",
+    ]);
+    expect(importRisks({ ...structured(), env: {}, claudeOptions: { ...none, permissionMode: "plan" } })).toEqual([]);
+  });
+
+  it("is summed up by its program and model", () => {
+    expect(profileSummary(structured())).toBe("claude · opus");
+    expect(profileSummary({ ...structured(), claudeOptions: none })).toBe("claude");
+    expect(profileSummary({ ...claude(), command: null })).toBe("default shell");
   });
 });

@@ -80,6 +80,76 @@ export interface Profile {
   color: string | null;
   icon: string | null;
   env: Record<string, string>;
+  /** Claude profiles set up with fields; `command` is then the program. Null or left out: its own command. */
+  claudeOptions?: ClaudeOptions | null;
+}
+
+export interface ClaudeOptions {
+  model: string | null;
+  permissionMode: string | null;
+  appendSystemPrompt: string | null;
+  /** The text of a settings file, a JSON object. */
+  settings: string | null;
+  mcp: { mode: McpMode; file: string | null } | null;
+  chrome: boolean | null;
+  allowedTools: string[];
+  disallowedTools: string[];
+  addDirs: string[];
+  extraArgs: string | null;
+}
+
+export type McpMode = "default" | "file" | "none";
+
+/** `plugin` and `resume` are what DogEar adds itself. */
+export type ProfileField =
+  | "executable"
+  | "model"
+  | "permissionMode"
+  | "appendSystemPrompt"
+  | "settings"
+  | "mcp"
+  | "chrome"
+  | "allowedTools"
+  | "disallowedTools"
+  | "addDirs"
+  | "extraArgs"
+  | "plugin"
+  | "resume";
+
+export interface ProfileFile {
+  field: ProfileField;
+  path: string;
+  content: string;
+}
+
+export interface ProfileProblem {
+  field: ProfileField;
+  /** A sentence that starts with the name of the field. */
+  message: string;
+  /** A warning does not stop a save or a start. */
+  warning: boolean;
+}
+
+export interface ProfilePreview {
+  /** The line typed or run to start; null when there is none. */
+  start: string | null;
+  /** The same for a tab that resumes; `<session id>` stands for the ID. */
+  resume: string | null;
+  files: ProfileFile[];
+  problems: ProfileProblem[];
+}
+
+export interface ClaudeCapabilities {
+  version: string | null;
+  /** Null when not known: every option is then taken to be there. */
+  options: string[] | null;
+  permissionModes: string[];
+}
+
+export interface ProfilesImport {
+  /** With new IDs and free names; nothing is saved yet. */
+  profiles: Profile[];
+  notes: string[];
 }
 
 export type CursorShape = "block" | "bar" | "underline";
@@ -285,6 +355,15 @@ export type Unlisten = () => void;
 export interface Backend {
   appBootstrap(): Promise<Bootstrap>;
   pickFolder(): Promise<string | null>;
+  pickFile(): Promise<string | null>;
+  /** For a Claude profile, saved or not; writes nothing. */
+  profilePreview(profile: Profile): Promise<ProfilePreview>;
+  /** Of the program a profile names; empty for `claude`. */
+  claudeCapabilities(executable: string, path: string | null): Promise<ClaudeCapabilities>;
+  /** The saved profiles with these IDs; resolves with the file written, or null when cancelled. */
+  profilesExport(ids: string[], withVariables: boolean): Promise<string | null>;
+  /** Null when cancelled. Saving is a `settingsSave`. */
+  profilesImportRead(): Promise<ProfilesImport | null>;
   projectAdd(path: string): Promise<Snapshot>;
   projectRename(id: string, name: string): Promise<Snapshot>;
   projectRemove(id: string): Promise<Snapshot>;
@@ -369,6 +448,11 @@ function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unl
 export const tauriBackend: Backend = {
   appBootstrap: () => invoke("app_bootstrap"),
   pickFolder: () => invoke("pick_folder"),
+  pickFile: () => invoke("pick_file"),
+  profilePreview: (profile) => invoke("profile_preview", { profile }),
+  claudeCapabilities: (executable, path) => invoke("claude_capabilities", { executable, path }),
+  profilesExport: (ids, withVariables) => invoke("profiles_export", { ids, withVariables }),
+  profilesImportRead: () => invoke("profiles_import_read"),
   projectAdd: (path) => invoke("project_add", { path }),
   projectRename: (id, name) => invoke("project_rename", { id, name }),
   projectRemove: (id) => invoke("project_remove", { id }),

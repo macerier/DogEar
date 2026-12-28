@@ -1,5 +1,5 @@
 // The fields of the settings forms and what they stand for in the settings.
-import type { Profile, Settings } from "../contract";
+import type { ClaudeOptions, McpMode, Profile, ProfileField, Settings } from "../contract";
 
 export const DEFAULT_LAUNCH = "{command} {claude_args}";
 export const DEFAULT_RESUME = "{command} --resume {session_id} {claude_args}";
@@ -25,12 +25,43 @@ export interface ProfileDraft {
   resumeTemplate: string;
   env: EnvRow[];
   color: string | null;
+  /** How a Claude profile is set up: with the fields below, or with `command` and the templates. */
+  setup: "fields" | "command";
+  /** The fields; empty means Claude's default. Lists have one entry on a line. */
+  program: string;
+  model: string;
+  permissionMode: string;
+  appendSystemPrompt: string;
+  settings: string;
+  mcp: McpMode;
+  mcpFile: string;
+  chrome: "" | "on" | "off";
+  allowedTools: string;
+  disallowedTools: string;
+  addDirs: string;
+  extraArgs: string;
 }
+
+const NO_FIELDS = {
+  program: "",
+  model: "",
+  permissionMode: "",
+  appendSystemPrompt: "",
+  settings: "",
+  mcp: "default" as McpMode,
+  mcpFile: "",
+  chrome: "" as const,
+  allowedTools: "",
+  disallowedTools: "",
+  addDirs: "",
+  extraArgs: "",
+};
 
 export function emptyDraft(): ProfileDraft {
   return {
     name: "", command: "", claude: false,
     launchTemplate: DEFAULT_LAUNCH, resumeTemplate: DEFAULT_RESUME, env: [], color: null,
+    setup: "fields", ...NO_FIELDS,
   };
 }
 
@@ -59,8 +90,138 @@ export function draftFrom(profile: Profile): ProfileDraft {
         : profile.resumeTemplate,
     env: Object.entries(profile.env).map(([name, value]) => ({ name, value })),
     color: profile.color,
+    setup: profile.kind === "claude" && profile.claudeOptions ? "fields" : "command",
+    ...fieldsFrom(profile),
   };
 }
+
+function fieldsFrom({ command, claudeOptions: options }: Profile) {
+  if (!options) return NO_FIELDS;
+  return {
+    program: command ?? "",
+    model: options.model ?? "",
+    permissionMode: options.permissionMode ?? "",
+    appendSystemPrompt: options.appendSystemPrompt ?? "",
+    settings: options.settings ?? "",
+    mcp: options.mcp?.mode ?? "default",
+    mcpFile: options.mcp?.file ?? "",
+    chrome: options.chrome === true ? "on" as const : options.chrome === false ? "off" as const : "" as const,
+    allowedTools: options.allowedTools.join("\n"),
+    disallowedTools: options.disallowedTools.join("\n"),
+    addDirs: options.addDirs.join("\n"),
+    extraArgs: options.extraArgs ?? "",
+  };
+}
+
+const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+/** Explorer copies a path in quotes. */
+const unquoted = (path: string) => path.trim().replace(/^"(.*)"$/, "$1");
+/** Kept as typed, unless there is nothing in it. */
+const text = (typed: string) => (typed.trim() ? typed : null);
+
+function optionsFrom(draft: ProfileDraft, base: ClaudeOptions | null | undefined): ClaudeOptions {
+  const file = unquoted(draft.mcpFile) || null;
+  // A stored choice that was not touched stays as it is written.
+  const stored = base?.mcp && base.mcp.mode === draft.mcp && (base.mcp.file ?? "") === draft.mcpFile ? base.mcp : undefined;
+  return {
+    model: draft.model.trim() || null,
+    permissionMode: draft.permissionMode || null,
+    appendSystemPrompt: text(draft.appendSystemPrompt),
+    settings: text(draft.settings),
+    mcp: stored ?? (draft.mcp === "default" ? null : { mode: draft.mcp, file: draft.mcp === "file" ? file : null }),
+    chrome: draft.chrome === "" ? null : draft.chrome === "on",
+    allowedTools: lines(draft.allowedTools),
+    disallowedTools: lines(draft.disallowedTools),
+    addDirs: lines(draft.addDirs).map(unquoted),
+    extraArgs: draft.extraArgs.trim() || null,
+  };
+}
+
+/** Whether something is set among the fields under "More options". */
+export const hasMoreOptions = (draft: ProfileDraft) =>
+  [draft.settings, draft.allowedTools, draft.disallowedTools, draft.addDirs, draft.extraArgs, draft.chrome]
+    .some((value) => value.trim() !== "") || draft.mcp !== "default";
+
+/** The settings text as an object; undefined when it is not one. */
+function settingsObject(settings: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(settings.replace(/^\uFEFF/, ""));
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const MASK = "••••";
+
+/** A settings file as it may be shown: the values of its `env` block are hidden. */
+export function maskedSettings(content: string): string {
+  const object = settingsObject(content);
+  // What cannot be read cannot be searched for values.
+  if (!object) return MASK;
+  if (!("env" in object)) return content;
+  const env = object.env;
+  const hidden = env && typeof env === "object" && !Array.isArray(env)
+    ? Object.fromEntries(Object.keys(env).map((name) => [name, MASK]))
+    : MASK;
+  return JSON.stringify({ ...object, env: hidden }, null, 2);
+}
+
+/** Whether the profile holds something that can be a secret: variables, here or in its settings. */
+export function hasSecrets(profile: Profile): boolean {
+  if (Object.keys(profile.env).length) return true;
+  const settings = profile.claudeOptions?.settings;
+  if (!settings?.trim()) return false;
+  const object = settingsObject(settings);
+  return !object || "env" in object;
+}
+
+/** Keys of a settings file that run something or widen what Claude may do. */
+const RISKY_SETTINGS = [
+  "hooks", "env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper",
+  "statusLine", "subagentStatusLine", "fileSuggestion", "permissions", "enabledPlugins", "extraKnownMarketplaces",
+];
+const LOOSE_MODES = ["bypassPermissions", "auto", "acceptEdits"];
+
+function settingsRisk(settings: string): string {
+  const object = settingsObject(settings);
+  if (!object) return "Extra settings (JSON) that cannot be read";
+  // A plugin that is only switched off runs nothing.
+  const found = RISKY_SETTINGS.filter((key) =>
+    key === "enabledPlugins" ? Object.values(Object(object[key])).some(Boolean) : key in object,
+  );
+  return found.length ? `Extra settings (JSON), with ${found.join(", ")}` : "Extra settings (JSON)";
+}
+
+/** What an imported profile can run or allow beyond its program and commands; variables by name. */
+export function importRisks({ env, claudeOptions: options }: Profile): string[] {
+  const lines: (string | false | undefined)[] = [];
+  if (options) {
+    const { permissionMode: mode, settings, mcp, chrome, extraArgs, allowedTools, addDirs } = options;
+    lines.push(
+      !!mode && LOOSE_MODES.includes(mode) && `Permission mode: ${mode}`,
+      !!allowedTools.length && `Allowed without asking: ${allowedTools.join(", ")}`,
+      !!settings?.trim() && settingsRisk(settings),
+      mcp?.mode === "file" && `MCP file: ${mcp.file}`,
+      chrome === true && "Claude in Chrome: on",
+      !!addDirs.length && `Additional folders: ${addDirs.join(", ")}`,
+      !!extraArgs?.trim() && `Extra arguments: ${extraArgs}`,
+    );
+  }
+  const names = Object.keys(env);
+  lines.push(!!names.length && `Variables: ${names.join(", ")}`);
+  return lines.filter((line): line is string => !!line);
+}
+
+/** The model and the program of a profile with fields, its command otherwise. */
+export function profileSummary({ command, claudeOptions }: Profile): string {
+  if (!claudeOptions) return command ?? "default shell";
+  return [command?.trim() || "claude", claudeOptions.model].filter(Boolean).join(" · ");
+}
+
+/** The fields of the form that a problem of the backend belongs to. */
+export const MORE_FIELDS: ProfileField[] =
+  ["settings", "mcp", "chrome", "allowedTools", "disallowedTools", "addDirs", "extraArgs"];
 
 const filled = (row: EnvRow) => row.name.trim() !== "" || row.value !== "";
 
@@ -88,20 +249,29 @@ export function envError(rows: EnvRow[]): string | null {
 }
 
 /** What the form does not show comes from `base`. The backend validates. */
-export function profileFromDraft(id: string, draft: ProfileDraft, base: Pick<Profile, "icon"> = { icon: null }): Profile {
+export function profileFromDraft(
+  id: string,
+  draft: ProfileDraft,
+  base: Pick<Profile, "icon" | "claudeOptions"> = { icon: null },
+): Profile {
   // Shell is the configured shell and nothing else.
   const shell = id === SHELL_ID;
   const claude = !shell && draft.claude;
+  const fields = claude && draft.setup === "fields";
+  const own = claude && !fields;
   return {
     id,
     name: draft.name.trim(),
-    command: shell ? null : draft.command.trim() || null,
+    command: shell ? null : fields ? draft.program.trim() || "claude" : draft.command.trim() || null,
     kind: claude ? "claude" : "command",
-    launchTemplate: claude ? template(draft.launchTemplate, DEFAULT_LAUNCH) : null,
-    resumeTemplate: claude ? template(draft.resumeTemplate, ...resumeDefaults(draft.launchTemplate.trim())) : null,
+    launchTemplate: own ? template(draft.launchTemplate, DEFAULT_LAUNCH) : null,
+    resumeTemplate: own ? template(draft.resumeTemplate, ...resumeDefaults(draft.launchTemplate.trim())) : null,
     color: draft.color,
     icon: base.icon,
     env: Object.fromEntries(draft.env.filter(filled).map((row) => [row.name.trim(), row.value])),
+    ...(fields
+      ? { claudeOptions: optionsFrom(draft, base.claudeOptions) }
+      : base.claudeOptions !== undefined ? { claudeOptions: null } : {}),
   };
 }
 

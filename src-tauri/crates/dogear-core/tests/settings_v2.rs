@@ -5,9 +5,10 @@ use std::fs;
 
 use common::*;
 use dogear_core::model::{
-    Profile, ProfileKind, Settings, CLAUDE_PROFILE_ID, DEFAULT_RESUME_TEMPLATE, SHELL_PROFILE_ID,
+    ClaudeOptions, Profile, ProfileKind, Settings, CLAUDE_PROFILE_ID, DEFAULT_RESUME_TEMPLATE,
+    SHELL_PROFILE_ID,
 };
-use dogear_core::{load_settings, save_settings, LoadedSettings, SettingsError};
+use dogear_core::{load_settings, save_settings, LoadedSettings, SettingsError, SETTINGS_FILE};
 use serde_json::{json, Value};
 
 fn folder(content: &str) -> tempfile::TempDir {
@@ -246,6 +247,7 @@ fn save_normalises() {
         color: Some(" #A0b1C2 ".into()),
         icon: Some(String::new()),
         env: BTreeMap::from([(" KEY ".into(), " v ".into())]),
+        claude_options: None,
     });
     settings.version = 1;
     settings.shell = Some("  ".into());
@@ -356,4 +358,77 @@ fn the_idle_time_defaults_to_an_hour_and_stays_between_a_minute_and_a_week() {
     };
     assert_eq!(save(dir.path(), &changed).unwrap().idle_after_minutes, 1);
     assert_eq!(on_disk(&dir)["idleAfterMinutes"], 1);
+}
+
+#[test]
+fn a_profile_with_fields_keeps_claude_as_its_command_and_can_lose_them_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = with(Profile {
+        command: None,
+        kind: ProfileKind::Claude,
+        launch_template: Some("{command} -x".into()),
+        claude_options: Some(ClaudeOptions {
+            model: Some("opus".into()),
+            ..ClaudeOptions::default()
+        }),
+        ..custom("work")
+    });
+    let saved = save_settings(dir.path(), &settings, &mut None).unwrap();
+    let work = saved.profiles.last().unwrap();
+    assert_eq!(work.command.as_deref(), Some("claude"));
+    assert_eq!(
+        (&work.launch_template, &work.resume_template),
+        (&None, &None)
+    );
+    assert_eq!(
+        on_disk(&dir)["profiles"][2]["claudeOptions"]["model"],
+        "opus"
+    );
+    // The others are written as before, without the key.
+    assert!(on_disk(&dir)["profiles"][1].get("claudeOptions").is_none());
+    assert_eq!(load_settings(dir.path()).settings, saved);
+
+    settings = saved;
+    settings.profiles.last_mut().unwrap().claude_options = None;
+    let mut seen = load_settings(dir.path()).content;
+    save_settings(dir.path(), &settings, &mut seen).unwrap();
+    assert!(on_disk(&dir)["profiles"][2].get("claudeOptions").is_none());
+}
+
+/// As any other value of a wrong type: the file is reported and left alone.
+#[test]
+fn fields_that_cannot_be_read_leave_the_file_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = r#"{"version":3,"profiles":[{"id":"w","name":"W","claudeOptions":7}]}"#;
+    std::fs::write(dir.path().join(SETTINGS_FILE), text).unwrap();
+    let loaded = load_settings(dir.path());
+    assert_eq!(loaded.notices[0].code, "settings_invalid");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap(),
+        text
+    );
+}
+
+#[test]
+fn an_unknown_option_is_noticed_and_stays_in_the_file() {
+    let (dir, loaded) = load(
+        r#"{"version":3,"profiles":[{"id":"shell","name":"Shell"},{"id":"w","name":"Work",
+        "kind":"claude","command":"claude",
+        "claudeOptions":{"disalowedTools":["Bash"],"mcp":{"mode":"none","fiel":"x"}}}]}"#,
+    );
+    let notice = loaded
+        .notices
+        .iter()
+        .find(|n| n.code == "settings_unknown_option")
+        .unwrap();
+    assert_eq!(notice.detail, "\"Work\": disalowedTools, mcp.fiel");
+    assert!(loaded.understood());
+    let mut settings = loaded.settings.clone();
+    settings.font_size += 1.0;
+    save(dir.path(), &settings).unwrap();
+    let text = fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    let options = &written["profiles"][1]["claudeOptions"];
+    assert_eq!(options["disalowedTools"], json!(["Bash"]));
+    assert_eq!(options["mcp"]["fiel"], "x");
 }

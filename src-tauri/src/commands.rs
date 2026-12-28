@@ -3,13 +3,15 @@
 //! Synchronous commands run on the UI thread, in the order they were sent. Only a few that
 //! never block and depend on that order are synchronous; everything else is `async`.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dogear_claude::record;
+use dogear_claude::version::Asked;
 use dogear_core::model::{ColorScheme, GroupPatch, Panels, Seen, Settings, Tab};
 use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
-use dogear_pty::{StartRequest, TabBusy};
+use dogear_pty::{shell, StartRequest, TabBusy};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -18,9 +20,9 @@ use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 use crate::appearance::ImportPreview;
-use crate::claude::TabNotice;
+use crate::claude::{Arguments, Plugin, TabNotice};
 use crate::claude_commands::Causes;
-use crate::sessions;
+use crate::sessions::{self, Composing};
 use crate::state::{self, lock, Shared};
 use crate::tracker::{Start, TabStatus};
 use crate::{close, links, window};
@@ -319,17 +321,32 @@ pub async fn pty_start(
             Some(false) => return Err(format!("working folder does not exist: {}", tab.cwd)),
             None => return Err(format!("the folder is not responding: {}", tab.cwd)),
         }
-        let settings = app.settings();
+        let (settings, understood) = app.settings_in_use();
         let id = tab_id.to_string();
         // What the hook recorded wins over the stored state.
         let record = record::read(&app.state_dir, &id);
-        let ours = sessions::claude_program(&settings, &tab.profile_id)
-            .map(|(command, env)| {
-                let env = app.ptys.environment(&env);
+        let fields = sessions::fields_of(&settings, &tab.profile_id);
+        let program = sessions::claude_program(&settings, &tab.profile_id)
+            .filter(|_| understood)
+            .map(|(command, env)| (command, app.ptys.environment(&env)));
+        // A profile with fields gets its line built below, once it is known
+        // what it starts.
+        let mut plugin = Plugin::default();
+        let ours = match (&fields, &program) {
+            (Some(_), Some((command, env))) => {
+                plugin = app.claude.plugin(Asked::Program(command), env);
+                Arguments {
+                    files_failed: plugin.files_failed,
+                    outdated: plugin.outdated,
+                    ..Arguments::default()
+                }
+            }
+            (None, Some((command, env))) => {
                 app.claude
-                    .arguments(&command, settings.shell.as_deref(), &env)
-            })
-            .unwrap_or_default();
+                    .arguments(command, settings.shell.as_deref(), env)
+            }
+            _ => Arguments::default(),
+        };
         let mut plan = sessions::plan(
             &app.claude.dir,
             &settings,
@@ -347,6 +364,51 @@ pub async fn pty_start(
             // The record would bring the session back at the next start. One that
             // stays is met by the same rule.
             let _ = record::remove(&app.state_dir, &id);
+        }
+        let cwd = plan
+            .ran_in
+            .clone()
+            .filter(|dir| app.folders.check(dir, FOLDER_TIMEOUT) == Some(true))
+            .unwrap_or_else(|| tab.cwd.clone());
+        // Defaults in place of the file would start Claude without what the
+        // profile there says.
+        let mut refused = match understood {
+            true => None,
+            false => plan.without_claude().map(String::from),
+        };
+        if let (Some(fields), Some((command, env)), true) =
+            (fields, &program, plan.launch.command.is_some())
+        {
+            let path = env
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                .map(|(_, value)| value.as_os_str())
+                .unwrap_or_default();
+            // Without a shell the start fails and says why.
+            if let Some(shell) = shell::resolve(settings.shell.as_deref(), path) {
+                let capabilities = app.claude.capabilities(Asked::Program(command), env);
+                let session = plan.session.as_ref().and_then(|s| s.id.as_deref());
+                let line = sessions::prepare(&Composing {
+                    fields,
+                    state_dir: &app.state_dir,
+                    plugin_dir: plugin.dir.as_deref(),
+                    resume_id: session.filter(|_| plan.launch.resumed),
+                    capabilities: capabilities.as_ref(),
+                    shell: &shell,
+                    env,
+                    cwd: Path::new(&cwd),
+                });
+                match line {
+                    Ok(line) => plan.launch.command = Some(line),
+                    // Never started without what the profile says.
+                    Err(why) => {
+                        refused = Some(why);
+                        plan.launch.command = None;
+                        plan.launch.resumed = false;
+                        plan.launch.notice = None;
+                    }
+                }
+            }
         }
         let start = Start {
             resumed: plan.launch.resumed,
@@ -374,11 +436,7 @@ pub async fn pty_start(
             generation,
             cols,
             rows,
-            cwd: plan
-                .ran_in
-                .filter(|dir| app.folders.check(dir, FOLDER_TIMEOUT) == Some(true))
-                .unwrap_or(tab.cwd)
-                .into(),
+            cwd: cwd.into(),
             shell: settings.shell.clone(),
             command: plan.launch.command.clone(),
             env: plan.env,
@@ -423,6 +481,14 @@ pub async fn pty_start(
             let notice = TabNotice {
                 code: notice.code(),
                 detail: String::new(),
+                tab_id: id.clone(),
+            };
+            let _ = handle.emit("notice", notice);
+        }
+        if let Some(why) = refused {
+            let notice = TabNotice {
+                code: "claude_not_started",
+                detail: why,
                 tab_id: id.clone(),
             };
             let _ = handle.emit("notice", notice);

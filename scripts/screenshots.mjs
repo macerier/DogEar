@@ -36,9 +36,29 @@ function paint() {
   };
 }
 
+const HELP = [
+  "--model <model>",
+  '--permission-mode <mode>  (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")',
+  "--add-dir <directories...>",
+  "--allowedTools, --allowed-tools <tools...>",
+  "--disallowedTools, --disallowed-tools <tools...>",
+  "--mcp-config <configs...>",
+  "--strict-mcp-config",
+  "--settings <file-or-json>",
+  "--chrome",
+  "--no-chrome",
+  "--plugin-dir <path>",
+];
+
 /** Reports its session through the application's plugin, as Claude Code does, and prints one screen. */
 function claude(args) {
   if (args.includes("--version")) return console.log("2.1.358 (Claude Code)");
+  // What the application asks before it starts a profile set up with fields.
+  if (args.includes("--help")) return console.log(["Usage: claude [options]", "", "Options:", ...HELP.map((line) => `  ${line}`)].join("\n"));
+  if (args.join() === "--append-system-prompt-file") {
+    console.error("error: option '--append-system-prompt-file <file>' argument missing");
+    process.exit(1);
+  }
   const id = randomUUID();
   const input = JSON.stringify({ session_id: id, transcript_path: `${id}.jsonl`, cwd: process.cwd(), hook_event_name: "SessionStart", source: "startup" });
   args.forEach((arg, i) => {
@@ -130,14 +150,21 @@ async function shoot() {
   }
   const profile = (id, name, command, color) => ({ id, name, kind: "claude", command, color });
   const settings = {
-    version: 2,
+    version: 3,
     shell: "cmd",
     // xterm's DOM renderer: the WebGL one draws at the wrong size under an emulated scale factor.
     webglLimit: 0,
     profiles: [
       { id: "shell", name: "Shell" },
       profile("claude", "Claude", "claude", "#e8925a"),
-      profile("review", "Claude (review)", "claude --model opus", "#b490ea"),
+      {
+        ...profile("review", "Claude (review)", "claude", "#b490ea"),
+        claudeOptions: {
+          model: "opus",
+          permissionMode: "plan",
+          appendSystemPrompt: "Review the changes. Report problems, do not fix them.",
+        },
+      },
       profile("mine", "My launcher", "my-claude", "#4cc3c7"),
     ],
   };
@@ -251,10 +278,15 @@ async function shoot() {
     await app.evaluate(one, "document.activeElement?.blur()");
     await capture("screenshot-sessions.png");
 
-    await viewport(1000, 685);
+    // The preview as most would see it: for the automatic shell, which is PowerShell.
+    await app.evaluate(one, "__dogear.saveSettings({ ...__ui().settings, shell: null })");
+    await viewport(1000, 1000);
     await app.evaluate(one, "__dogear.openSettings()");
     await click(one, "Edit Claude (review)");
-    await sleep(300);
+    await until("the preview", () => app.evaluate(one, `[...document.querySelectorAll(".preview pre")].some((pre) => pre.textContent.includes("--resume"))`));
+    // As tall as the profiles need, so that the picture does not end inside a control.
+    const height = await app.evaluate(one, `Math.ceil(document.querySelector('[aria-labelledby="profiles-title"]').getBoundingClientRect().bottom) + 16`);
+    await viewport(1000, height);
     await app.evaluate(one, `(document.activeElement?.blur(), document.querySelector("dialog.settings .body").scrollTop = 0)`);
     await capture("screenshot-profiles.png");
     await app.evaluate(one, "__dogear.closeSettings()");

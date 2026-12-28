@@ -463,6 +463,7 @@ describe("notice texts", () => {
       ...["state_repaired", "state_save_failed", "state_saving_disabled"],
       ...["settings_invalid", "settings_unreadable", "settings_create_failed"],
       ...["settings_newer_version", "settings_migrate_failed", "settings_invalid_kept"],
+      "settings_unknown_option",
     ];
     for (const code of codes) {
       expect(describeNotice(code, "d").message).not.toContain("reported a problem");

@@ -4,6 +4,7 @@ import type {
   Backend,
   Bootstrap,
   BusyTab,
+  ClaudeCapabilities,
   CloseRequested,
   DeletePlan,
   ColorScheme,
@@ -17,6 +18,9 @@ import type {
   NoticeCleared,
   PastSession,
   Panels,
+  Profile,
+  ProfilePreview,
+  ProfilesImport,
   Project,
   PtyExit,
   PtyRef,
@@ -200,6 +204,13 @@ export class FakeBackend implements Backend {
   acks: { tabId: string; generation: number; bytes: number }[] = [];
   busy: Record<string, string[]> = {};
   picked: string | null = "C:\\work\\picked";
+  pickedFile: string | null = "C:\\work\\picked.json";
+  preview: ProfilePreview = { start: "claude", resume: "claude --resume <session id>", files: [], problems: [] };
+  capabilities: ClaudeCapabilities = { version: null, options: null, permissionModes: [] };
+  /** Where an export goes; null as when the dialog is cancelled. */
+  exportPath: string | null = "C:\\work\\profiles.json";
+  /** What an import would read. */
+  importFile: ProfilesImport | null = null;
   hook: HookStatus = {
     state: "missing",
     settingsPath: "C:\\Users\\you\\.claude\\settings.json",
@@ -282,6 +293,26 @@ export class FakeBackend implements Backend {
   async pickFolder() {
     this.call("pickFolder");
     return this.picked;
+  }
+  async pickFile() {
+    this.call("pickFile");
+    return this.pickedFile;
+  }
+  async profilePreview(profile: Profile) {
+    this.call("profilePreview", profile);
+    return structuredClone(this.preview);
+  }
+  async claudeCapabilities(executable: string, path: string | null) {
+    this.call("claudeCapabilities", executable, path);
+    return structuredClone(this.capabilities);
+  }
+  async profilesExport(ids: string[], withVariables: boolean) {
+    this.call("profilesExport", ids, withVariables);
+    return this.exportPath;
+  }
+  async profilesImportRead() {
+    this.call("profilesImportRead");
+    return structuredClone(this.importFile);
   }
   projectAdd(path: string) {
     return this.mutate("projectAdd", [path], (s) => {

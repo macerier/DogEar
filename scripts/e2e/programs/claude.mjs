@@ -3,7 +3,10 @@
 // and resumes a session by id.
 //
 //   node claude.mjs [--resume <id>] [--model <name>] [--plugin-dir <dir>]... [-p <prompt> [--as-cli]]
-//   node claude.mjs --version
+//   node claude.mjs --version | --help
+//
+// It takes the options a profile can give, and logs what the files among them hold.
+// FAKE_CLAUDE_WITHOUT names an option that its --help leaves out.
 //
 // FAKE_CLAUDE_VERSION sets the version it says it has. Below 2.1.139 it is an old one, which
 // does not know --plugin-dir and exits.
@@ -33,6 +36,30 @@ const version = process.env.FAKE_CLAUDE_VERSION || "2.1.358";
 if (process.argv.includes("--version")) {
   console.log(`${version} (Claude Code)`);
   process.exit(0);
+}
+const HELP = [
+  "--add-dir <directories...>",
+  "--allowedTools, --allowed-tools <tools...>",
+  "--chrome",
+  "--disallowedTools, --disallowed-tools <tools...>",
+  "--mcp-config <configs...>",
+  "--model <model>",
+  "--no-chrome",
+  '--permission-mode <mode>                  (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")',
+  "--plugin-dir <path>",
+  "-r, --resume [value]",
+  "--settings <file-or-json>",
+  "--strict-mcp-config",
+];
+if (process.argv.includes("--help")) {
+  const without = process.env.FAKE_CLAUDE_WITHOUT;
+  const listed = HELP.filter((line) => !without || !line.split(" ").includes(without));
+  console.log(["Usage: claude [options]", "", "Options:", ...listed.map((line) => `  ${line}`)].join("\n"));
+  process.exit(0);
+}
+if (process.argv.length === 3 && process.argv[2] === "--append-system-prompt-file") {
+  console.error("error: option '--append-system-prompt-file <file>' argument missing");
+  process.exit(1);
 }
 const numbers = version.split(".").map(Number);
 const old = [2, 1, 139].reduce((order, min, i) => order || Math.sign(numbers[i] - min), 0) < 0;
@@ -115,8 +142,20 @@ const entry = (type, content, more = {}) => ({
 
 const rename = (title) => append({ type: "custom-title", customTitle: title });
 
+/** What the files named on the command line hold, by option. */
+function filesGiven() {
+  const found = {};
+  for (const [i, arg] of given.entries()) {
+    const [name, joined] = arg.split(/=(.*)/s);
+    if (!["--append-system-prompt-file", "--settings", "--mcp-config"].includes(name)) continue;
+    const path = joined ?? given[i + 1];
+    found[name] = { path, content: existsSync(path) ? readFileSync(path, "utf8") : null };
+  }
+  return found;
+}
+
 function start(source) {
-  const line = { tab: process.env.DOGEAR_TAB_ID, id, source, args: given, plugins, cwd };
+  const line = { tab: process.env.DOGEAR_TAB_ID, id, source, args: given, plugins, cwd, files: filesGiven() };
   appendFileSync(join(claudeDir, "stand-in.log"), `${JSON.stringify(line)}\n`);
   runHooks("SessionStart", { source });
   console.log(`session ${id} ${source === "resume" ? "resumed" : "started"}`);

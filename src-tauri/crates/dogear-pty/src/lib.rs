@@ -1,5 +1,6 @@
 //! Pseudo-terminal sessions. No Tauri dependency.
 
+pub mod args;
 pub mod env;
 pub mod flow;
 pub mod job;

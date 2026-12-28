@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { AppController } from "../lib/state/controller";
   import { exactDate } from "../lib/state/pastSessions";
+  import { importRisks } from "../lib/state/profileForm";
   import { kindOf } from "../lib/state/sessions";
+  import type { Profile } from "../lib/contract";
 
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
@@ -16,7 +18,12 @@
     paste: { title: "Paste multiple lines?", confirm: "Paste" },
     deleteProfile: { title: "Delete this profile?", confirm: "Delete profile" },
     deleteSessions: { title: "Delete this session?", confirm: "Delete session" },
+    exportProfiles: { title: "Export variables too?", confirm: "Leave them out" },
+    importProfiles: { title: "Import these profiles?", confirm: "Import" },
   };
+
+  const importing = $derived(dialog?.type === "importProfiles" ? dialog.profiles : []);
+  const added = $derived(`Add ${importing.length} ${importing.length === 1 ? "profile" : "profiles"}`);
 
   const plans = $derived(dialog?.type === "deleteSessions" ? dialog.plans : []);
   const going = $derived(plans.filter((p) => !p.blocked));
@@ -36,6 +43,11 @@
     element.showModal();
     element.querySelector<HTMLButtonElement>("[data-default]")?.focus();
   }
+
+  /** What an imported profile would run, where the program alone does not say it. */
+  const templates = (profile: Profile) =>
+    [profile.launchTemplate && `Start: ${profile.launchTemplate}`, profile.resumeTemplate && `Resume: ${profile.resumeTemplate}`]
+      .filter((line): line is string => !!line);
 
   // The quick way to accept a paste; a reflex Enter after Ctrl+V cannot produce it.
   function onKeydown(event: KeyboardEvent) {
@@ -62,7 +74,9 @@
           ? "Close this session?"
           : dialog.type === "deleteSessions"
             ? deleting.title
-            : texts[dialog.type].title}
+            : dialog.type === "importProfiles" && !importing.length
+              ? "Nothing to import"
+              : texts[dialog.type].title}
       </h1>
       {#if dialog.type === "closeSessions"}
         {const busy = $derived(dialog.items.filter((i) => kindOf(i.indicator) !== "rests").length)}
@@ -121,6 +135,37 @@
             {/each}
           </ul>
         {/if}
+      {:else if dialog.type === "exportProfiles"}
+        <p>
+          {dialog.names.length === 1 ? "This profile has" : "These profiles have"} variables, in the form or in
+          the <code>env</code> block of the extra settings. They can be secrets, such as keys.
+        </p>
+        <p>Commands, templates, extra arguments and the added prompt are exported as they are.</p>
+        <ul>
+          {#each dialog.names as name}<li><strong>{name}</strong></li>{/each}
+        </ul>
+      {:else if dialog.type === "importProfiles"}
+        {#if importing.length}
+          <p>They are added at the end of the list. Nothing is replaced.</p>
+          <p class="warning">A profile can run programs on your computer. Import only from someone you trust.</p>
+          <!-- The keyboard can scroll it. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <ul class="doomed" tabindex="0" aria-label="Profiles to add">
+            {#each importing as profile (profile.id)}
+              <li>
+                <strong>{profile.name}</strong>
+                <span class="dim">{profile.command ?? "default shell"}</span>
+                {#each templates(profile) as line}<small>{line}</small>{/each}
+                {#each importRisks(profile) as line}<small>{line}</small>{/each}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if dialog.notes.length}
+          <ul aria-label="Notes">
+            {#each dialog.notes as note}<li>{note}</li>{/each}
+          </ul>
+        {/if}
       {:else if dialog.type === "paste"}
         <p>
           {dialog.lines === 1 ? "1 line, ending with Enter" : `${dialog.lines} lines`}. The shell may run
@@ -163,19 +208,29 @@
       {/if}
       <footer>
         <!-- Enter cancels: nothing is killed or run by a reflex. -->
-        <button data-default onclick={() => app.cancelDialog()}
-          >{dialog.type === "deleteSessions" && !going.length ? "Close" : "Cancel"}</button
+        {const nothing = $derived(
+          (dialog.type === "deleteSessions" && !going.length) || (dialog.type === "importProfiles" && !importing.length),
+        )}
+        <!-- An export without the variables harms nothing, so that one has the focus. -->
+        <button data-default={dialog.type === "exportProfiles" ? undefined : ""} onclick={() => app.cancelDialog()}
+          >{nothing ? "Close" : "Cancel"}</button
         >
-        {#if dialog.type !== "deleteSessions" || going.length}
+        {#if dialog.type === "exportProfiles"}
+          <button onclick={() => void app.confirmDialog(true)}>Include them</button>
+        {/if}
+        {#if !nothing}
         <button
           class="primary"
+          data-default={dialog.type === "exportProfiles" ? "" : undefined}
           aria-keyshortcuts={dialog.type === "paste" ? "Alt+P" : undefined}
           onclick={() => void app.confirmDialog()}
           >{dialog.type === "closeSessions"
             ? `Close ${dialog.items.length} ${dialog.items.length === 1 ? "session" : "sessions"}`
             : dialog.type === "deleteSessions"
               ? deleting.confirm
-              : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
+              : dialog.type === "importProfiles"
+                ? added
+                : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
         >
         {/if}
       </footer>

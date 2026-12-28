@@ -199,7 +199,109 @@ async function f6(dir) {
   await app.quit(one);
 }
 
+/** Types into a multi-line field of the profile form. */
+const write = (one, label, value) =>
+  app.evaluate(
+    one,
+    `(() => {
+      const area = [...document.querySelectorAll("form label")]
+        .find((l) => l.querySelector("span")?.textContent === ${JSON.stringify(label)}).querySelector("textarea");
+      area.value = ${JSON.stringify(value)};
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`,
+  );
+
+const previewText = (one) => app.evaluate(one, `document.querySelector('[aria-label="Preview"]')?.textContent ?? ""`);
+const startLine = (one) => app.evaluate(one, `document.querySelector('[aria-label="Start command"]')?.textContent ?? ""`);
+
+async function profileWithFields(dir) {
+  const folder = claudeSetup(dir);
+  let one = await startWith(folder);
+  await click(one, "Settings");
+  await click(one, "+ Add profile");
+  await fill(one, "Name", "Lead");
+  await app.evaluate(
+    one,
+    `[...document.querySelectorAll("form label")].find((l) => l.textContent.includes("This starts Claude Code")).querySelector("input").click()`,
+  );
+  // The paragraphs of the form keep their indentation in the settings view.
+  const setUp = (which) =>
+    app.evaluate(
+      one,
+      `[...document.querySelectorAll("form label")].find((l) => l.textContent.trim() === "${which}").querySelector("input").click()`,
+    );
+  await setUp("Use my own command");
+  const margins = await app.evaluate(
+    one,
+    `[...document.querySelectorAll("form details p.indent")].map((p) => getComputedStyle(p).marginLeft).join()`,
+  );
+  check(margins === "128px,128px", `the help under Advanced is indented by ${margins}`);
+  await setUp("Set it up here");
+  await fill(one, "Model", "haiku");
+  await write(one, "Added to the system prompt", "Answer briefly.\nIn \"plain\" words.");
+  await write(one, "Extra settings (JSON)", '{ "env": { "INSIDE": "not-to-be-seen" } }');
+  await click(one, "+ Add variable");
+  await app.evaluate(
+    one,
+    `(() => {
+      for (const [label, value] of [["Name of variable 1", "OUTSIDE"], ["Value of variable 1", "kept-hidden"]]) {
+        const input = document.querySelector('[aria-label="' + label + '"]');
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    })()`,
+  );
+  await until("the command in the preview", async () => (await startLine(one)).includes("--model"));
+  const shown = await previewText(one);
+  check(shown.includes("OUTSIDE=••••") && !shown.includes("kept-hidden") && !shown.includes("not-to-be-seen"), shown);
+  await click(one, "Show values");
+  const all = await previewText(one);
+  check(all.includes("kept-hidden") && all.includes("not-to-be-seen"), all);
+  await click(one, "Save profile");
+  await until("the profile to be saved", () => settingsFile(folder.state).profiles.length === 3);
+  const saved = settingsFile(folder.state).profiles[2];
+  check(saved.command === "claude" && saved.kind === "claude", JSON.stringify(saved));
+  check(saved.claudeOptions.model === "haiku", "the model was not saved");
+  check(saved.claudeOptions.appendSystemPrompt === 'Answer briefly.\nIn "plain" words.', "the prompt changed");
+
+  await quit(one);
+  one = await startWith(folder);
+  await click(one, "Settings");
+  await click(one, "Edit Lead");
+  await until("the preview again", async () => (await startLine(one)).includes("--model"));
+  check(!(await previewText(one)).includes("kept-hidden"), "the values stayed shown");
+  await click(one, "Save profile");
+  await until("the form to close", () => app.evaluate(one, `!document.querySelector('form[aria-label="Profile Lead"]')`));
+  check(JSON.stringify(settingsFile(folder.state).profiles[2]) === JSON.stringify(saved), "an untouched profile changed");
+
+  // The dialogs of Windows are not driven; what they would answer is put in their place.
+  await app.evaluate(
+    one,
+    `void Object.assign(__dogear.backend, {
+      profilesExport: async (...args) => ((window.__exported = args), "C:\\\\elsewhere.json"),
+      profilesImportRead: async () => ({
+        profiles: [{ id: "brought", name: "Review", command: "claude", kind: "claude", launchTemplate: null,
+          resumeTemplate: null, color: null, icon: null, env: {} }],
+        notes: ["A note from the file."],
+      }),
+    })`,
+  );
+  await click(one, "Export Lead");
+  await click(one, "Leave them out");
+  const exported = await until("the export", () => app.evaluate(one, "window.__exported"));
+  check(exported[0].join() === saved.id && exported[1] === false, JSON.stringify(exported));
+  await click(one, "Import…");
+  await until("the list to add", () =>
+    app.evaluate(one, `[...document.querySelectorAll("dialog")].some((d) => d.textContent.includes("A note from the file."))`),
+  );
+  check(settingsFile(folder.state).profiles.length === 3, "saved before it was confirmed");
+  await click(one, "Add 1 profile");
+  await until("the imported profile", () => settingsFile(folder.state).profiles[3]?.name === "Review");
+  await quit(one);
+}
+
 export default [
+  ["a profile set up with fields is previewed, saved, exported and joined by an imported one", profileWithFields],
   ["an edited profile is used at restart; order and colour persist", editedProfile],
   ["a deleted profile in use comes back as Shell", deletedProfile],
   ["shell and scrollback set in Settings take effect", shellAndScrollback],

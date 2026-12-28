@@ -7,9 +7,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use dogear_claude::capabilities::Capabilities;
 use dogear_claude::hook_config::{self, HookPaths, HookState, HookStatus, EXE_NAME};
 use dogear_claude::transcripts::SessionCache;
-use dogear_claude::version::{Version, VersionCheck, MINIMUM};
+use dogear_claude::version::{Asked, Version, VersionCheck, MINIMUM};
 use dogear_core::path_key;
 use dogear_pty::env::{self, Sources, TabEnv};
 use dogear_pty::shell;
@@ -45,6 +46,14 @@ pub struct Arguments {
     /// The application's own files could not be written.
     pub files_failed: bool,
     /// The version found, when it is too old.
+    pub outdated: Option<Version>,
+}
+
+/// DogEar's plugin for one start, or why there is none.
+#[derive(Debug, Default)]
+pub struct Plugin {
+    pub dir: Option<PathBuf>,
+    pub files_failed: bool,
     pub outdated: Option<Version>,
 }
 
@@ -132,6 +141,40 @@ impl Claude {
             .get(env, None, &self.hook.state_dir, Duration::ZERO);
     }
 
+    pub fn version(&self, asked: Asked, env: &[(OsString, OsString)]) -> Option<Version> {
+        self.version
+            .get(env, asked, &self.hook.state_dir, VERSION_WAIT)
+    }
+
+    /// What the installed Claude Code knows, where that can be found out.
+    pub fn capabilities(&self, asked: Asked, env: &[(OsString, OsString)]) -> Option<Capabilities> {
+        self.version
+            .capabilities(env, asked, &self.hook.state_dir, VERSION_WAIT)
+    }
+
+    /// The plugin a tab about to start the Claude `asked` for in `env` gets.
+    pub fn plugin(&self, asked: Asked, env: &[(OsString, OsString)]) -> Plugin {
+        let version = self.version(asked, env);
+        let outdated = version.filter(|version| *version < MINIMUM);
+        if outdated.is_some() {
+            return Plugin {
+                outdated,
+                ..Plugin::default()
+            };
+        }
+        let dir = self.hook.plugin_dir_for(version);
+        if dir.to_str().is_none() || !self.write_files() {
+            return Plugin {
+                files_failed: true,
+                ..Plugin::default()
+            };
+        }
+        Plugin {
+            dir: Some(dir),
+            ..Plugin::default()
+        }
+    }
+
     /// For a tab about to start the Claude of `command` in `env` with the
     /// configured shell.
     pub fn arguments(
@@ -140,20 +183,11 @@ impl Claude {
         shell: Option<&str>,
         env: &[(OsString, OsString)],
     ) -> Arguments {
-        let version = self
-            .version
-            .get(env, Some(command), &self.hook.state_dir, VERSION_WAIT);
-        let outdated = version.filter(|version| *version < MINIMUM);
-        if outdated.is_some() {
+        let plugin = self.plugin(Asked::Command(command), env);
+        let Some(dir) = plugin.dir.as_deref().and_then(Path::to_str) else {
             return Arguments {
-                outdated,
-                ..Arguments::default()
-            };
-        }
-        let dir = self.hook.plugin_dir_for(version);
-        let Some(dir) = dir.to_str().filter(|_| self.write_files()) else {
-            return Arguments {
-                files_failed: true,
+                outdated: plugin.outdated,
+                files_failed: plugin.files_failed,
                 ..Arguments::default()
             };
         };

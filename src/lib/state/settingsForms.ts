@@ -203,6 +203,21 @@ export class SettingsForms {
     return true;
   }
 
+  /** An export or an import; why it failed is shown under the list. */
+  async attempt(action: () => Promise<unknown>): Promise<void> {
+    this.patch({ listError: "" });
+    try {
+      await action();
+    } catch (error) {
+      this.patch({ listError: String(error) });
+    }
+  }
+
+  /** At the end of the list. */
+  add(profiles: Profile[]): Promise<boolean> {
+    return this.list([...this.settings().profiles, ...profiles]);
+  }
+
   private async list(profiles: Profile[]): Promise<boolean> {
     this.patch({ listError: "" });
     const error = await this.store({ ...this.settings(), profiles });

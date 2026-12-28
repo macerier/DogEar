@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { customTemplates, type ProfileDraft } from "../lib/state/profileForm";
+  import type { ClaudeCapabilities, Profile, ProfilePreview } from "../lib/contract";
+  import { customTemplates, profileFromDraft, type ProfileDraft } from "../lib/state/profileForm";
+  import ClaudeFields from "./ClaudeFields.svelte";
+  import Preview from "./ProfilePreview.svelte";
 
   // The fields only; what is typed is kept and saved by the caller.
   let {
+    id,
+    stored,
+    tools,
     values,
     base,
     shell,
+    shellChoice,
     label,
     error,
     busy,
@@ -13,11 +20,23 @@
     save,
     cancel,
   }: {
+    /** Empty for a new profile. */
+    id: string;
+    /** The profile as saved. */
+    stored: Profile | undefined;
+    tools: {
+      preview: (profile: Profile) => Promise<ProfilePreview>;
+      capabilities: (program: string, path: string | null) => Promise<ClaudeCapabilities>;
+      pickFile: () => Promise<string | null>;
+      pickFolder: () => Promise<string | null>;
+    };
     values: ProfileDraft;
     /** The values the form opened with. */
     base: ProfileDraft;
     /** The Shell profile has no command. */
     shell: boolean;
+    /** The shell of the saved settings, which the preview is made for. */
+    shellChoice: string | null;
     label: string;
     error: string;
     busy: boolean;
@@ -55,6 +74,69 @@
   // svelte-ignore state_referenced_locally
   const advanced = customTemplates(base) || customTemplates(values);
 
+  const DEBOUNCE_MS = 300;
+  const fields = $derived(!shell && values.claude && values.setup === "fields");
+  /** What the preview is asked for; a string, so that only a change asks again. */
+  const asked = $derived(fields ? JSON.stringify(profileFromDraft(id || "new", values, stored)) : "");
+  const program = $derived(fields ? values.program.trim() || "claude" : "");
+  /** The `PATH` the profile sets, where its program is looked for. */
+  const searchPath = $derived(
+    fields ? (values.env.find((row) => row.name.trim().toUpperCase() === "PATH")?.value ?? null) : null,
+  );
+  // Derived, so that other changes to the settings do not ask again.
+  const configured = $derived(shellChoice);
+  let preview = $state.raw<ProfilePreview | null>(null);
+  let failed = $state("");
+  let capabilities = $state.raw<ClaudeCapabilities | null>(null);
+  // An answer for an older draft is ignored: the teardown runs before the next question.
+  $effect(() => {
+    const text = asked;
+    void configured;
+    if (!text) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      tools.preview(JSON.parse(text)).then(
+        (answer) => {
+          if (current) [preview, failed] = [answer, ""];
+        },
+        (error) => {
+          if (current) [preview, failed] = [null, String(error)];
+        },
+      );
+    }, DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  });
+  $effect(() => {
+    const of = program;
+    const path = searchPath;
+    if (!of) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      tools.capabilities(of, path).then(
+        (answer) => {
+          if (current) capabilities = answer;
+        },
+        // Not known: every option is then taken to be there.
+        () => {
+          if (current) capabilities = null;
+        },
+      );
+    }, DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  });
+
+  /** A command already typed is not hidden behind the fields. */
+  function setClaude(claude: boolean) {
+    const typed = values.command.trim();
+    set(claude && typed && typed !== "claude" && values.setup === "fields" ? { claude, setup: "command" } : { claude });
+  }
+
   let addVariable = $state<HTMLButtonElement>();
 
   function submit(event: SubmitEvent) {
@@ -91,15 +173,39 @@
   {#if shell}
     <p class="dim indent">Runs the default shell with no command.</p>
   {:else}
-    <label class="field">
-      <span>Command</span>
-      <input value={values.command} oninput={(e) => set({ command: e.currentTarget.value })} spellcheck="false" autocomplete="off" />
-    </label>
     <label class="check indent">
-      <input type="checkbox" checked={values.claude} onchange={(e) => set({ claude: e.currentTarget.checked })} />
+      <input type="checkbox" checked={values.claude} onchange={(e) => setClaude(e.currentTarget.checked)} />
       This starts Claude Code
     </label>
     {#if values.claude}
+      <div class="setup indent" role="radiogroup" aria-label="How it is set up">
+        <label>
+          <input type="radio" name="profile-setup" checked={values.setup === "fields"} onchange={() => set({ setup: "fields" })} />
+          Set it up here
+        </label>
+        <label>
+          <input type="radio" name="profile-setup" checked={values.setup === "command"} onchange={() => set({ setup: "command" })} />
+          Use my own command
+        </label>
+      </div>
+    {/if}
+    {#if fields}
+      <ClaudeFields
+        {values}
+        {base}
+        {capabilities}
+        problems={preview?.problems ?? []}
+        change={set}
+        pickFile={tools.pickFile}
+        pickFolder={tools.pickFolder}
+      />
+    {:else}
+      <label class="field">
+        <span>Command</span>
+        <input value={values.command} oninput={(e) => set({ command: e.currentTarget.value })} spellcheck="false" autocomplete="off" />
+      </label>
+    {/if}
+    {#if values.claude && !fields}
       <details open={advanced}>
         <summary>Advanced</summary>
         <label class="field">
@@ -150,6 +256,7 @@
       <button type="button" bind:this={addVariable} onclick={addRow}>
         + Add variable
       </button>
+      {#if values.env.length}<p class="dim kept">Kept unencrypted in DogEar's settings file.</p>{/if}
     </div>
   </fieldset>
 
@@ -165,6 +272,8 @@
       <span class="dim" aria-hidden="true">{colorName}</span>
     </div>
   </fieldset>
+
+  {#if fields}<Preview {preview} {failed} env={values.env} />{/if}
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="actions">
@@ -182,24 +291,89 @@
     border: 1px solid var(--line);
     border-radius: 5px;
   }
-  .field {
+  form :global(.field) {
     display: flex;
     align-items: center;
     gap: 8px;
     margin-bottom: 8px;
   }
-  .field span,
+  form :global(.field.tall) {
+    align-items: flex-start;
+  }
+  form :global(.field > span),
   legend {
     flex: none;
     width: 120px;
     color: var(--dim);
   }
-  summary {
+  form :global(.field > :is(input, select, textarea)) {
+    flex: 1;
+    min-width: 0;
+  }
+  form :global(.field.grow) {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  form :global(textarea) {
+    padding: 3px 6px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+    resize: vertical;
+  }
+  form :global(textarea.code) {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+  }
+  /* Said twice to win over the borders of the settings view. */
+  form :global(:is(input, select, textarea)[aria-invalid="true"][aria-invalid="true"]) {
+    border-color: var(--error);
+  }
+  form :global(:is(input, select, textarea):disabled) {
+    opacity: 0.55;
+  }
+  form :global(.note) {
+    margin-top: -4px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+  /* The settings view gives paragraphs their margin. */
+  form :global(p.indent) {
+    margin: 0 0 8px 128px;
+  }
+  form :global(p.note.indent) {
+    margin: -4px 0 8px 128px;
+  }
+  form :global(.note p) {
+    margin: 0;
+  }
+  .setup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin-bottom: 8px;
+  }
+  .setup label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .setup input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .kept {
+    font-size: 12px;
+  }
+  form :global(summary) {
     margin-bottom: 8px;
     color: var(--dim);
     cursor: pointer;
   }
-  .indent {
+  form :global(.indent) {
     margin-left: 128px;
   }
   .check {
@@ -207,10 +381,6 @@
     align-items: center;
     gap: 6px;
     margin-bottom: 8px;
-  }
-  .field input {
-    flex: 1;
-    min-width: 0;
   }
   fieldset {
     display: flex;

@@ -20,6 +20,8 @@ const SENTENCES: Record<string, string> = {
     "settings.json has more than one profile with the same id; only the first is used.",
   settings_claude_without_command:
     "A Claude Code profile in settings.json has no command, so its tabs open as plain shells.",
+  settings_unknown_option:
+    "settings.json has options of a Claude profile that DogEar does not know. They have no effect.",
   settings_invalid_scheme:
     "A color scheme in settings.json is not complete, so it is left out.",
   settings_import_not_saved:
@@ -56,12 +58,14 @@ const TAB_SENTENCES: Record<string, (tab: string, detail: string) => string> = {
     `${tab}: the saved Claude session was not found, so a new session was started. Other sessions of this project are listed under Past sessions.`,
   resume_failed: (tab) =>
     `${tab}: the Claude session could not be resumed, so the tab is now a shell. The session is kept and will be tried again at the next start; you can also close this tab and open it from Past sessions.`,
+  claude_not_started: (tab, why) =>
+    `${tab}: Claude Code was not started, so the tab is a shell. ${why}`,
   profile_missing: (tab) =>
     `${tab}: the launch profile of this tab no longer exists, so it was opened as a shell. To use another profile, close the tab and open a new one.`,
 };
 
 /** Notices whose detail is part of the sentence. */
-const WORDED = new Set(["session_untracked", "session_elsewhere"]);
+const WORDED = new Set(["session_untracked", "session_elsewhere", "claude_not_started"]);
 
 /** Codes of notices that stay on screen: the condition lasts as long as the application runs. */
 export const PERSISTENT_NOTICES = new Set(["state_saving_disabled"]);
