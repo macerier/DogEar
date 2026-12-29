@@ -57,6 +57,7 @@ describe("tab notices", () => {
     backend.emitNotice({ code: "resume_failed", detail: "", tabId: "a" });
     backend.emitNotice({ code: "session_untracked", detail: "launcher", tabId: "a" });
     backend.emitNotice({ code: "session_elsewhere", detail: "b", tabId: "a" });
+    backend.emitNotice({ code: "session_foreign", detail: "C:\\other", tabId: "a" });
     backend.emitNotice({ code: "claude_outdated", detail: "2.0.14" });
     backend.emitExit("a", 1);
     views.get("a")!.type("\r");
@@ -85,6 +86,13 @@ describe("tab notices", () => {
     expect(state().notices.map((n) => [n.code, n.offersSettings, n.detail])).toEqual([["claude_outdated", false, ""]]);
     expect(state().notices[0].message).toContain("Claude Code 2.0.14 is older than 2.1.139");
     expect(state().notices[0].message).toContain("Update Claude Code");
+  });
+
+  it("names the folder of a session that is another project's", async () => {
+    const { backend, state } = await setup(project());
+    backend.emitNotice({ code: "session_foreign", detail: "C:\\other", tabId: "a" });
+    expect(state().notices[0].message).toContain('site, tab "Fix login": the Claude session recorded for it belongs to C:\\other');
+    expect(state().notices[0].detail).toBe("");
   });
 
   it("names the tab that has the session", async () => {

@@ -3,6 +3,8 @@
 // and resumes a session by id.
 //
 //   node claude.mjs [--resume <id>] [--model <name>] [--plugin-dir <dir>]... [-p <prompt> [--as-cli]]
+//   node claude.mjs attach <job>
+//   node claude.mjs stop <job>
 //   node claude.mjs --version | --help
 //
 // It takes the options a profile can give, and logs what the files among them hold.
@@ -23,14 +25,24 @@
 //   !agentshell <ms> that subagent ends its run while its own shell runs, and starts again when it ends
 //   !fail           the turn ends with an API error
 //   !die            gone without a word, as when killed
+// /bg moves the session to the background as Claude Code does: a copy with another id, whose hooks
+// get the environment of whichever stand-in was the first to move one (`service.json`). !left is the
+// left arrow and Esc: the copy goes on in the same terminal, as after `attach`. No process stays
+// behind: a copy says something only while a terminal is attached to it. With FAKE_CLAUDE_SERVICE
+// set to the PID of a process that lives as long as the test, a copy has a file in `sessions` as
+// one that runs has, so that `--resume` is refused and `stop` ends it. `/bg busy` and `!left busy`
+// leave it at work, `/bg waiting` at a dialog. Attached, `/stop` ends the session and `!detach` only the window on it. The
+// file `refuse-stop` makes `stop` fail, `refuse-attach` makes `attach` end at once, and the
+// session whose id is in `goes-behind` moves to the background as it is being resumed.
 // Every session start is added to `stand-in.log` in its folder. The session whose id is in the
 // file `refuse-resume` can not be resumed.
 // A console that is closed is noted in `closed.log`, with what DogEar had saved by then; with
 // FAKE_CLAUDE_STAYS set it does not leave for that.
+// FAKE_CLAUDE_RESUMES_SLOWLY: milliseconds before the hook of a resumed session runs.
 // Its folder comes from FAKE_CLAUDE_DIR, set by the test profile; it never uses ~/.claude.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -81,6 +93,21 @@ const option = (name) => {
   const at = process.argv.indexOf(name);
   return at < 0 ? undefined : process.argv[at + 1];
 };
+const liveFile = (name) => join(claudeDir, "sessions", `${name}.json`);
+const service = Number(process.env.FAKE_CLAUDE_SERVICE) || 0;
+
+if (process.argv[2] === "stop") {
+  const name = process.argv[3];
+  appendFileSync(join(claudeDir, "stopped.log"), `${JSON.stringify({ job: name, at: Date.now() })}\n`);
+  if (existsSync(join(claudeDir, "refuse-stop"))) {
+    console.error(`Could not stop ${name}: the stand-in was told to refuse`);
+    process.exit(1);
+  }
+  rmSync(liveFile(name), { force: true });
+  console.log(`stopped ${name}`);
+  process.exit(0);
+}
+
 /** The command line without the plugins, which are kept apart. */
 const given = [];
 const plugins = [];
@@ -88,6 +115,7 @@ for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === "--plugin-dir") plugins.push(process.argv[++i]);
   else given.push(process.argv[i]);
 }
+const attached = given[0] === "attach" ? given[1] : undefined;
 const resumed = option("--resume");
 const model = option("--model") ?? "fake-model";
 const printed = option("-p");
@@ -109,6 +137,35 @@ function json(file) {
   }
 }
 
+/** The background job this session runs in, if it does. */
+let job;
+const jobFile = (name) => join(claudeDir, "jobs", name, "state.json");
+
+/** What Claude Code says of a session that runs in the background. */
+function told(status) {
+  if (!service || !job) return;
+  mkdirSync(join(claudeDir, "sessions"), { recursive: true });
+  const before = json(liveFile(job));
+  const file = { pid: service, sessionId: id, kind: "bg", jobId: job, status: status ?? before.status ?? "idle", startedAt: before.startedAt ?? Date.now() };
+  if (file.status === "waiting") file.waitingFor = "permission prompt";
+  writeFileSync(liveFile(job), JSON.stringify(file));
+}
+
+/** The running background session with this id, by its job. */
+function inBackground(wanted) {
+  const dir = join(claudeDir, "sessions");
+  if (!existsSync(dir)) return undefined;
+  return readdirSync(dir).map((name) => json(join(dir, name))).find((s) => s.kind === "bg" && s.sessionId === wanted)?.jobId;
+}
+
+/** The background service has the environment of the program that started it. */
+function serviceEnv() {
+  const file = join(claudeDir, "service.json");
+  const { DOGEAR_TAB_ID, DOGEAR_STATE_DIR } = process.env;
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ DOGEAR_TAB_ID, DOGEAR_STATE_DIR }));
+  return json(file);
+}
+
 function runHooks(event, fields) {
   const settings = json(join(claudeDir, "settings.json"));
   if (settings.disableAllHooks) return;
@@ -121,7 +178,11 @@ function runHooks(event, fields) {
       input,
       shell: !args,
       timeout: timeout * 1000,
-      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: entrypoint },
+      env: {
+        ...process.env,
+        CLAUDE_CODE_ENTRYPOINT: entrypoint,
+        ...(job && { ...serviceEnv(), CLAUDE_JOB_DIR: join(claudeDir, "jobs", job) }),
+      },
       stdio: ["pipe", "ignore", "ignore"],
     });
     if (result.error || result.status !== 0) console.log(`hook ${event} failed: ${result.error?.message ?? result.status}`);
@@ -157,10 +218,36 @@ function filesGiven() {
   return found;
 }
 
+function moveToBackground(status) {
+  const from = id;
+  serviceEnv();
+  // The process the service keeps ready for the next session: it has no state file yet.
+  [id, job] = [randomUUID(), "5ba5ba5b"];
+  runHooks("SessionStart", { source: "startup" });
+  id = randomUUID();
+  job = id.slice(0, 8);
+  mkdirSync(join(claudeDir, "jobs", job), { recursive: true });
+  const respawnFlags = plugins.flatMap((dir) => ["--plugin-dir", dir]);
+  writeFileSync(jobFile(job), JSON.stringify({ state: "working", sessionId: id, movedFromSessionId: from, createdAt: new Date().toISOString(), respawnFlags }));
+  start("fork");
+  told(["busy", "waiting"].includes(status) ? status : "idle");
+}
+
+/** After the left arrow the process stays in the terminal, and its own file names the job. */
+function parked(sessionId) {
+  const file = liveFile(process.pid);
+  mkdirSync(join(claudeDir, "sessions"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId, kind: "interactive", parkedJobId: job, status: "idle" }));
+  process.on("exit", () => rmSync(file, { force: true }));
+}
+
 function start(source) {
   const line = { tab: process.env.DOGEAR_TAB_ID, id, source, args: given, plugins, cwd, files: filesGiven(), flicker: process.env.CLAUDE_CODE_NO_FLICKER, at: Date.now() };
   appendFileSync(join(claudeDir, "stand-in.log"), `${JSON.stringify(line)}\n`);
+  const slow = source === "resume" && Number(process.env.FAKE_CLAUDE_RESUMES_SLOWLY);
+  if (slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slow);
   runHooks("SessionStart", { source });
+  if (source !== "fork" && existsSync(liveFile(job))) told();
   console.log(`session ${id} ${source === "resume" ? "resumed" : "started"}`);
 }
 
@@ -177,6 +264,7 @@ const hooksDone = () =>
 let promptId;
 const submit = (prompt) => runHooks("UserPromptSubmit", { prompt, prompt_id: promptId });
 const prompt = (text) => {
+  told("busy");
   promptId = randomUUID();
   submit(text);
 };
@@ -188,6 +276,7 @@ function stop(agents = [], shells = []) {
   const background_tasks = [...running("subagent", agents), ...running("shell", shells)];
   runHooks("Stop", { background_tasks, stop_hook_active: false });
   runHooks("SubagentStop", { agent_id: "internal", agent_type: "" });
+  told("idle");
 }
 
 /** The turn that runs, if one does, and the dialog on screen. */
@@ -396,6 +485,24 @@ function refuses(wanted) {
   return existsSync(file) && readFileSync(file, "utf8").trim() === wanted;
 }
 
+/** The session goes to the background just as it is being resumed: nothing said so before. */
+function goesBehind(wanted) {
+  const file = join(claudeDir, "goes-behind");
+  if (!existsSync(file) || readFileSync(file, "utf8").trim() !== wanted) return undefined;
+  job = wanted.slice(0, 8);
+  mkdirSync(join(claudeDir, "jobs", job), { recursive: true });
+  const respawnFlags = plugins.flatMap((dir) => ["--plugin-dir", dir]);
+  writeFileSync(jobFile(job), JSON.stringify({ state: "working", sessionId: wanted, respawnFlags }));
+  told("idle");
+  return job;
+}
+
+const behind = resumed === undefined ? undefined : (inBackground(resumed) ?? goesBehind(resumed));
+if (behind) {
+  console.log(`That session is running in the background (${behind}). Run \`claude attach ${behind}\` to open it, or \`claude stop ${behind}\` first to resume it here.`);
+  process.exit(1);
+}
+
 if (resumed !== undefined && (!existsSync(transcript()) || refuses(resumed))) {
   console.log(`No conversation found with session ID: ${resumed}`);
   runHooks("SessionEnd", { reason: "other" });
@@ -403,6 +510,11 @@ if (resumed !== undefined && (!existsSync(transcript()) || refuses(resumed))) {
 }
 
 function exchange(text) {
+  if (job) {
+    // Gone at the end of the copy's first turn.
+    const { movedFromSessionId, ...state } = json(jobFile(job));
+    if (movedFromSessionId) writeFileSync(jobFile(job), JSON.stringify(state));
+  }
   append(entry("user", text));
   if (pendingTitle) rename(pendingTitle);
   pendingTitle = undefined;
@@ -427,6 +539,8 @@ process.on("SIGHUP", () => {
   const saved = { state: json(join(state, "state.json")), history: texts.join("") };
   appendFileSync(join(claudeDir, "closed.log"), `${JSON.stringify({ tab: process.env.DOGEAR_TAB_ID, id, saved })}\n`);
   if (process.env.FAKE_CLAUDE_STAYS) return;
+  // Closing the window on a background session says nothing: the session goes on.
+  if (attached) process.exit(129);
   runHooks("SessionEnd", { reason: "other" });
   process.exit(129);
 });
@@ -452,6 +566,25 @@ input.on("line", (line) => {
     return input.close();
   }
   if (word === "!die") process.exit(3);
+  if (word === "!detach" && attached) process.exit(0);
+  if (word === "/stop" && attached) {
+    runHooks("SessionEnd", { reason: "other" });
+    rmSync(liveFile(job), { force: true });
+    console.log(`Session ${job} has exited.`);
+    process.exit(0);
+  }
+  if (word === "/bg") {
+    runHooks("SessionEnd", { reason: "prompt_input_exit" });
+    moveToBackground(rest[0]);
+    console.log(`backgrounded ${job}`);
+    process.exit(0);
+  }
+  if (word === "!left") {
+    const from = id;
+    moveToBackground(rest[0]);
+    parked(from);
+    return input.prompt();
+  }
   if (word === "/clear") {
     runHooks("SessionEnd", { reason: "clear" });
     id = randomUUID();
@@ -499,8 +632,19 @@ input.on("line", (line) => {
 });
 input.on("close", () => {
   if (closing || process.env.FAKE_CLAUDE_STAYS) return;
-  runHooks("SessionEnd", { reason });
+  if (!attached) runHooks("SessionEnd", { reason });
   process.exit(0);
 });
-start(resumed === undefined ? "startup" : "resume");
+if (attached) {
+  // Attaching runs no hook.
+  const state = json(jobFile(attached));
+  if (!state.sessionId || existsSync(join(claudeDir, "refuse-attach"))) {
+    console.log(`Could not attach to ${attached}`);
+    process.exit(1);
+  }
+  [id, job] = [state.sessionId, attached];
+  plugins.push(...state.respawnFlags.filter((flag) => flag !== "--plugin-dir"));
+  appendFileSync(join(claudeDir, "stand-in.log"), `${JSON.stringify({ tab: process.env.DOGEAR_TAB_ID, id, source: "attach", job, at: Date.now() })}\n`);
+  console.log(`session ${id} attached`);
+} else start(resumed === undefined ? "startup" : "resume");
 input.prompt();

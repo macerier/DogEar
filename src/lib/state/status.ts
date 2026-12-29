@@ -1,5 +1,5 @@
 // What a tab is doing, as one thing to draw and one sentence to say. Pure: the clock is passed in.
-import type { Profile, Seen, Tab, TabStatus } from "../contract";
+import type { Background, BackgroundActivity, Profile, Seen, Tab, TabStatus } from "../contract";
 import type { TabRuntime } from "./runtime";
 import { hasSeen } from "./seen";
 import { profileOf } from "./snapshot";
@@ -16,6 +16,8 @@ export type Indicator =
   | "background"
   | "unknown"
   | "ended"
+  /** Runs as a background session that the tab does not show. */
+  | "away"
   /** A shell with a process in it, and one at its prompt. */
   | "running"
   | "prompt"
@@ -32,6 +34,8 @@ export interface Condition {
   seen?: boolean;
   /** It waits, and a command is left running in the background. */
   command?: boolean;
+  /** Its session runs as a background session, shown by the tab or not. */
+  behind?: BackgroundActivity;
 }
 
 /** The default of the setting `idleAfterMinutes`, for as long as the settings are not there. */
@@ -58,9 +62,19 @@ export interface Subject {
   idleAfterMinutes?: number;
   /** Whether the user has seen what began then. */
   seen?: (since: number | null) => boolean;
+  background?: Background;
 }
 
 export function conditionOf(subject: Subject, now: number): Condition {
+  const { runtime, background } = subject;
+  if (runtime?.status !== "running" || !background) return tabCondition(subject, now);
+  const { activity, attached } = background;
+  if (attached) return { ...tabCondition(subject, now), behind: activity };
+  const said = activity === "working" ? "working" : "waiting for you";
+  return { indicator: "away", text: `Running as a background session, ${said}`, since: null, behind: activity };
+}
+
+function tabCondition(subject: Subject, now: number): Condition {
   const { claude, resumed, runtime, status, processes } = subject;
   const is = (indicator: Indicator, text: string, since: number | null = null) => ({ indicator, text, since });
 
@@ -105,6 +119,7 @@ export interface TabSources {
   runtime: Record<string, TabRuntime>;
   statuses: Record<string, TabStatus>;
   busy: Record<string, string[]>;
+  behind?: Record<string, Background>;
   settings?: { idleAfterMinutes: number } | null;
   /** What was marked in this page; where it says nothing, the tab's own mark holds. */
   seen?: Record<string, Seen | null>;
@@ -127,6 +142,7 @@ export function conditions(tabs: Tab[], profiles: Profile[], sources: TabSources
           runtime: sources.runtime[tab.id],
           status: sources.statuses[tab.id],
           processes: sources.busy[tab.id],
+          background: sources.behind?.[tab.id],
           idleAfterMinutes: sources.settings?.idleAfterMinutes,
           seen: seenOf(tab, sources),
         },

@@ -81,10 +81,32 @@ Some things stay shared with your own sessions even then:
 - managed settings in `C:\Program Files\ClaudeCode` and policies under `SOFTWARE\Policies\ClaudeCode` in the registry;
 - the installed Claude Code program, which is why the updater is turned off.
 
-Two scripts do such runs. They are only run by hand, need the e2e build, and their headers explain the setup.
+A background service that Claude Code starts in such a run outlives the terminal it came from. Close the app under test, then run `claude stop <id>` and `claude daemon stop` in the run's own environment before you remove its folders. Never run either against your own configuration to clean up.
+
+Three scripts do such runs. They are only run by hand, need the e2e build, and their headers explain the setup.
 
 - `scripts/e2e/real-claude.mjs` checks session restore. It uses a real sign-in or API key and spends tokens. It refuses a `--claude-dir` that is your own configuration (`~/.claude` or the folder `CLAUDE_CONFIG_DIR` names) or inside it, or your home folder. The command and launchers you give it must not set `CLAUDE_CONFIG_DIR` or a user folder of their own.
 - `scripts/e2e/real-claude-close.mjs` checks that closing tabs and DogEar does not count as a failed start of Claude Code. It needs no account: it isolates each run as described above and answers in place of the API.
+- `scripts/e2e/real-claude-background.mjs` moves sessions to the background and checks that each tab keeps its own, that the files described below still look as DogEar reads them, and that a tab can attach to a background session and stop it. It also covers leaving an attach, an attach typed by hand and a permission prompt. It needs no account either. Run it after an update of Claude Code, as `node scripts/e2e/real-claude-background.mjs --project=DIR`, where `DIR` is a scratch Git repository outside your user folder. `--claude=PATH` names another `claude.exe`, and `--case=moves` or `--case=attach` runs one half.
+
+## What DogEar reads of Claude Code's background sessions
+
+Claude Code documents none of the following, so any release can change it. DogEar was written against 2.1.358.
+
+| Source | Used for | Read in |
+|---|---|---|
+| `jobs/<id>/state.json`: `sessionId`, `movedFromSessionId`, `createdAt` | Which session a moved copy came from, and when | `crates/dogear-claude/src/background.rs`, the only place that reads it |
+| `sessions/<pid>.json`: `pid`, `sessionId`, `procStart` or else `startedAt`, `kind`, `jobId`, `status`, `waitingFor` | Which sessions are running in the background, whether they are busy or wait for an answer, and what for | `session_files.rs` and `background.rs` in the same crate |
+| `parkedJobId` in the `sessions/<pid>.json` of a process that is not in the background | Telling that a Claude Code in a tab's terminal shows that job, as after the left arrow | `background.rs` in the same crate |
+| `CLAUDE_JOB_DIR` and `CLAUDE_PID` in a hook's environment | Telling a background event from one of the tab's terminal | `crates/dogear-claude/src/bin/dogear-hook.rs` |
+
+`claude attach <id>` and `claude stop <id>` are put together in `src-tauri/src/background_tabs.rs`. A process in a tab's terminal counts as that tab's window on a background session when its command line has `attach <id>` (read in `crates/dogear-pty/src/job.rs`) or its file has `parkedJobId`. The processes between it and the shell, which only run it, count with it, and any other process is an ordinary program. An attach that ends with code 0 or through Ctrl+C was left by the user. Any other code, or no `claude attach` seen at all, is a failure. Only the last try counts: when a new client appears after the earlier ones are gone, how those ended is forgotten. The rule that gives a background event to a tab is in `crates/dogear-claude/src/owner.rs`. A move is recognised only in the first 60 seconds after `createdAt`.
+
+A missing or different file or field counts as saying nothing. Without a usable `state.json`, or without `movedFromSessionId` or `createdAt` in it, no tab takes the copy: after `/bg` the tab has no session, and after the left arrow it still has the original. Without `CLAUDE_JOB_DIR` the hook looks at the process's file in `sessions` when a session starts or ends, and if that says nothing either, it treats the event as one from the tab's terminal, as 0.2.1 did. Without `kind: "bg"` and `jobId` there, a tab shows no mark and asks nothing, and resuming a background session fails with Claude Code's refusal. Without `parkedJobId`, a tab that shows the conversation after the left arrow is listed as a "Background session". A `status` of `idle` means that the session waits for the next message, and `waiting` that a dialog waits for the user: both read "waiting for you", but only `waiting` makes closing ask. `busy`, any other value or none counts as working.
+
+A file in `sessions` that cannot be read or parsed is another matter, because Claude Code may be writing it at that moment. It counts as unknown when the process with the PID in its name is older than the file's last write, or, if the start of that process cannot be told, when the file was written in the last 60 seconds. A session missing from the other files is then not taken to have ended. A stop is not reported as done while the session's own process is there, and Past sessions does not delete a session that a copy was moved from.
+
+The test `the_shape_of_the_state_file` in `crates/dogear-claude/tests/background_sessions.rs` reads the two samples in `tests/fixtures/jobs`, taken from 2.1.358. It only shows that DogEar still reads that shape. Whether the installed Claude Code still writes it is what `real-claude-background.mjs` checks. The end-to-end tests use a stand-in that imitates these files.
 
 ## Code layout
 

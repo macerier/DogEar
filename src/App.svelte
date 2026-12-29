@@ -3,6 +3,7 @@
   import Dialogs from "./components/Dialogs.svelte";
   import FileDrop from "./components/FileDrop.svelte";
   import Menu from "./components/Menu.svelte";
+  import BackgroundQuestion from "./components/BackgroundQuestion.svelte";
   import Notices from "./components/Notices.svelte";
   import QuickOpen from "./components/QuickOpen.svelte";
   import SettingsView from "./components/SettingsView.svelte";
@@ -73,6 +74,7 @@
   <main>
     <TabBar {app} />
     <Notices {app} />
+    <BackgroundQuestion {app} />
     <TerminalArea {app} bind:host />
   </main>
 </div>

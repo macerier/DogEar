@@ -6,8 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use dogear_claude::background;
 use dogear_claude::capabilities::Capabilities;
-use dogear_claude::launch::{self, find_transcript, in_folder_of, Launch, LaunchInput};
+use dogear_claude::launch::{self, find_transcript, in_folder_of, is_uuid, Launch, LaunchInput};
 use dogear_claude::options::{self, BuildInput, Problem, EXECUTABLE};
 use dogear_claude::profile_files::{clean_up, profile_dir, write_files, ProfileFile};
 use dogear_claude::record::SessionRecord;
@@ -18,6 +19,8 @@ use dogear_core::model::{
 use dogear_pty::args::{resolve_program, Dialect};
 use dogear_pty::shell::Shell;
 use uuid::Uuid;
+
+use crate::same_project::belongs;
 
 /// The part of a tab that follows its Claude session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -233,6 +236,102 @@ pub struct Plan {
     pub ran_in: Option<String>,
 }
 
+/// The conversation a tab comes back to.
+struct Found {
+    session: TabSession,
+    transcript: Option<PathBuf>,
+    /// It runs there and has written no transcript yet. Claude Code refuses to resume it and
+    /// says how to open it.
+    in_background: bool,
+}
+
+fn find(claude_dir: &Path, tab: &Tab, record: Option<&SessionRecord>) -> Found {
+    let mut session = TabSession::of(tab).after(record);
+    let recorded = record.and_then(|r| r.transcript_path.as_deref());
+    let look = |id: &str| find_transcript(claude_dir, recorded, &tab.cwd, id);
+    let mut transcript = session.id.as_deref().and_then(look);
+    let mut in_background = false;
+    let moved = record
+        .filter(|r| transcript.is_none() && session.id.as_deref().is_some_and(|id| r.holds(id)))
+        .and_then(|r| Some((r, r.previous_session_id.as_deref()?)));
+    if let Some((record, before)) = moved {
+        // A session moved to the background has another id and writes its transcript at the end
+        // of the first turn there. Until then the conversation is in the one it came from.
+        let folder = recorded.and_then(|path| background::claude_dir_of(Path::new(path)));
+        let seen = background::live_here(folder.unwrap_or(claude_dir));
+        // One that cannot be read may be it. If it is not, Claude Code says so.
+        in_background = seen.unread
+            || seen
+                .sessions
+                .iter()
+                .any(|live| record.holds(&live.session_id));
+        let beside = recorded
+            .map(|path| Path::new(path).with_file_name(format!("{before}.jsonl")))
+            .filter(|path| is_uuid(before) && path.is_file());
+        if !in_background {
+            transcript = beside.or_else(|| look(before));
+        }
+        if transcript.is_some() {
+            session = TabSession {
+                id: Some(before.to_string()),
+                ..TabSession::default()
+            };
+        }
+    }
+    session.had_conversation |= transcript.is_some() || in_background;
+    Found {
+        session,
+        transcript,
+        in_background,
+    }
+}
+
+impl Found {
+    /// Where the session ran, when its transcript is not in the folder of `cwd`.
+    fn ran_in(&self, cwd: &str, record: Option<&SessionRecord>) -> Option<String> {
+        let path = self.transcript.as_ref()?;
+        if in_folder_of(path, cwd) {
+            return None;
+        }
+        let id = self.session.id.as_deref()?;
+        let there = |cwd: &str| !cwd.is_empty() && in_folder_of(path, cwd);
+        // Only the record of this very session says where it ran, and it may
+        // name a folder Claude changed to later.
+        record
+            .filter(|r| r.holds(id))
+            .map(|r| r.cwd.clone())
+            .filter(|cwd| there(cwd))
+            .or_else(|| first_cwd(path, there))
+    }
+}
+
+/// The folder of the session a tab would resume, when that session is the background one of
+/// another project: versions before 0.2.2 could write it into the record of the wrong tab.
+/// Every sign is needed. A session that ran elsewhere may well be the tab's own.
+pub fn of_another_project(
+    claude_dir: &Path,
+    state: &State,
+    tab: &Tab,
+    record: Option<&SessionRecord>,
+    there: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if record.is_some_and(|r| r.own) {
+        return None;
+    }
+    let found = find(claude_dir, tab, record);
+    let folder = found.ran_in(&tab.cwd, record)?;
+    let id = found.session.id.as_deref()?;
+    let transcript = found.transcript.as_deref()?;
+    let moved = record.is_some_and(|r| r.holds(id) && r.source.as_deref() == Some("fork"));
+    let background = moved
+        || background::known(
+            background::claude_dir_of(transcript).unwrap_or(claude_dir),
+            id,
+        );
+    // A folder that is gone may have been moved, and be the tab's under its new name.
+    (background && there(&folder) && !belongs(state, tab, &folder, there)).then_some(folder)
+}
+
 pub fn plan(
     claude_dir: &Path,
     settings: &Settings,
@@ -243,8 +342,7 @@ pub fn plan(
     let profile = profile_of(settings, &tab.profile_id)
         .cloned()
         .or_else(|| (tab.profile_id == SHELL_PROFILE_ID).then(Profile::shell));
-    let mut session = None;
-    let mut transcript = None;
+    let mut found = None;
     let claude_command = profile
         .as_ref()
         .filter(|p| p.kind == ProfileKind::Claude)
@@ -258,14 +356,7 @@ pub fn plan(
     let what = match (&profile, claude_command) {
         (None, _) => launch::Profile::Deleted,
         (Some(profile), Some(command)) => {
-            let mut now = TabSession::of(tab).after(record);
-            let recorded = record.and_then(|r| r.transcript_path.as_deref());
-            transcript = now
-                .id
-                .as_deref()
-                .and_then(|id| find_transcript(claude_dir, recorded, &tab.cwd, id));
-            now.had_conversation |= transcript.is_some();
-            session = Some(now);
+            found = Some(find(claude_dir, tab, record));
             launch::Profile::Claude {
                 command,
                 resume_template: profile.resume_template.as_deref(),
@@ -274,30 +365,19 @@ pub fn plan(
         }
         (Some(profile), None) => launch::Profile::Plain(profile.command.as_deref()),
     };
+    let session = found.as_ref().map(|f| f.session.clone());
     let launch = launch::decide(&LaunchInput {
         profile: what,
         session_id: session.as_ref().and_then(|s| s.id.as_deref()),
-        transcript_exists: transcript.is_some(),
+        transcript_exists: found
+            .as_ref()
+            .is_some_and(|f| f.transcript.is_some() || f.in_background),
         had_conversation: session.as_ref().is_some_and(|s| s.had_conversation),
         claude_args,
     });
-    let ran_in = transcript
-        .filter(|path| launch.resumed && !in_folder_of(path, &tab.cwd))
-        .and_then(|path| {
-            let id = session.as_ref()?.id.as_deref()?;
-            let there = |cwd: &str| !cwd.is_empty() && in_folder_of(&path, cwd);
-            // Only the record of this very session says where it ran, and it may
-            // name a folder Claude changed to later.
-            record
-                .filter(|r| {
-                    r.session_id
-                        .as_deref()
-                        .is_some_and(|other| other.eq_ignore_ascii_case(id))
-                })
-                .map(|r| r.cwd.clone())
-                .filter(|cwd| there(cwd))
-                .or_else(|| first_cwd(&path, there))
-        });
+    let ran_in = found
+        .filter(|_| launch.resumed)
+        .and_then(|f| f.ran_in(&tab.cwd, record));
     Plan {
         ran_in,
         launch,
@@ -337,15 +417,31 @@ impl Plan {
     }
 }
 
-/// The tab that has the session `id` in place of `tab_id`: one that is running
-/// it, otherwise one that comes before in the order shown.
+/// Whether the tab would come back to the session `id`.
+pub fn comes_back_to(
+    claude_dir: &Path,
+    tab: &Tab,
+    record: Option<&SessionRecord>,
+    id: &str,
+) -> bool {
+    let same = |session: TabSession| {
+        let other = session.id.as_deref();
+        other.is_some_and(|other| other.eq_ignore_ascii_case(id))
+    };
+    same(TabSession::of(tab).after(record))
+        || record.is_some_and(|r| r.held_before(id)) && same(find(claude_dir, tab, record).session)
+}
+
+/// The tab that has a session in place of `tab_id`: one that is running it, otherwise one
+/// that comes before in the order shown. `has` tells whether a tab names the session, `mine`
+/// whether one that does may resume it.
 pub fn holder(
     state: &State,
     settings: &Settings,
     tab_id: Uuid,
-    id: &str,
-    record: impl Fn(Uuid) -> Option<SessionRecord>,
+    has: impl Fn(&Tab) -> bool,
     running: impl Fn(Uuid) -> bool,
+    mine: impl Fn(&Tab) -> bool,
 ) -> Option<Uuid> {
     let mut before = true;
     let mut earlier = None;
@@ -354,22 +450,32 @@ pub fn holder(
             before = false;
             continue;
         }
-        let has_it = is_claude(settings, &tab.profile_id)
-            && TabSession::of(tab)
-                .after(record(tab.id).as_ref())
-                .id
-                .is_some_and(|other| other.eq_ignore_ascii_case(id));
-        if !has_it {
+        if !is_claude(settings, &tab.profile_id) || !has(tab) {
             continue;
         }
         if running(tab.id) {
             return Some(tab.id);
         }
-        if before {
-            earlier = earlier.or(Some(tab.id));
+        if before && earlier.is_none() && mine(tab) {
+            earlier = Some(tab.id);
         }
     }
     earlier
+}
+
+/// The record, unless it is older than the start at `launched_at` (Unix milliseconds) and
+/// names a copy the tab came back from: until the hook of the resumed session writes, it
+/// would give the tab the copy again.
+pub fn since_start<'a>(
+    record: Option<&'a SessionRecord>,
+    tab: &Tab,
+    launched_at: u64,
+) -> Option<&'a SessionRecord> {
+    let came_back = |r: &SessionRecord| {
+        let held = tab.claude_session_id.as_deref();
+        held.is_some_and(|id| r.held_before(id) && !r.holds(id))
+    };
+    record.filter(|r| r.written_since(launched_at) || !came_back(r))
 }
 
 /// Passes between two searches of every project folder for a transcript that is not where
@@ -443,6 +549,7 @@ mod tests {
 
     const ONE: &str = "11111111-1111-4111-8111-111111111111";
     const TWO: &str = "22222222-2222-4222-8222-222222222222";
+    const THREE: &str = "33333333-3333-4333-8333-333333333333";
 
     fn record(id: Option<&str>) -> SessionRecord {
         SessionRecord {
@@ -453,6 +560,10 @@ mod tests {
             event: "SessionStart".into(),
             source: None,
             at: 1,
+            job_id: None,
+            previous_session_id: None,
+            previous_at: None,
+            own: false,
         }
     }
 
@@ -632,25 +743,146 @@ mod tests {
             tab("claude", Some(&upper)),
         ]);
         let ids: Vec<Uuid> = state.projects[0].tabs.iter().map(|t| t.id).collect();
+        let has = |tab: &Tab| comes_back_to(Path::new("."), tab, None, ONE);
         let of = |me: usize, running: &[usize]| {
-            holder(
-                &state,
-                &settings,
-                ids[me],
-                ONE,
-                |_| None,
-                |tab| running.iter().any(|&r| ids[r] == tab),
-            )
+            let running = |tab| running.iter().any(|&r| ids[r] == tab);
+            holder(&state, &settings, ids[me], has, running, |_| true)
         };
         assert_eq!(of(1, &[]), None, "the first one resumes");
         assert_eq!(of(2, &[]), Some(ids[1]));
         assert_eq!(of(1, &[2]), Some(ids[2]), "restarted while the other runs");
         // What the hook recorded counts.
-        let gone = |_| Some(record(None));
-        assert_eq!(
-            holder(&state, &settings, ids[2], ONE, gone, |_| false),
-            None
-        );
+        let left = |tab: &Tab| comes_back_to(Path::new("."), tab, Some(&record(None)), ONE);
+        let of = |has: &dyn Fn(&Tab) -> bool, mine| {
+            holder(&state, &settings, ids[2], has, |_| false, |_| mine)
+        };
+        assert_eq!(of(&left, true), None);
+        assert_eq!(of(&has, false), None, "the first one may not have it");
+    }
+
+    /// What 0.2.1 could leave: the background session of another project in the tab's record.
+    #[test]
+    fn a_background_session_of_another_project_is_not_resumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (claude, work) = (dir.path().join("claude"), dir.path().join("work"));
+        let other = dir.path().join("other");
+        for folder in [&claude, &work, &other] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let folder = claude
+            .join("projects")
+            .join(launch::encode_folder(&text(&other)));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(format!("{ONE}.jsonl"));
+        fs::write(&path, "{}\n").unwrap();
+        let mut held = tab("claude", Some(ONE));
+        held.cwd = text(&work);
+        let state = state(vec![held.clone()]);
+        let mut written = record(Some(ONE));
+        written.cwd = text(&other);
+        written.transcript_path = Some(text(&path));
+        let foreign = |tab: &Tab, record: &SessionRecord, there: bool| {
+            of_another_project(&claude, &state, tab, Some(record), |f| {
+                there && Path::new(f).is_dir()
+            })
+        };
+        // Started in the tab after a `cd`, as far as anybody can tell.
+        for source in ["startup", "resume", "clear"] {
+            written.source = Some(source.into());
+            assert_eq!(foreign(&held, &written, true), None);
+        }
+        written.source = Some("fork".into());
+        assert_eq!(foreign(&held, &written, true), Some(text(&other)));
+        assert_eq!(foreign(&held, &written, false), None, "moved or gone");
+        // The hook of today writes only what is the tab's.
+        written.own = true;
+        assert_eq!(foreign(&held, &written, true), None);
+        written.own = false;
+        // `claude --bg` starts with `startup`; its job tells.
+        written.source = Some("startup".into());
+        let job = claude.join("jobs").join(&ONE[..8]);
+        fs::create_dir_all(&job).unwrap();
+        fs::write(
+            job.join("state.json"),
+            format!("{{\"sessionId\":\"{ONE}\"}}"),
+        )
+        .unwrap();
+        assert_eq!(foreign(&held, &written, true), Some(text(&other)));
+        held.cwd = text(&other);
+        assert_eq!(foreign(&held, &written, true), None, "its own folder");
+        fs::remove_file(&path).unwrap();
+        held.cwd = text(&work);
+        assert_eq!(foreign(&held, &written, true), None, "no transcript");
+    }
+
+    /// A session moved to the background writes nothing before its first turn there.
+    #[test]
+    fn a_moved_session_without_a_transcript_comes_back_from_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::default();
+        let held = tab("claude", Some(TWO));
+        let mut moved = record(Some(TWO));
+        moved.previous_session_id = Some(ONE.into());
+        moved.job_id = Some(TWO[..8].into());
+        let path = transcript(dir.path(), ONE, "{}\n");
+        let beside = path.with_file_name(format!("{TWO}.jsonl"));
+        moved.transcript_path = Some(beside.to_string_lossy().into_owned());
+        let resumed = || {
+            let planned = plan(dir.path(), &settings, &held, Some(&moved), "");
+            assert!(planned.launch.resumed);
+            planned.session.unwrap().id.unwrap()
+        };
+        assert_eq!(resumed(), ONE);
+        // While it runs, Claude Code says itself how to open it.
+        let sessions = dir.path().join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let file = sessions.join("1.json");
+        let pid = std::process::id();
+        fs::write(
+            &file,
+            format!(r#"{{"pid":{pid},"sessionId":"{TWO}","kind":"bg"}}"#),
+        )
+        .unwrap();
+        assert_eq!(resumed(), TWO);
+        fs::remove_file(&file).unwrap();
+        // A file being written may be its own; one that a crash left long ago is not.
+        let cut = sessions.join(format!("{}.json", std::process::id()));
+        fs::write(&cut, "{").unwrap();
+        assert_eq!(resumed(), TWO, "not known to have ended");
+        let long_ago = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let leftover = fs::File::options().write(true).open(&cut).unwrap();
+        leftover.set_modified(long_ago).unwrap();
+        drop(leftover);
+        assert_eq!(resumed(), ONE);
+        fs::remove_file(&cut).unwrap();
+        // Another tab that asks for the session before learns that it is taken.
+        let has = |id: &str| comes_back_to(dir.path(), &held, Some(&moved), id);
+        assert!(has(ONE) && has(TWO));
+        fs::write(&beside, "{}\n").unwrap();
+        assert_eq!(resumed(), TWO);
+        assert!(!has(ONE), "they went separate ways");
+    }
+
+    /// Until the hook of the resumed session writes, the record still names the copy.
+    #[test]
+    fn a_tab_that_came_back_from_a_copy_does_not_take_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        transcript(dir.path(), ONE, "{}\n");
+        let mut copy = record(Some(TWO));
+        copy.previous_session_id = Some(ONE.into());
+        let launched = copy.at + 1;
+        let held = |id: &str, record: &SessionRecord| {
+            let tab = tab("claude", Some(id));
+            let record = since_start(Some(record), &tab, launched);
+            let after = Follow::default().update(dir.path(), "", TabSession::of(&tab), record);
+            after.id.unwrap()
+        };
+        assert_eq!(held(ONE, &copy), ONE);
+        assert_eq!(held(TWO, &copy), TWO);
+        assert_eq!(held(THREE, &copy), TWO, "not one it came back to");
+        copy.at = launched;
+        assert_eq!(held(ONE, &copy), TWO, "moved again since the start");
     }
 
     #[test]

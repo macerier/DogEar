@@ -10,6 +10,7 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
 use dogear_core::{subsystem, SUBSYSTEM_CONSOLE};
+use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
     WAIT_OBJECT_0,
@@ -24,7 +25,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
     WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE,
 };
@@ -37,6 +38,34 @@ pub struct ProcessInfo {
     pub pid: u32,
     /// Image file name; `?` when it may not be queried.
     pub name: String,
+}
+
+/// A process that is one of those looked for, or runs one of them.
+#[derive(Debug)]
+pub struct Part {
+    pub pid: u32,
+    pub name: String,
+    /// Set for those whose command line was recognised.
+    pub ending: Option<Ending>,
+}
+
+/// Holds a process so that its exit code can be read once it has ended.
+#[derive(Debug)]
+pub struct Ending(OwnedHandle);
+
+impl Ending {
+    /// `None` while it runs.
+    pub fn code(&self) -> Option<u32> {
+        let handle = self.0.as_raw_handle();
+        // SAFETY: the handle is owned and was opened with the rights both calls need.
+        unsafe {
+            if WaitForSingleObject(handle, 0) != WAIT_OBJECT_0 {
+                return None;
+            }
+            let mut code = 0;
+            (GetExitCodeProcess(handle, &mut code) != 0).then_some(code)
+        }
+    }
 }
 
 pub struct Job(OwnedHandle);
@@ -220,6 +249,57 @@ impl Job {
         found
     }
 
+    /// The processes of the terminal that `wanted` accepts by PID and command line, and those between
+    /// them and the shell (`root`), which only run them. A command line that cannot be read
+    /// is not accepted.
+    pub fn parts(&self, root: u32, wanted: impl Fn(u32, &str) -> bool) -> Vec<Part> {
+        let mut members = HashMap::new();
+        for pid in self.pids().unwrap_or_default() {
+            let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+            // SAFETY: plain call; failure gives null.
+            let Some(handle) = owned(unsafe { OpenProcess(access, 0, pid) }) else {
+                continue;
+            };
+            let raw = handle.as_raw_handle();
+            // The PID may have been reused since the list was taken.
+            if pid == root || !self.contains(raw) {
+                continue;
+            }
+            let found = command_line(raw).is_some_and(|line| wanted(pid, &line));
+            members.insert(pid, (handle, creation_time(raw).unwrap_or(0), found));
+        }
+        if !members.values().any(|(_, _, found)| *found) {
+            return Vec::new();
+        }
+        let parents: HashMap<u32, u32> = parents().into_iter().collect();
+        let mut kept: HashSet<u32> = HashSet::new();
+        for (&pid, (_, _, found)) in &members {
+            let mut at = *found;
+            let mut pid = pid;
+            while at && kept.insert(pid) {
+                let parent = parents.get(&pid).copied().unwrap_or(0);
+                // A parent that is younger than its child is a reused PID.
+                at = match (members.get(&parent), members.get(&pid)) {
+                    (Some((_, born, _)), Some((_, child, _))) => born <= child,
+                    _ => false,
+                };
+                pid = parent;
+            }
+        }
+        members
+            .into_iter()
+            .filter(|(pid, _)| kept.contains(pid))
+            .map(|(pid, (handle, _, found))| {
+                let path = image_path(handle.as_raw_handle()).unwrap_or_else(|| "?".into());
+                Part {
+                    pid,
+                    name: path.rsplit('\\').next().unwrap_or_default().to_string(),
+                    ending: found.then_some(Ending(handle)),
+                }
+            })
+            .collect()
+    }
+
     /// Stops the console programs of the terminal whose shell is `root`. Windowed programs and
     /// their descendants are released from the job's kill-on-close and keep running.
     pub fn end_terminal(&self, root: u32) {
@@ -387,6 +467,45 @@ fn image_path(process: RawHandle) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..length as usize]))
 }
 
+/// What the process was started with, as Windows keeps it.
+fn command_line(process: RawHandle) -> Option<String> {
+    /// `ProcessCommandLineInformation`, which needs no right to read the process's memory.
+    const COMMAND_LINE: i32 = 60;
+    #[repr(C)]
+    struct Text {
+        length: u16,
+        capacity: u16,
+        chars: *const u16,
+    }
+    // A command line is at most 32767 characters; `usize` gives the alignment of the header.
+    let mut buffer = vec![0usize; 0x10000 / size_of::<usize>() + 4];
+    let bytes = size_of_val(buffer.as_slice()) as u32;
+    let mut needed = 0;
+    // SAFETY: the buffer is as large as stated and suitably aligned.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process,
+            COMMAND_LINE,
+            buffer.as_mut_ptr().cast(),
+            bytes,
+            &mut needed,
+        )
+    };
+    if status < 0 {
+        return None;
+    }
+    // SAFETY: on success the buffer starts with the header, whose pointer leads into the
+    // buffer, to `length` bytes of UTF-16.
+    let text = unsafe {
+        let header = &*buffer.as_ptr().cast::<Text>();
+        if header.chars.is_null() {
+            return None;
+        }
+        std::slice::from_raw_parts(header.chars, usize::from(header.length) / 2)
+    };
+    Some(String::from_utf16_lossy(text))
+}
+
 /// Whether the process opened as `pid` is still the child of `parent` it was listed as.
 fn adoptable(pid: u32, parent: u32, not_older: bool, now: &[(u32, u32)]) -> bool {
     not_older && now.contains(&(pid, parent))
@@ -489,6 +608,41 @@ mod tests {
         assert!(!adoptable(20, 10, false, &now), "older than the parent");
         assert!(!adoptable(21, 10, true, &now), "somebody else's child now");
         assert!(!adoptable(22, 10, true, &now), "gone");
+    }
+
+    #[test]
+    fn finds_a_process_by_its_command_line_with_what_runs_it_and_its_exit_code() {
+        let mut shell = Command::new("cmd")
+            .args(["/d", "/c", "cmd /d /c ping -n 30 127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let job = Job::kill_on_close().unwrap();
+        // SAFETY: the handle stays open while `shell` lives.
+        unsafe {
+            job.assign(shell.as_raw_handle()).unwrap();
+            job.adopt_descendants(shell.id(), shell.as_raw_handle());
+        }
+        wait_for(&job, 3);
+        let ping = |_: u32, line: &str| line.starts_with("ping ");
+        let parts = job.parts(shell.id(), ping);
+        let mut names: Vec<_> = parts.iter().map(|p| p.name.to_lowercase()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["cmd.exe", "ping.exe"],
+            "the shell is not one of them"
+        );
+        let ending = parts.iter().find_map(|p| p.ending.as_ref()).unwrap();
+        assert_eq!(ending.code(), None);
+        assert!(job.parts(shell.id(), |_, _| false).is_empty());
+        job.terminate();
+        shell.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ending.code().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(ending.code(), Some(1));
     }
 
     #[test]

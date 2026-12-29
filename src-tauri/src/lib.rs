@@ -2,6 +2,7 @@
 
 mod about;
 mod appearance;
+mod background_tabs;
 mod badge;
 mod claude;
 mod claude_commands;
@@ -18,6 +19,7 @@ mod instance;
 mod links;
 mod profiles;
 mod recycle;
+mod same_project;
 mod session_delete;
 mod sessions;
 mod state;
@@ -137,6 +139,9 @@ pub fn run() {
             commands::pty_ack,
             commands::pty_busy,
             commands::open_url,
+            background_tabs::background_sessions,
+            background_tabs::background_stop,
+            background_tabs::background_attach,
             commands::state_persist,
             about::about_info,
             about::about_claude,

@@ -22,7 +22,7 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 
 use crate::env::{self, Sources, TabEnv};
 use crate::flow::Flow;
-use crate::job::{Job, ProcessInfo};
+use crate::job::{Job, Part, ProcessInfo};
 use crate::shell;
 
 const BATCH_MAX: usize = 64 * 1024;
@@ -486,6 +486,13 @@ impl PtyManager {
         if let Some(session) = self.session(tab_id, generation) {
             session.flow.ack(bytes);
         }
+    }
+
+    /// The processes of the tab's terminal that `wanted` accepts; see [`Job::parts`].
+    pub fn parts(&self, tab_id: &str, wanted: impl Fn(u32, &str) -> bool) -> Vec<Part> {
+        self.current(tab_id)
+            .map(|session| session.job.parts(session.root_pid, wanted))
+            .unwrap_or_default()
     }
 
     /// Every process in the tab's job, the shell included.

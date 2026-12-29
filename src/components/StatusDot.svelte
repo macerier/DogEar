@@ -31,6 +31,8 @@
       <path class="fill" d="M3.5 2.2 10 6l-6.5 3.8z" />
     {:else if indicator === "prompt"}
       <path class="stroke" d="M4 3 7.6 6 4 9" />
+    {:else if indicator === "away"}
+      <path class="stroke" d="M6 1.8 10.2 6 6 10.2 1.8 6z" />
     {:else if indicator === "ended"}
       <rect class="stroke" x="3" y="3" width="6" height="6" rx="1" />
     {:else if indicator === "failed"}

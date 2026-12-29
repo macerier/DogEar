@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use dogear_claude::background;
 use dogear_claude::launch::is_uuid;
 use dogear_claude::record;
 use dogear_claude::session_files::{self, SessionFiles, GONE};
@@ -13,6 +14,7 @@ use dogear_core::model::State;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::background_tabs;
 use crate::commands::{blocking, Answer, Store};
 use crate::recycle::RecycleBin;
 use crate::sessions::TabSession;
@@ -87,7 +89,8 @@ fn blocking_of(app: &Shared, id: &str, elsewhere: &HashMap<String, u32>) -> Bloc
     }
     let reason = elsewhere
         .get(&id.to_ascii_lowercase())
-        .map(|pid| format!("A running Claude Code has it open (process {pid})."));
+        .map(|pid| format!("A running Claude Code has it open (process {pid})."))
+        .or_else(|| copy_depends_on(app, id).then(|| COPIED.to_string()));
     Blocking {
         held: reason.is_none() && !holders.is_empty(),
         tab_id: holders.first().copied(),
@@ -96,6 +99,36 @@ fn blocking_of(app: &Shared, id: &str, elsewhere: &HashMap<String, u32>) -> Bloc
 }
 
 const IN_A_TAB: &str = "It is running in a tab.";
+const COPIED: &str = "A background session was moved from this one and still depends on it: it \
+                      is kept while the copy runs or a tab holds it.";
+
+/// Deleting it would take the conversation from a copy moved to the background.
+fn copy_depends_on(app: &Shared, id: &str) -> bool {
+    let records = record::read_all(&app.state_dir);
+    let background = background::live_here(&app.claude.dir);
+    let running = session_files::running_here(&app.claude.dir);
+    let tabs: Vec<(Uuid, Option<String>)> = app.store.read(|state| {
+        state
+            .terminal_tabs()
+            .map(|tab| (tab.id, tab.claude_session_id.clone()))
+            .collect()
+    });
+    let in_use = |copy: &str| {
+        let same = |held: &Option<String>| {
+            held.as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(copy))
+        };
+        // What cannot be read may be the copy.
+        background.unread
+            || running.contains_key(&copy.to_ascii_lowercase())
+            || tabs.iter().any(|(_, session)| same(session))
+            || records.iter().any(|(tab_id, record)| {
+                same(&record.session_id) && tabs.iter().any(|(id, _)| id.to_string() == *tab_id)
+            })
+    };
+    let records = records.iter().map(|(_, record)| record);
+    background_tabs::copy_depends_on(&app.claude.dir, id, in_use, records)
+}
 
 fn plan(app: &Shared, id: String, elsewhere: &HashMap<String, u32>) -> DeletePlan {
     let (files, refused) = match session_files::find(&app.claude.dir, &id) {

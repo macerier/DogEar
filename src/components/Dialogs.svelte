@@ -24,6 +24,7 @@
     exportProfiles: { title: "Export variables too?", confirm: "Leave them out" },
     importProfiles: { title: "Import these profiles?", confirm: "Import" },
     deletePath: { title: "Delete this file?", confirm: "Delete" },
+    stopping: { title: "Stopping the background session…", confirm: "" },
   };
 
   const importing = $derived(dialog?.type === "importProfiles" ? dialog.profiles : []);
@@ -90,6 +91,8 @@
           ? "Close this session?"
           : dialog.type === "deleteSessions"
             ? deleting.title
+            : dialog.type === "stopping" && dialog.count > 1
+              ? "Stopping the background sessions…"
             : dialog.type === "importProfiles" && !importing.length
               ? "Nothing to import"
             : dialog.type === "addProjects" && dialog.paths.length > 1
@@ -100,7 +103,12 @@
               ? "Save your changes?"
               : texts[dialog.type].title}
       </h1>
-      {#if dialog.type === "closeSessions"}
+      {#if dialog.type === "stopping"}
+        <p role="status">
+          This can take up to 15 seconds. Nothing is closed until {dialog.count === 1 ? "it has" : "they have"} stopped.
+        </p>
+        <progress aria-label="Stopping"></progress>
+      {:else if dialog.type === "closeSessions"}
         {const busy = $derived(dialog.items.filter((i) => kindOf(i.indicator) !== "rests").length)}
         {#if dialog.hours !== null}
           <p>Waiting for you for more than {dialog.hours} {dialog.hours === 1 ? "hour" : "hours"}:</p>
@@ -120,7 +128,7 @@
             {busy === 1
               ? "1 of them is still working or needs your answer."
               : `${busy} of them are still working or need your answer.`}
-            Closing stops what they are doing.
+            {dialog.behind ? "Closing stops what they are doing, except in background sessions." : "Closing stops what they are doing."}
           </p>
         {/if}
         <p class="dim">The conversations stay in Past sessions.</p>
@@ -314,14 +322,38 @@
           </ul>
         {/if}
       {/if}
+      {#if "behind" in dialog && dialog.behind}
+        {const behind = $derived(dialog.behind)}
+        {const many = $derived(behind.items.length > 1)}
+        <p>{many ? "These are background sessions:" : "This is a background session:"}</p>
+        <ul aria-label="Background sessions">
+          {#each behind.items as item (item.tabIds[0])}
+            <li><strong>{item.label}</strong> {item.activity === "working" ? "working now" : "waiting for you"}</li>
+          {/each}
+        </ul>
+        <fieldset>
+          <legend class="dim">Closing does not stop {many ? "them" : "it"}. What should happen to {many ? "them" : "it"}?</legend>
+          <label>
+            <input type="radio" name="behind" checked={!behind.stop} onchange={() => app.setStopBehind(false)} />
+            {many ? "Leave them running" : "Leave it running"}
+          </label>
+          <label>
+            <input type="radio" name="behind" checked={behind.stop} onchange={() => app.setStopBehind(true)} />
+            <span>{many ? "Stop them" : "Stop it"}
+            <span class="dim">(the conversation is kept; only an answer or command in progress is lost; stopping can take up to 15 seconds)</span></span>
+          </label>
+        </fieldset>
+      {/if}
       <footer>
         <!-- Enter cancels: nothing is killed or run by a reflex. -->
         {const nothing = $derived(
-          (dialog.type === "deleteSessions" && !going.length) || (dialog.type === "importProfiles" && !importing.length),
+          (dialog.type === "deleteSessions" && !going.length) ||
+            (dialog.type === "importProfiles" && !importing.length) ||
+            dialog.type === "stopping",
         )}
         <!-- An export without the variables harms nothing, so that one has the focus. -->
         <button data-default={dialog.type === "exportProfiles" ? undefined : ""} onclick={() => app.cancelDialog()}
-          >{nothing ? "Close" : "Cancel"}</button
+          >{dialog.type === "stopping" ? "Don't close" : nothing ? "Close" : "Cancel"}</button
         >
         {#if dialog.type === "exportProfiles"}
           <button onclick={() => void app.confirmDialog(true)}>Include them</button>
@@ -454,6 +486,26 @@
   }
   .warning {
     color: var(--warn);
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    margin-bottom: 4px;
+    padding: 0;
+  }
+  fieldset label {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  progress {
+    width: 100%;
   }
   footer {
     display: flex;

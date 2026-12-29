@@ -62,12 +62,21 @@ pub fn started_by_the_tab(app: u32) -> bool {
     )
 }
 
-/// Whether a process has this PID, and when it was created as far as that can be told.
+/// The processes of this computer, listed when first asked about and then kept: listing
+/// them is what costs, so one list serves all of a look.
 #[cfg(windows)]
-pub(crate) fn look_up(pid: u32) -> Option<Option<u64>> {
-    system::parents()
-        .contains_key(&pid)
-        .then(|| system::creation_time(pid))
+#[derive(Default)]
+pub struct Processes(std::cell::OnceCell<std::collections::HashMap<u32, u32>>);
+
+#[cfg(windows)]
+impl Processes {
+    /// Whether a process has this PID, and when it was created as far as that can be told.
+    pub fn look_up(&self, pid: u32) -> Option<Option<u64>> {
+        self.0
+            .get_or_init(system::parents)
+            .contains_key(&pid)
+            .then(|| system::creation_time(pid))
+    }
 }
 
 #[cfg(windows)]
@@ -97,8 +106,15 @@ mod system {
         owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
     }
 
+    #[cfg(test)]
+    thread_local! {
+        pub static LISTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
     /// The parent of every process.
     pub fn parents() -> HashMap<u32, u32> {
+        #[cfg(test)]
+        LISTED.set(LISTED.get() + 1);
         let mut found = HashMap::new();
         // SAFETY: plain call; failure gives an invalid handle.
         let Some(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })
@@ -147,6 +163,37 @@ mod system {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[cfg(windows)]
+    #[test]
+    fn one_list_of_processes_serves_every_file_of_a_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let listed = |look: &dyn Fn()| {
+            let before = system::LISTED.get();
+            look();
+            system::LISTED.get() - before
+        };
+        let live = || drop(crate::background::live_here(dir.path()));
+        assert_eq!(listed(&live), 0, "nothing to look up");
+        let me = std::process::id();
+        for n in 0..5 {
+            let file = format!(r#"{{"pid":{me},"sessionId":"{n}","kind":"bg"}}"#);
+            std::fs::write(sessions.join(format!("{n}.json")), file).unwrap();
+        }
+        assert_eq!(listed(&live), 1);
+        let running = || drop(crate::session_files::running_here(dir.path()));
+        assert_eq!(listed(&running), 1);
+        let shared = || {
+            let processes = Processes::default();
+            for _ in 0..4 {
+                crate::background::live(dir.path(), |pid| processes.look_up(pid));
+                crate::background::parked(dir.path(), "ab12", |pid| processes.look_up(pid));
+            }
+        };
+        assert_eq!(listed(&shared), 1);
+    }
 
     /// `(pid, parent, created, windowed)`.
     fn own(table: &[(u32, u32, u64, Option<bool>)]) -> bool {

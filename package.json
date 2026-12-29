@@ -1,7 +1,7 @@
 {
   "name": "dogear",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A terminal workspace for Windows. Tabs are grouped by project, and Claude Code sessions come back after a restart.",
   "license": "MIT",
   "author": "macerier",

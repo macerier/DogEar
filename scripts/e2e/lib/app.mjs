@@ -31,6 +31,8 @@ class Cdp {
 
   send(method, params = {}) {
     return new Promise((done, fail) => {
+      // Sent on a closed socket, it would never be answered nor fail.
+      if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error("the debugging connection closed"));
       this.pending.set(++this.id, { done, fail });
       this.socket.send(JSON.stringify({ id: this.id, method, params }));
     });

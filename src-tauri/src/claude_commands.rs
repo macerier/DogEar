@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 
+use dogear_claude::background;
 use dogear_claude::hook_config::{self, HookAction, HookApplied, HookPreview, HookStatus};
 use dogear_claude::launch::is_uuid;
 use dogear_claude::transcripts::{list_sessions, SessionSummary};
@@ -13,6 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+use crate::background_tabs;
 use crate::claude::TabNotice;
 use crate::commands::{blocking, refresh_active, Answer, Store};
 use crate::profiles::refused_fields;
@@ -28,6 +30,8 @@ pub struct PastSession {
     session: SessionSummary,
     /// The tab that already holds it.
     tab_id: Option<Uuid>,
+    /// `working` or `waiting`, when it runs as a background session now.
+    background: Option<&'static str>,
 }
 
 /// What was known at the start of a tab about why its session might go
@@ -170,6 +174,7 @@ pub async fn sessions_list(app: Store<'_>, project_id: Uuid) -> Answer<Vec<PastS
             })
             .ok_or_else(|| format!("unknown project: {project_id}"))?;
         let found = list_sessions(&app.claude.dir, &path, &mut lock(&app.claude.cache));
+        let behind = background::live_here(&app.claude.dir).sessions;
         Ok(app.store.read(|state| {
             found
                 .into_iter()
@@ -184,7 +189,15 @@ pub async fn sessions_list(app: Store<'_>, project_id: Uuid) -> Answer<Vec<PastS
                                 .is_some_and(|id| id.eq_ignore_ascii_case(&session.id))
                         })
                         .map(|tab| tab.id);
-                    PastSession { session, tab_id }
+                    let background = behind
+                        .iter()
+                        .find(|live| live.session_id.eq_ignore_ascii_case(&session.id))
+                        .map(background_tabs::activity);
+                    PastSession {
+                        session,
+                        tab_id,
+                        background,
+                    }
                 })
                 .collect()
         }))

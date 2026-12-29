@@ -3,7 +3,7 @@ members = ["crates/dogear-core", "crates/dogear-claude", "crates/dogear-files", 
 resolver = "2"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 license = "MIT"
 authors = ["macerier"]
 repository = "https://github.com/macerier/DogEar"

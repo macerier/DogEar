@@ -8,6 +8,7 @@
   import { activeProject, activeTab, sharedSessions, tabTitles, twinText } from "../lib/state/snapshot";
   import { conditions, countsOf, countText, idleText, type Condition, type Counts } from "../lib/state/status";
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
+  import BackgroundMark from "./BackgroundMark.svelte";
   import FileIcon from "./FileIcon.svelte";
   import FileMark from "./FileMark.svelte";
   import { fileTooltip } from "./fileTab";
@@ -312,6 +313,7 @@
                 {/if}
               </span>
               <span class="name">{row.title}</span>
+              {#if row.condition.behind}<BackgroundMark activity={row.condition.behind} />{/if}
               {#if row.tab.file}<FileMark info={$files.files[row.id]} />{/if}
               {#if row.twin}<span class="twin" role="img" aria-label={row.twin}>⧉</span>{/if}
               {#if row.condition.since !== null}

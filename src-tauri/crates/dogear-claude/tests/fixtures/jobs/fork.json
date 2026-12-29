@@ -1,0 +1,22 @@
+{
+  "state": "working",
+  "tempo": "idle",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "forkSourceAlive": true,
+  "forkBoundaryAt": "2026-12-29T11:28:55.603Z",
+  "forkSessionId": "cccccccc-3333-4333-8333-333333333333",
+  "forkParentSessionId": "11111111-1111-4111-8111-111111111111",
+  "interactiveLineage": true,
+  "intent": "hello",
+  "sessionId": "cccccccc-3333-4333-8333-333333333333",
+  "resumeSessionId": "cccccccc-3333-4333-8333-333333333333",
+  "daemonShort": "cccccccc",
+  "cliVersion": "2.1.358",
+  "cwd": "C:\\work",
+  "createdAt": "2026-12-29T11:28:57.246Z",
+  "updatedAt": "2026-12-29T11:29:18.062Z",
+  "backend": "daemon"
+}

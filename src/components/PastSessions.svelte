@@ -4,6 +4,8 @@
   import type { AppController } from "../lib/state/controller";
   import { exactDate, openWith, relativeDate } from "../lib/state/pastSessions";
   import { activeProject } from "../lib/state/snapshot";
+  import { activityText } from "../lib/state/background";
+  import BackgroundMark from "./BackgroundMark.svelte";
   import { menu, type MenuItem } from "./menu";
 
   let { app }: { app: AppController } = $props();
@@ -193,7 +195,12 @@
               class={{ picked }}
               tabindex={index === stop ? 0 : -1}
               disabled={project.missing}
-              title={[title, exactDate(session.lastActivity), opened ? "Open in a tab" : ""]
+              title={[
+                title,
+                exactDate(session.lastActivity),
+                opened ? "Open in a tab" : "",
+                session.background ? `Background session, ${activityText(session.background)}` : "",
+              ]
                 .filter(Boolean)
                 .join("\n")}
               onfocus={() => (current = index)}
@@ -210,6 +217,7 @@
                 {#if opened}<span aria-hidden="true">●</span><span class="spoken">Open in a tab:</span>{/if}
               </span>
               <span class="title">{title}</span>
+              {#if session.background}<BackgroundMark activity={session.background} />{/if}
               <span class="date">{relativeDate(session.lastActivity, $past.loadedAt)}</span>
             </button>
           </li>

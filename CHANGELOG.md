@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2
+
+- Closing lists the background sessions of the tabs concerned and asks whether to leave them running or stop them. Leaving them is the default. A session that is working, or waits for a permission or an answer to a question, brings up the question by itself.
+- Stopping a session can take up to 15 seconds. DogEar shows that it is waiting, and when you are closing something, "Don't close" keeps it open.
+- `exit` in a tab whose background session is working, or needs your answer, closes the tab and says that the session goes on.
+- A background session is marked "bg" on its tab, in the tree and in Past sessions. The mark says whether it is working or waiting for you.
+- A tab no longer resumes a background session of another project that an older version recorded for it, where DogEar can tell. It opens as a shell and names the folder. The session is not touched.
+- A tab that may not resume a session no longer keeps another tab from resuming it.
+- Past sessions does not delete a session while a copy moved from it to the background depends on it: the copy is running or a tab holds it.
+- Fixed: a session moved to the background could be recorded in another tab, which then resumed another tab's conversation at the next start. Earlier versions did this too. [The guide](GUIDE.md#known-limitations) says how to put right a tab that 0.2.1 or older left with the wrong session.
+- Fixed: a tab whose session was running as a [background session](GUIDE.md#background-sessions) was left as a plain shell at the next start. It now asks you to choose "Open it" or "Stop it and resume here".
+
 ## 0.2.1
 
 - Files and folders can be dropped on DogEar from Explorer: on a terminal to insert their paths, on the editor or the tab bar to open files, and on the project list to add folders as projects.

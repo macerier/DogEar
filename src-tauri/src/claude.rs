@@ -234,7 +234,7 @@ pub fn checked(mut status: HookStatus, bundled: &Path) -> HookStatus {
 }
 
 /// The same folder however it is spelled, through links, whether or not it exists yet.
-fn canonical(path: &Path) -> String {
+pub(crate) fn canonical(path: &Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut base = path.as_path();
     let mut rest = Vec::new();

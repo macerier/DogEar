@@ -8,6 +8,7 @@
   import { activeProject, activeTab, profileOf, sharedSessions, tabTitles, twinText } from "../lib/state/snapshot";
   import { conditions, countsOf, countText } from "../lib/state/status";
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
+  import BackgroundMark from "./BackgroundMark.svelte";
   import FileIcon from "./FileIcon.svelte";
   import FileMark from "./FileMark.svelte";
   import { fileTooltip } from "./fileTab";
@@ -199,6 +200,7 @@
                 oncontextmenu={(e) => openActions(e, tabItems(view, project, tab))}
               >
                 <span class="text">{titles[tab.id]}</span>
+                {#if condition.behind}<BackgroundMark activity={condition.behind} />{/if}
                 {#if tab.file}<FileMark {info} />{/if}
                 {#if twin}<span class="twin" role="img" aria-label={twin}>⧉</span>{/if}
                 {#if runtime?.status === "exited" || runtime?.status === "failed"}
@@ -273,6 +275,7 @@
   }
   .tab.idle,
   .tab.off,
+  .tab.away,
   .tab.ended {
     color: var(--dim);
   }

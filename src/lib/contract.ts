@@ -316,6 +316,40 @@ export interface PastSession {
   title: string | null;
   lastActivity: string | null;
   tabId: string | null;
+  /** Set when it runs as a background session now. */
+  background?: BackgroundActivity | null;
+}
+
+/** `asking`: a dialog waits for the user, in the middle of something that is in progress. */
+export type BackgroundActivity = "working" | "waiting" | "asking";
+
+/** The background session of a tab. */
+export interface Background {
+  job: string;
+  activity: BackgroundActivity;
+  /** The tab's terminal has a Claude Code in it, which shows that session. */
+  attached: boolean;
+}
+
+export interface TabBackground {
+  tabId: string;
+  background: Background | null;
+  /** The session was not resumed and the tab asks what to do; names the program that opens it. */
+  ask?: string;
+}
+
+export interface BackgroundListed extends Background {
+  tabId: string;
+  /** The names of the tab's processes that are the window on the session, one for each. */
+  window: string[];
+}
+
+/** A background session that was not stopped. */
+export interface NotStopped {
+  tabId: string;
+  error: string;
+  /** `claude stop` itself failed. */
+  command: boolean;
 }
 
 /** What deleting one past session would move to the Recycle Bin, and whether it may. */
@@ -394,6 +428,8 @@ export interface SavedHistory {
 
 export interface CloseRequested {
   busy: BusyTab[];
+  /** The terminal tabs whose session runs as a background session. */
+  behind?: BackgroundListed[];
 }
 
 export type Unlisten = () => void;
@@ -519,6 +555,12 @@ export interface Backend {
   /** `poll`: the regular look, which may repeat the last answer while the processes are the same. */
   ptyBusy(tabIds: string[], poll?: boolean): Promise<BusyTab[]>;
   openUrl(url: string): Promise<void>;
+  /** The tabs out of `tabIds` whose session runs as a background session now. */
+  backgroundSessions(tabIds: string[]): Promise<BackgroundListed[]>;
+  /** `claude stop` for those sessions; resolves with the ones that did not stop. */
+  backgroundStop(tabIds: string[]): Promise<NotStopped[]>;
+  /** The next start of the tab runs `claude attach`, or resumes when the session has ended. */
+  backgroundAttach(tabId: string): Promise<void>;
   aboutInfo(): Promise<AboutInfo>;
   aboutClaude(): Promise<DetectedClaude>;
   /** The state folder, in Explorer. */
@@ -557,6 +599,7 @@ export interface Backend {
   onSettings(handler: (settings: Settings) => void): Promise<Unlisten>;
   /** One for each change. */
   onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
+  onTabBackground(handler: (event: TabBackground) => void): Promise<Unlisten>;
   onMinimised(handler: (minimised: boolean) => void): Promise<Unlisten>;
   onFileDrag(handler: (drag: FileDrag) => void): Promise<Unlisten>;
 
@@ -624,6 +667,9 @@ export const tauriBackend: Backend = {
   ptyAck: ({ tabId, generation }, bytes) => invoke("pty_ack", { tabId, generation, bytes }),
   ptyBusy: (tabIds, poll) => invoke("pty_busy", { tabIds, poll }),
   openUrl: (url) => invoke("open_url", { url }),
+  backgroundSessions: (tabIds) => invoke("background_sessions", { tabIds }),
+  backgroundStop: (tabIds) => invoke("background_stop", { tabIds }),
+  backgroundAttach: (tabId) => invoke("background_attach", { tabId }),
   aboutInfo: () => invoke("about_info"),
   aboutClaude: () => invoke("about_claude"),
   openDataFolder: () => invoke("data_folder_open"),
@@ -658,6 +704,7 @@ export const tauriBackend: Backend = {
   onNoticeCleared: (handler) => subscribe("notice-cleared", handler),
   onSettings: (handler) => subscribe("settings", handler),
   onTabStatus: (handler) => subscribe("tab-status", handler),
+  onTabBackground: (handler) => subscribe("tab-background", handler),
   onMinimised: (handler) => subscribe("minimised", handler),
   onFileDrag: (handler) =>
     getCurrentWebview().onDragDropEvent(({ payload }) => {

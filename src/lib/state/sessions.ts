@@ -31,6 +31,7 @@ const LABELS: Partial<Record<Indicator, string>> = {
   working: "Working",
   background: "Working in background",
   ended: "Ended",
+  away: "Background session",
   off: "Not started",
   starting: "Starting",
 };
@@ -61,6 +62,7 @@ export function sessionRows(
             ...{ claude: true, resumed, runtime, status, processes: undefined },
             idleAfterMinutes: sources.settings?.idleAfterMinutes,
             seen: seenOf(tab, sources),
+            background: sources.behind?.[tab.id],
           },
           now,
         );
@@ -126,6 +128,7 @@ const RANK: Partial<Record<Indicator, number>> = {
   working: 2,
   background: 2,
   ended: 3,
+  away: 3,
   failed: 3,
   unknown: 4,
   starting: 4,

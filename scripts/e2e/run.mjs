@@ -8,6 +8,8 @@ import about from "./suites/about.mjs";
 import appearance from "./suites/appearance.mjs";
 import basic from "./suites/basic.mjs";
 import claude from "./suites/claude.mjs";
+import claudeAttach from "./suites/claude-attach.mjs";
+import claudeBackground from "./suites/claude-background.mjs";
 import claudeHook from "./suites/claude-hook.mjs";
 import claudeOptions from "./suites/claude-options.mjs";
 import claudePast from "./suites/claude-past.mjs";
@@ -33,7 +35,7 @@ import terminal from "./suites/terminal.mjs";
 import upgrade from "./suites/upgrade.mjs";
 
 // A run has four minutes, so the suite goes in parts, one after the other.
-const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade], [about], [editor], [drop], [closeConsole]];
+const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade], [about], [editor], [drop], [closeConsole], [claudeBackground], [claudeAttach]];
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const part = process.argv.find((a) => a.startsWith("--part="));

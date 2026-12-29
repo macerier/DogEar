@@ -1,3 +1,5 @@
+import type { NotStopped } from "../contract";
+
 // What the user reads for each notice code of the backend.
 const SENTENCES: Record<string, string> = {
   old_state_not_copied:
@@ -52,15 +54,30 @@ const DETAILED: Record<string, (detail: string) => string> = {
 };
 
 // About one tab; `tab` names it.
+/** Why `claude attach` or `claude stop` may not reach a background session. */
+const NOT_REACHED =
+  "Likely causes: a launcher of your own that gives Claude Code a separate configuration folder (DogEar runs " +
+  "this command without your launcher), or agent view turned off (disableAgentView). Older versions of " +
+  "Claude Code may not have the command.";
+
+/** The detail of `stop_failed` and `resume_stop_failed`: the causes only when the command failed. */
+export const whyNotStopped = ({ error, command }: NotStopped): string => (command ? `${error} ${NOT_REACHED}` : error);
+
 const TAB_SENTENCES: Record<string, (tab: string, detail: string) => string> = {
   session_untracked: (tab, cause) =>
     `${tab}: this session is not being recorded, so the tab may not return to it after a restart. ${UNTRACKED[cause] ?? UNTRACKED.launcher}`,
   session_elsewhere: (tab, holder) =>
     `${tab}: its Claude session is open in ${holder}, so this tab was opened as a plain shell. Starting Claude here begins a new session.`,
+  session_foreign: (tab, folder) =>
+    `${tab}: the Claude session recorded for it belongs to ${folder}, so this tab was opened as a plain shell. The session itself is untouched, and you can find it under Past sessions if that folder is a project in DogEar. Starting Claude here begins a new session.`,
   session_missing: (tab) =>
     `${tab}: the saved Claude session was not found, so a new session was started. Other sessions of this project are listed under Past sessions.`,
   resume_failed: (tab) =>
     `${tab}: the Claude session could not be resumed, so the tab is now a shell. The session is kept and will be tried again at the next start; you can also close this tab and open it from Past sessions.`,
+  attach_failed: (tab, job) =>
+    `${tab}: claude attach ${job} failed, so the tab is a shell; what it said is above the prompt. The background session is kept. ${NOT_REACHED}`,
+  stop_failed: (tab, why) => `${tab}: nothing was closed. ${why}`,
+  resume_stop_failed: (tab, why) => `${tab}: the session was not resumed here. ${why}`,
   claude_not_started: (tab, why) =>
     `${tab}: Claude Code was not started, so the tab is a shell. ${why}`,
   profile_missing: (tab) =>
@@ -68,7 +85,7 @@ const TAB_SENTENCES: Record<string, (tab: string, detail: string) => string> = {
 };
 
 /** Notices whose detail is part of the sentence. */
-const WORDED = new Set(["session_untracked", "session_elsewhere", "claude_not_started"]);
+const WORDED = new Set(["session_untracked", "session_elsewhere", "session_foreign", "claude_not_started", "attach_failed", "stop_failed", "resume_stop_failed"]);
 
 /** Codes of notices that stay on screen: the condition lasts as long as the application runs. */
 export const PERSISTENT_NOTICES = new Set(["state_saving_disabled"]);

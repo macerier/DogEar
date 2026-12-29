@@ -5,8 +5,10 @@
 use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::launch::is_uuid;
 
@@ -166,9 +168,9 @@ pub fn delete(claude_dir: &Path, id: &str, bin: &impl Bin) -> Result<(), String>
 /// What `sessions/<pid>.json` says, as far as it is needed here.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Live {
-    pid: u32,
-    session_id: String,
+pub(crate) struct Live {
+    pub pid: u32,
+    pub session_id: String,
     /// When the process was created, as a Windows file time written out.
     proc_start: Option<String>,
     /// Unix milliseconds.
@@ -190,24 +192,92 @@ fn same_process(live: &Live, created: Option<u64>) -> bool {
         return recorded == created;
     }
     // Older files: a process younger than the file has taken the PID over.
-    let created_ms = (created / 10_000).saturating_sub(11_644_473_600_000);
-    live.started_at.is_none_or(|at| created_ms <= at + 1000)
+    live.started_at
+        .is_none_or(|at| unix_ms(created) <= at + 1000)
+}
+
+fn unix_ms(file_time: u64) -> u64 {
+    (file_time / 10_000).saturating_sub(11_644_473_600_000)
+}
+
+/// How long ago a file must have been written for a process whose start can not be told to
+/// count as writing it.
+const BEING_WRITTEN: Duration = Duration::from_secs(60);
+
+/// Whether the process with the PID of a file that can not be read may be the one that writes
+/// it. A crash leaves a cut file behind, and Windows gives its PID to another program, which
+/// is younger than the file.
+fn may_be_writing(path: &Path, created: Option<u64>) -> bool {
+    let Ok(written) = fs::metadata(path).and_then(|m| m.modified()) else {
+        return true;
+    };
+    match created {
+        Some(created) => written
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|at| unix_ms(created) <= at.as_millis() as u64 + 1000),
+        None => written.elapsed().map_or(true, |age| age < BEING_WRITTEN),
+    }
+}
+
+/// The files of the Claude Code processes now running, with all that they say.
+pub(crate) struct Files {
+    pub found: Vec<(Live, Value)>,
+    /// The file of a process that is still there could not be read, as while Claude Code
+    /// writes it: what it says is unknown, not nothing.
+    pub unread: bool,
+}
+
+pub(crate) fn live(claude_dir: &Path, look: impl Fn(u32) -> Process) -> Files {
+    let mut files = Files {
+        found: Vec::new(),
+        unread: false,
+    };
+    for path in entries(&claude_dir.join("sessions")) {
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let read = fs::read(&path);
+        if matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            continue;
+        }
+        let parsed = read
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        match parsed {
+            // One that names no session is none of what is looked for.
+            Some(file) => {
+                if let Ok(live) = Live::deserialize(&file) {
+                    if look(live.pid).is_some_and(|created| same_process(&live, created)) {
+                        files.found.push((live, file));
+                    }
+                }
+            }
+            // The name is the PID; a leftover of a process that is gone says nothing.
+            None => {
+                let pid = path.file_stem().and_then(|s| s.to_str()?.parse().ok());
+                files.unread |= pid
+                    .and_then(&look)
+                    .is_some_and(|created| may_be_writing(&path, created));
+            }
+        }
+    }
+    files
 }
 
 /// The sessions that a Claude Code now running says it has: id in lower case, PID.
 pub fn running(claude_dir: &Path, look: impl Fn(u32) -> Process) -> HashMap<String, u32> {
-    entries(&claude_dir.join("sessions"))
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .filter_map(|path| serde_json::from_slice::<Live>(&fs::read(path).ok()?).ok())
-        .filter(|live| look(live.pid).is_some_and(|created| same_process(live, created)))
-        .map(|live| (live.session_id.to_ascii_lowercase(), live.pid))
+    live(claude_dir, look)
+        .found
+        .into_iter()
+        .map(|(live, _)| (live.session_id.to_ascii_lowercase(), live.pid))
         .collect()
 }
 
 /// [`running`] with the processes of this computer.
 #[cfg(windows)]
 pub fn running_here(claude_dir: &Path) -> HashMap<String, u32> {
-    running(claude_dir, crate::ancestry::look_up)
+    let processes = crate::ancestry::Processes::default();
+    running(claude_dir, |pid| processes.look_up(pid))
 }
 
 #[cfg(test)]

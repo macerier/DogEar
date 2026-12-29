@@ -1,6 +1,7 @@
 //! The sequences seen with Claude Code 2.1.358 (recorded from its hook events), fed through
 //! the hook's line format into the state machine.
 
+use dogear_claude::background::{Activity, Asks};
 use dogear_claude::events;
 use dogear_claude::status::{Machine, SessionState, Status};
 
@@ -606,6 +607,27 @@ fn claude_gone_without_saying_so_and_the_shell_ending() {
     let mut shell = Tab::silent();
     shell.machine.shell_ended(7);
     shell.is(Ended, false, false);
+}
+
+/// A window opened on a background session that waits already: no event of the dialog comes.
+#[test]
+fn a_background_session_is_taken_up_as_it_waits() {
+    let taken = |activity| {
+        let mut tab = Tab::silent();
+        tab.machine.background(S, Some(activity), Some(500), 1000);
+        assert_eq!(tab.since(), Some(500));
+        tab
+    };
+    taken(Activity::Idle).waiting();
+    taken(Activity::Waiting(Asks::Other)).waiting();
+    taken(Activity::Waiting(Asks::Permission))
+        .asking()
+        .answer()
+        .working();
+    // One key does not answer a whole question.
+    let mut asked = taken(Activity::Waiting(Asks::Input));
+    asked.asking().answer().asking();
+    asked.stop(&[]).waiting();
 }
 
 #[test]

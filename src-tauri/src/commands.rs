@@ -15,6 +15,7 @@ use dogear_core::model::{
     ColorScheme, GroupPatch, Panels, ProfileKind, Seen, Settings, Tab, SHELL_PROFILE_ID,
 };
 use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
+use dogear_pty::args::Dialect;
 use dogear_pty::{shell, PtyError, StartRequest, TabBusy};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
@@ -24,6 +25,7 @@ use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 use crate::appearance::ImportPreview;
+use crate::background_tabs::{self, Background, TabBackground};
 use crate::claude::{Arguments, Plugin, TabNotice};
 use crate::claude_commands::Causes;
 use crate::sessions::{self, Composing};
@@ -32,7 +34,7 @@ use crate::tracker::{Start, TabStatus};
 use crate::{close, links, window};
 
 /// Longest a terminal start waits for the folder to answer.
-const FOLDER_TIMEOUT: Duration = Duration::from_secs(5);
+pub const FOLDER_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub type Answer<T> = Result<T, String>;
 pub type Store<'a> = State<'a, Shared>;
@@ -496,12 +498,18 @@ pub async fn pty_start(
             record.as_ref(),
             &ours.text,
         );
+        let foreign = plan
+            .launch
+            .resumed
+            .then(|| app.store.read(|state| state.clone()))
+            .and_then(|state| app.foreign_folder(&state, &tab, record.as_ref()));
         let elsewhere = plan
             .session
             .as_ref()
+            .filter(|_| foreign.is_none())
             .and_then(|s| s.id.as_deref())
             .and_then(|session| app.session_holder(tab_id, session));
-        if elsewhere.is_some() {
+        if elsewhere.is_some() || foreign.is_some() {
             plan.without_the_session();
             // The record would bring the session back at the next start. One that
             // stays is met by the same rule.
@@ -558,9 +566,51 @@ pub async fn pty_start(
                 }
             }
         }
+        // A session that runs in the background is not resumed: Claude Code would refuse.
+        let attaching = lock(&app.attaching).remove(&tab_id);
+        let (mut background, mut ask, mut attach) = (None, None, false);
+        let session = plan.session.as_ref().and_then(|s| s.id.as_deref());
+        let found = session
+            .filter(|_| plan.launch.command.is_some())
+            .and_then(|id| {
+                let tab = Tab {
+                    claude_session_id: Some(id.to_string()),
+                    ..tab.clone()
+                };
+                background_tabs::find(&app, &tab, record.as_ref())
+            });
+        if let Some(found) = found {
+            let job = found.job_id.clone().unwrap_or_default();
+            let program = background_tabs::program(&app, &tab);
+            let line = attaching
+                .then(|| {
+                    let path = program
+                        .env
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                        .map(|(_, value)| value.as_os_str())
+                        .unwrap_or_default();
+                    let shell = shell::resolve(settings.shell.as_deref(), path)?;
+                    background_tabs::attach_line(&program, &job, Dialect::of(&shell))
+                })
+                .flatten();
+            attach = line.is_some();
+            ask = (!attach).then(|| program.name.clone());
+            plan.launch.command = line;
+            plan.launch.resumed = false;
+            plan.launch.notice = None;
+            background = Some(Background {
+                job,
+                activity: background_tabs::activity(&found),
+                said: found.activity,
+                attached: attach,
+            });
+        }
         let start = Start {
             resumed: plan.launch.resumed,
             claude: plan.session.is_some() && plan.launch.command.is_some(),
+            attach,
+            background: background.clone(),
             causes: Causes {
                 outdated: ours.outdated.is_some(),
                 files: ours.files_failed,
@@ -606,7 +656,7 @@ pub async fn pty_start(
             }
             if plan.session.is_some() {
                 app.tracker
-                    .register(&app.state_dir, tab_id, generation, start);
+                    .register(&app.state_dir, tab_id, generation, start.clone());
             }
             let started = app.ptys.start(
                 request,
@@ -640,6 +690,14 @@ pub async fn pty_start(
             app.ptys.kill(&id);
             return Ok(kind);
         }
+        if background.is_some() {
+            let told = TabBackground {
+                tab_id: id.clone(),
+                background,
+                ask,
+            };
+            let _ = handle.emit("tab-background", told);
+        }
         if let Some(notice) = plan.launch.notice {
             let notice = TabNotice {
                 code: notice.code(),
@@ -656,10 +714,12 @@ pub async fn pty_start(
             };
             let _ = handle.emit("notice", notice);
         }
-        if let Some(holder) = elsewhere {
+        let taken = elsewhere.map(|holder| ("session_elsewhere", holder.to_string()));
+        let taken = taken.or(foreign.map(|folder| ("session_foreign", folder)));
+        if let Some((code, detail)) = taken {
             let notice = TabNotice {
-                code: "session_elsewhere",
-                detail: holder.to_string(),
+                code,
+                detail,
                 tab_id: id,
             };
             let _ = handle.emit("notice", notice);

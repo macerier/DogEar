@@ -17,11 +17,13 @@ The app does this by adding one option to the command that starts Claude Code: `
 What the app writes, all in `%APPDATA%\DogEar`:
 
 - `claude-plugin\`, `claude-plugin-interrupt\` and `hook\dogear-hook.exe`, the plugin (in two variants, one with `Interrupt`) and the hook program. The app checks them at every start and restores them if they are missing or out of date.
-- `sessions\<tab id>.json`, written by the hook when a session starts or ends in a tab: the session ID, the transcript path, the folder, the event and its source, and the time.
+- `sessions\<tab id>.json`, written by the hook when the session of a tab starts or ends, also in the [background](#background-sessions): the session ID, the transcript path, the folder, the event and its source, and the time. It can also hold the ID of the background job, the ID of the session the tab had before and when that one started, and whether the session was run in the tab itself. `sessions\records.lock` keeps two hooks from changing these files at once.
 - `sessions\<tab id>.events`, one line for each hook event that bears on the state: the time, the session ID, the kind of event and, where there is one, the tool's name, the ID of the prompt or subagent and a few flags. When Claude ends a turn, the line also has the IDs of the subagents and background commands that are running. When a subagent ends a turn, it has the IDs of the background commands. When a tool leaves a command running in the background, its ID. It starts empty each time the tab's terminal starts.
 - `last-version`, the version of DogEar that ran last, so that an update is mentioned once.
 
 The files in `sessions\` hold no text of the conversation: no prompts, no answers, no commands, and nothing a tool was given or returned apart from the ID of a background command. The hook looks at how a prompt begins to tell a background task's report from a message of yours, and records only which of the two it was.
+
+In Claude Code's own folder the app reads the transcripts and two kinds of files about running and background sessions, `sessions\<process id>.json` and `jobs\<job id>\state.json`. It does not change any of them.
 
 ### The mouse in Claude Code
 
@@ -32,7 +34,7 @@ There are two ways to switch:
 - Run `/tui fullscreen` in Claude Code, or `/tui default` to go back. This changes Claude Code's own setting, so it applies to every session on the computer, in any terminal.
 - Set "Interface" in a [Claude profile set up in the form](#claude-profiles-set-up-in-the-form). It applies only to the tabs of that profile and needs Claude Code 2.1.358 or newer.
 
-"Interface" works through the variable `CLAUDE_CODE_NO_FLICKER`, which DogEar sets for the tab when it starts Claude there: `1` for "Fullscreen", `0` for "Classic", nothing for "Claude's default". It stays set in the tab's shell after Claude exits. A variable of that name among the profile's own variables wins over the field, and `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` keeps Claude Code in classic even with "Fullscreen". A profile with its own command has no such field, but you can add `CLAUDE_CODE_NO_FLICKER` to its variables.
+"Interface" works through the variable `CLAUDE_CODE_NO_FLICKER`, which DogEar sets for the tab when it starts Claude there: `1` for "Fullscreen", `0` for "Classic", nothing for "Claude's default". It has no effect on a [background session](#background-sessions) that you open in a tab, which is always fullscreen. The variable stays set in the tab's shell after Claude exits. A variable of that name among the profile's own variables wins over the field, and `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` keeps Claude Code in classic even with "Fullscreen". A profile with its own command has no such field, but you can add `CLAUDE_CODE_NO_FLICKER` to its variables.
 
 Who gets the mouse over a Claude tab:
 
@@ -66,6 +68,7 @@ Each tab has a mark in the tree and in the tab bar, and hovering it says the sam
 | Blue ring that turns around a dot | Its turn is over, and subagents, or commands they wait for, are still running |
 | Small grey square at the lower right of an amber mark | Claude waits, and a command is still running in the background |
 | Grey dashed ring | State not known yet |
+| Grey diamond | The session runs as a [background session](#background-sessions) that the tab does not show, whether it is working there or waiting for you |
 | Grey square | Claude has exited and the shell remains |
 | Grey dash | The terminal is not started yet |
 | Red cross | The terminal failed to start or has exited |
@@ -102,7 +105,7 @@ The option goes where the profile's commands have `{claude_args}`, by default at
 
 ### Resuming
 
-A Claude tab that has a session starts with the profile's resume command, by default `{command} --resume {session_id} {claude_args}`. After `/exit` the tab is an ordinary shell, and at the next start it begins a new session. If the saved session no longer exists, or Claude does not resume it, the app says so; in the second case the session is kept and tried again at the next start. A name given with `/rename` becomes the tab title, unless you renamed the tab yourself.
+A Claude tab that has a session starts with the profile's resume command, by default `{command} --resume {session_id} {claude_args}`. A session that is running in the background is not resumed this way; the tab [asks what to do](#what-a-tab-does-with-one). After `/exit` the tab is an ordinary shell, and at the next start it begins a new session. If the saved session no longer exists, or Claude does not resume it, the app says so; in the second case the session is kept and tried again at the next start. A name given with `/rename` becomes the tab title, unless you renamed the tab yourself.
 
 If Claude has run in a tab for about 30 seconds and the hook has not reported a session, the app says that the tab may not return to it, and why. The usual cause is a launcher that does not pass its arguments on to Claude Code.
 
@@ -112,7 +115,7 @@ The app reads Claude Code's transcripts for titles, for Past sessions and, when 
 
 The app adds its option only to the command of a profile. If you leave Claude in a Claude tab and type `claude` there again, or if your launcher does not pass its arguments on, the new session is not recorded. "Track sessions started by hand" in Settings covers both cases. This is optional, and it is the only feature that changes a file of Claude Code: it adds one entry under `SessionStart` and one under `SessionEnd` in Claude's `settings.json` (in the folder named by `CLAUDE_CONFIG_DIR`, otherwise `%USERPROFILE%\.claude`).
 
-The changes are shown first and written only after you confirm. The rest of the file stays byte for byte as it was, and a copy is made next to it as `settings.json.dogear-backup-<time>`. If another program writes to the file while DogEar is changing it, that version is kept and you are asked for a new preview. Should the file change twice in that moment, the message names the file that holds the other version. A file that is not valid, or has an unexpected shape, is left alone. Outside DogEar's terminals the hook does nothing.
+The changes are shown first and written only after you confirm. The rest of the file stays byte for byte as it was, and a copy is made next to it as `settings.json.dogear-backup-<time>`. If another program writes to the file while DogEar is changing it, that version is kept and you are asked for a new preview. Should the file change twice in that moment, the message names the file that holds the other version. A file that is not valid, or has an unexpected shape, is left alone. Outside DogEar's terminals the hook does nothing, except for a background session that belongs to one of your tabs.
 
 These two entries tell which session a tab is in and when it ends, and nothing about what it is doing, so the tab of a session followed only through them says that its state is not known.
 
@@ -128,15 +131,84 @@ A right click on a session, or the Menu key, opens a menu: open it, open it with
 
 DogEar shows the title, the date and the file of what it is about to delete, and asks first. The transcript goes to the Recycle Bin together with the other files that carry the session's ID in Claude's folder: subagent transcripts and saved tool results, copies of edited files, the task list, the session's environment, its debug log and unsent telemetry. If the Recycle Bin cannot take a file, it stays where it is. Prompt history, plans, shell snapshots and the project's memory are shared between sessions, so they are left alone.
 
-A session that is running, in a tab or in another terminal, cannot be deleted; for one in a tab, the menu offers to go there. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
+A session that is running, in a tab, in another terminal or in the background, cannot be deleted; for one in a tab, the menu offers to go there. DogEar also refuses to delete a session that a background copy still depends on: one that was moved from it and that is running or that a tab holds. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
+
+### Background sessions
+
+Claude Code can move a session out of its terminal into a background service of its own, where it goes on without a window. That happens when you:
+
+- run `/background` or `/bg`;
+- press the left arrow on an empty prompt, which asks for no confirmation, even while Claude is answering;
+- choose "Move to background and exit" when Claude Code warns you on exit that something is still running;
+- start one with `claude --bg`.
+
+A moved session goes on as a copy with a new ID. With the left arrow, an answer in progress starts over. A command running in the foreground is stopped, with the left arrow and with `/bg`. `esc` takes you back to the conversation, but you are in the copy by then.
+
+Closing the tab or DogEar does not stop a background session. It goes on working and using your plan, and one that seems to be waiting can start again by itself, for example when a command it was running ends. According to Claude Code's documentation, a background session ends after about an hour of inactivity and when the computer is shut down. Its conversation is kept and can be resumed.
+
+`claude agents` lists the background sessions, and `claude stop <id>` stops one. Both see the sessions of one Claude folder, so for a profile that sets `CLAUDE_CONFIG_DIR`, run them in a tab of that profile.
+
+DogEar's behaviour described here was checked with Claude Code 2.1.358. It relies on files that Claude Code does not document. With another version the mark and the question may be missing, and a tab may then only say that its session could not be resumed.
+
+#### What a tab does with one
+
+A tab keeps its conversation when the session in it is moved, and follows the copy. After `/bg` the tab is a shell again. After the left arrow it shows Claude Code's agent view, the list of its background sessions. `/clear`, `/branch` and `/resume` inside a background session move the tab to the new session too. `/fork` and `claude --bg` make separate sessions, which no tab takes over.
+
+A copy writes no transcript before its first turn ends. If the tab has to resume while the copy has none and is no longer running, it resumes the session the copy was moved from, which holds the same conversation. When DogEar cannot read Claude Code's files at that moment, it tries the copy instead, and if that fails, the tab tries again at its next start. Once the copy has a transcript, Past sessions lists both.
+
+When a tab would resume a session that is running in the background, after a restart or when you open it from Past sessions, it starts as a plain shell and asks above the terminal:
+
+| Choice | What happens | What to expect |
+|---|---|---|
+| "Open it" | The tab runs `claude attach <id>` | The session keeps the options it was started with, not the ones the profile has now, and is always fullscreen. Closing the tab leaves it running. `/exit` or Ctrl+C twice goes to the agent view and the session goes on; `/stop` ends it |
+| "Stop it and resume here" | DogEar runs `claude stop <id>`, then resumes the session with the profile's options | An answer or a command in progress is lost |
+
+If the session ends while the question is open, the tab offers "Resume" instead. If something is running in the tab's shell, end it before you answer. Stopping can take up to 15 seconds. If you start something in the shell during that time, DogEar leaves it running and does not resume yet: end it, then choose "Resume".
+
+When the session does not stop, DogEar says so and the question stays. When `claude attach` fails, DogEar says so and the tab asks again. Leaving `claude attach` yourself is not a failure: the session goes on in the background, and the tab shows that it does.
+
+To attach and stop, DogEar runs the profile's Claude Code: the "Program" field, or the `claude` that the profile's command names, or else the one on the `PATH`. A launcher of your own is not used.
+
+A tab shows a background session after "Open it", after the left arrow, or after you type `claude attach` in the shell of the tab that holds it. It then has its state, title and counts like any other. Any other program you start in that shell is an ordinary program, and closing asks about it as usual. "bg" next to the name marks a background session on the tab, in the tree and in Past sessions, blue while it works. A tab gets the mark once its terminal has started. A tab that does not show its session has a grey diamond and is listed as "Background session" in the Sessions view. It is not counted as working or waiting, and "Close idle" leaves it alone.
+
+#### Closing tabs with background sessions
+
+When you close a tab, a group, a project, several sessions from the Sessions view or DogEar, the question lists the background sessions of those tabs, including tabs that have not started:
+
+- "Leave it running", the default. Nothing is sent to the session.
+- "Stop it", which runs `claude stop`. An answer or a command in progress is lost, and it can take up to 15 seconds. The conversation is kept.
+
+A session that is working brings up this question by itself, and so does one that has stopped at a permission request or a question of Claude's. A session that only waits for your next message is listed if there is a question anyway, and is otherwise left running without one. A session that two tabs hold is listed once.
+
+While DogEar stops the sessions, a dialog says so, and nothing is closed until they have stopped. "Don't close" keeps everything open; the stops already asked for go on. If a session you chose to stop does not stop, nothing is closed, although others may already have stopped. Close again to leave it running.
+
+From the Sessions view, a tab can stay open because it changed while you were asked. Its background session is then not stopped, and the view says so. A session that two tabs hold is stopped if either of them closes. With "Stop it", stopping takes a moment, and a tab with no background session to stop can start working, need your answer or finish a turn meanwhile. DogEar leaves such a tab open and asks about it again.
+
+`exit` in a tab's shell closes the tab without this question, and a background session of the tab goes on. If it is working, or waits for a permission or an answer, DogEar tells you that it goes on and that you can find it under Past sessions.
+
+A shell command that was running in the background before the session was moved still belongs to the tab's terminal, and closing the tab stops it.
+
+With "Track sessions started by hand" on, the closing question can also list the session of a Shell tab. Such a tab has no mark.
+
+#### Options and environment
+
+A background session keeps the model, permission mode, settings, MCP servers and plugin it was started with until it is stopped and resumed. Claude Code's background service takes the environment of whatever started it first, and background sessions can get that environment instead of the variables of their own profile. In our tests, a session of a profile with another `ANTHROPIC_BASE_URL` was stopped with an error for this reason.
+
+#### Turning background sessions off
+
+Set `"disableAgentView": true` in Claude Code's `settings.json`, or put it in the "Extra settings (JSON)" of a profile to turn it off for that profile's tabs only. The left arrow then does nothing, `/bg` is an unknown command, the exit warning no longer offers to move the session, and `claude agents` is refused. Subagents and commands in the background still work. Stop your background sessions first. With the variable `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, Claude Code also refuses `claude attach` and `claude stop`, and it still refuses to resume a session that is running in the background.
+
+To turn off only the left arrow, set `"leftArrowOpensAgents": false` in `%USERPROFILE%\.claude.json`. In `settings.json` it has no effect.
 
 ## Closing tabs
 
 When you close a tab, a group, a project or DogEar itself, the programs in the terminals concerned are told that their terminal is closing and have up to 2 seconds to leave. A console program that is still running after that is stopped, and programs with a window stay open. When you close DogEar, it asks its questions and saves first. Then the window disappears, and the process ends once the programs have left or the 2 seconds are over. If you start DogEar again in that moment, it opens after the old one has gone.
 
+A [background session](#background-sessions) is not one of these programs: it goes on unless you choose to stop it.
+
 The wait is there for Claude Code. It counts a fullscreen session that is killed in its first ten seconds or so as a failed start, and after two or three of those it turns fullscreen off for every session on the computer. Stopping it outright, as DogEar did up to 0.2.0, could do that when you closed DogEar right after your Claude tabs had come back. Given the moment to leave, Claude Code normally does not count the start. When several sessions leave at once, it sometimes loses one of these corrections and counts that start after all: in our tests with three new tabs, 9 times in 203 closes. After one counted start, the next session opens in the classic interface. Any later fullscreen session that stays open for about ten seconds clears the count.
 
-Because Claude Code now leaves by itself, your own `SessionEnd` hooks run when a tab or DogEar closes. A hook that takes longer than about 2 seconds is cut off.
+Because Claude Code now leaves by itself, your own `SessionEnd` hooks run when a tab or DogEar closes. A hook that takes longer than about 2 seconds is cut off. A background session does not end at that moment.
 
 Claude Code gets no such moment if DogEar crashes, is ended from Task Manager or by an installer, or the computer loses power. A profile with "Interface" set to "Fullscreen" is not affected by the count of failed starts: its tabs start in fullscreen even after Claude Code has turned it off elsewhere. To turn it back on for the other sessions, run `/tui fullscreen` in Claude Code. An update of Claude Code also resets it.
 
@@ -386,7 +458,7 @@ For example, a "Reviewer" profile could use the `plan` permission mode, disallow
 
 The form shows the exact commands that will start and resume Claude, the files they point to and the variable that "Interface" sets. The system prompt and the extra settings are written to files in `%APPDATA%\DogEar\profiles\`, so quotes, line breaks and `$` reach Claude as you typed them. Values of variables are hidden in the preview until you click "Show values".
 
-Every option is given again when a session is resumed. The system prompt is the exception on Claude's side: Claude Code keeps the one a conversation began with, so changed text applies to new conversations, and to existing ones only after they are compacted.
+Every option is given again when a session is resumed. A [background session](#options-and-environment) that you open keeps the ones it was started with. The system prompt is another exception, on Claude's side: Claude Code keeps the one a conversation began with, so changed text applies to new conversations, and to existing ones only after they are compacted.
 
 DogEar adds its own plugin option and `--resume`, so extra arguments cannot contain `--resume`, `--continue`, `--session-id` and similar options, or one that has its own field. `--bare`, `--safe-mode` and `"disableAllHooks": true` are accepted with a warning: they turn off the hooks that DogEar uses to follow the session.
 
@@ -430,7 +502,7 @@ A version 1 file gets the Claude profile added when it is first read. Before a f
 
 Projects, groups and tabs are stored in `state.json` in the same folder; a file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
-Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. A Claude profile with "Interface" set adds `CLAUDE_CODE_NO_FLICKER`. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
+Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. In a [background session](#background-sessions) they can be those of another tab, so your own scripts should not rely on them there. A Claude profile with "Interface" set adds `CLAUDE_CODE_NO_FLICKER`. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 
 The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APPDATA%\DogEar` does not, the first start copies the projects, tabs, settings and session records to the new folder and leaves the old one as it was.
 
@@ -449,7 +521,7 @@ The first start after an update shows a note with the new version and a "Changel
 
 ## Updating and going back to an older version
 
-To update, run the newer installer. It replaces the installed copy in its folder without uninstalling it first, and leaves your projects, tabs, settings and session records in `%APPDATA%\DogEar` as they are. If DogEar is open, the installer asks before closing it, which ends every terminal and session in it. In silent mode (`/S`) it closes it without asking. With the portable zip, close DogEar and unpack the new version in place of the old one.
+To update, run the newer installer. It replaces the installed copy in its folder without uninstalling it first, and leaves your projects, tabs, settings and session records in `%APPDATA%\DogEar` as they are. If DogEar is open, the installer asks before closing it, which ends every terminal in it and the sessions running there. Background sessions go on. In silent mode (`/S`) it closes it without asking. With the portable zip, close DogEar and unpack the new version in place of the old one.
 
 From 0.1.2 on, an installer refuses to install over a newer version. The installers of 0.1.0 and 0.1.1 allow it. To go back, copy `%APPDATA%\DogEar` somewhere safe, uninstall DogEar, which leaves that folder in place, then run the older installer.
 
@@ -459,7 +531,7 @@ An older version does not always understand what a newer one saved:
 - A `settings.json` in a newer format is read as far as possible and not changed.
 - In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings.
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab.
 
 ### Going back from 0.2.0
 
@@ -476,6 +548,12 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 
 ## Known limitations
 
+- DogEar 0.2.1 and older could record a background session in the wrong tab. When the two tabs were in the same project, DogEar cannot detect this, and the tab goes on with the wrong conversation. It also cannot when nothing shows any more that the session ran in the background. Where it can tell that the session belongs to another project, the tab opens as a shell, names that folder and leaves the session alone. To put it right, close the tab and open the right session from Past sessions.
+- After you type `claude attach` in a tab that has gone back to the session the copy came from, the tab stays linked to that older session.
+- If two tabs hold the same session and it is moved to the background, neither takes the copy.
+- A Shell tab has no mark for a background session.
+- DogEar runs `claude attach` and `claude stop` without your launcher. A variable that only the launcher sets, such as `CLAUDE_CONFIG_DIR`, does not reach them. If your launcher gives Claude Code a separate configuration folder that way, DogEar still marks the session and asks about it, but both commands fail. To reach the session, set `CLAUDE_CONFIG_DIR` to that folder in a shell and run `claude attach <id>` or `claude stop <id>` there.
+- A session that an older version recorded, and that you branched after changing to a folder of another project, can be mistaken for another project's session. The tab then opens as a shell, and the session is under Past sessions of that project.
 - Closing a tab stops the console programs started from it, after up to 2 seconds, and leaves windowed applications open. If DogEar itself crashes or is killed, those windowed applications are closed too.
 - If DogEar crashes or is killed, or the computer loses power, Claude Code gets no chance to leave. A fullscreen session that had just started may then count as a failed start.
 - A console window opened from a tab, for example with `start cmd`, closes with the tab. So does a Java program with a window that was started with `java -jar`.

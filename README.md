@@ -45,12 +45,12 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.2.1_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
-- `DogEar_0.2.1_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.2.2_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
+- `DogEar_0.2.2_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 
-**Close DogEar before you install a new version.** If the installed copy is running, the installer asks and then ends it, along with every terminal and Claude session open in it. In silent mode (`/S`) it does so without asking.
+**Close DogEar before you install a new version.** If the installed copy is running, the installer asks and then ends it, along with every terminal in it and the Claude sessions running there. [Background sessions](GUIDE.md#background-sessions) go on. In silent mode (`/S`) it does so without asking.
 
 The installer replaces an older version directly and keeps your projects and settings. It refuses to install over a newer version; the [guide](GUIDE.md#updating-and-going-back-to-an-older-version) tells how to go back.
 

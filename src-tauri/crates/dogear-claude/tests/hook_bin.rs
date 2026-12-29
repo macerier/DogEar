@@ -240,8 +240,8 @@ fn hooks_running_at_once_all_succeed_and_leave_a_whole_file() {
         }
         let value = record::read(dir.path(), TAB).unwrap();
         assert_eq!(value.session_id.as_deref(), Some(A));
-        // The record and the events, with a line of each hook.
-        assert_eq!(entries(&dir.path().join("sessions")), 2);
+        // The record, its lock and the events, with a line of each hook.
+        assert_eq!(entries(&dir.path().join("sessions")), 3);
         let file = events::path(dir.path(), TAB).unwrap();
         assert_eq!(events::Reader::default().read(&file).len(), 2);
         record::remove(dir.path(), TAB).unwrap();

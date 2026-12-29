@@ -6,6 +6,9 @@ import { CHANGELOG_URL } from "../about";
 import type {
   AppearanceImport,
   Backend,
+  Background,
+  BackgroundListed,
+  TabBackground,
   BusyTab,
   ClaudeCapabilities,
   CloseRequested,
@@ -29,6 +32,14 @@ import type { FilesBackend, ResolvedPath } from "../files/contract";
 import { isInside, nameOf, pathKey } from "../files/paths";
 import { createFileTree, type FileTreeStore } from "../files/tree";
 import { createWorkspace, type Workspace } from "../files/workspace";
+import {
+  behindItems,
+  questionAfter,
+  withoutClients,
+  worthAQuestion,
+  type BackgroundQuestion,
+  type Behind,
+} from "./background";
 import { TerminalManager } from "../terminal/manager";
 import { readClipboard } from "../terminal/clipboard";
 import type { FileTarget } from "../terminal/filePaths";
@@ -40,7 +51,7 @@ import type { Size, TerminalView, ViewEvents } from "../terminal/view";
 import { FontZoom, type Zoom } from "../terminal/zoom";
 import { nextColor, nextGroupName, stepGroupMove, stepTabMove, visibleTabs, type Move } from "./groups";
 import { HookPanel } from "./hookPanel";
-import { describeNotice, PERSISTENT_NOTICES } from "./notices";
+import { describeNotice, PERSISTENT_NOTICES, whyNotStopped } from "./notices";
 import { HISTORY_SAVE_MS } from "../terminal/session";
 import { PastSessions } from "./pastSessions";
 import { ChordWatch } from "./quickOpenKey";
@@ -104,26 +115,29 @@ export interface ListedSession extends SessionRow {
 
 export type Dialog =
   /** `files` are the ones with unsaved text; then there is a way to close without saving. */
-  | { type: "closeTab" | "removeProject"; items: BusyItem[]; files?: string[]; gone?: string[] }
+  | { type: "closeTab" | "removeProject"; items: BusyItem[]; behind?: Behind; files?: string[]; gone?: string[] }
   /**
    * `keep`: the state is not saved, or could not be, so a text left unsaved may not come back;
    * "lost": its draft cannot be written, so it will not.
    */
-  | { type: "closeApp"; items: BusyItem[]; files?: string[]; keep?: "off" | "failed" | "lost" }
+  | { type: "closeApp"; items: BusyItem[]; behind?: Behind; files?: string[]; keep?: "off" | "failed" | "lost" }
   /** `changed`: asked again, since the group is not the one asked about. `mixed`: it holds files. */
   | {
       type: "closeGroup";
       name: string;
       tabs: number;
       items: BusyItem[];
+      behind?: Behind;
       files?: string[];
       /** Deleted files whose text is only in their tab. */
       gone?: string[];
       mixed?: boolean;
       changed?: boolean;
     }
+  /** `claude stop` runs for these many sessions; nothing is closed until it has. */
+  | { type: "stopping"; count: number }
   /** `hours` when they were picked by their idle time rather than by hand. */
-  | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
+  | { type: "closeSessions"; hours: number | null; items: ListedSession[]; behind?: Behind }
   | { type: "paste"; lines: number; shown: string; hidden: number }
   /** Folders dropped on the list of projects. */
   | { type: "addProjects"; paths: string[] }
@@ -204,6 +218,10 @@ export interface AppState {
   sessionsNote: string;
   /** Of the Claude tabs that the backend has said something about. */
   statuses: Record<string, TabStatus>;
+  /** Of the tabs whose session runs as a background session. */
+  behind: Record<string, Background>;
+  /** What tabs ask about such a session, which they did not resume. */
+  asked: Record<string, BackgroundQuestion>;
   /** Of the running shell tabs: the processes in each, as last asked. */
   busy: Record<string, string[]>;
   /** The projects unfolded in the tree; only the page knows. */
@@ -258,6 +276,8 @@ export class AppController {
     sessionsFilter: "all",
     sessionsNote: "",
     statuses: {},
+    behind: {},
+    asked: {},
     busy: {},
     openProjects: {},
     focused: false,
@@ -393,6 +413,7 @@ export class AppController {
       });
       await this.backend.onSettings((settings) => this.onSettings(settings));
       await this.backend.onTabStatus((status) => this.applyStatus(status));
+      await this.backend.onTabBackground((event) => this.onBackground(event));
       // For the styles: what moves stands still.
       await this.backend.onMinimised((minimised) => document.documentElement.toggleAttribute("data-minimised", minimised));
       await this.backend.onHistoryFlush(() => void this.flushHistory());
@@ -611,6 +632,12 @@ export class AppController {
     const notices = this.current.notices.filter((n) => !n.tabId || tabs.has(n.tabId));
     if (notices.length !== this.current.notices.length) this.patch({ notices });
     const closed = previous?.projects.flatMap((p) => p.tabs).filter((t) => !tabs.has(t.id)) ?? [];
+    for (const { id } of closed) {
+      if (this.current.behind[id] || this.current.asked[id]) {
+        this.onBackground({ tabId: id, background: null });
+        this.setQuestion(id, undefined);
+      }
+    }
     if (closed.some((t) => this.current.statuses[t.id])) {
       const statuses = { ...this.current.statuses };
       for (const { id } of closed) delete statuses[id];
@@ -676,6 +703,126 @@ export class AppController {
     this.patch({ statuses: { ...this.current.statuses, [status.tabId]: status } });
   }
 
+  private onBackground(event: TabBackground): void {
+    const { tabId, background } = event;
+    const behind = { ...this.current.behind };
+    if (background) behind[tabId] = background;
+    else delete behind[tabId];
+    this.patch({ behind });
+    this.setQuestion(tabId, questionAfter(this.current.asked[tabId], event));
+  }
+
+  private setQuestion(tabId: string, question: BackgroundQuestion | undefined): void {
+    const asked = { ...this.current.asked };
+    if (question) asked[tabId] = question;
+    else delete asked[tabId];
+    this.patch({ asked });
+  }
+
+  /** The shell is replaced by what the answer starts: not while something runs in it. */
+  private async shellFree(
+    tabId: string,
+    refusal = "Something is running in this tab. End it first, then answer the question.",
+  ): Promise<boolean> {
+    const busy = await this.guard(this.backend.ptyBusy([tabId]));
+    if (busy && !busy.length) return true;
+    if (busy) this.notify(refusal);
+    return false;
+  }
+
+  private answering(tabId: string, answered: BackgroundQuestion["answered"]): void {
+    const question = this.current.asked[tabId];
+    if (question) this.setQuestion(tabId, { ...question, answered });
+  }
+
+  /** The tab's question, unless a choice of it is under way already. */
+  private unanswered(tabId: string): BackgroundQuestion | undefined {
+    const question = this.current.asked[tabId];
+    return question?.answered ? undefined : question;
+  }
+
+  /** "Open it": the tab's terminal starts again, with `claude attach`. */
+  async openBackground(tabId: string): Promise<void> {
+    if (!this.unanswered(tabId)) return;
+    this.answering(tabId, "open");
+    const attach = async () => (await this.backend.backgroundAttach(tabId), true);
+    if ((await this.shellFree(tabId)) && (await this.guard(attach()))) return this.resumeHere(tabId);
+    this.answering(tabId, null);
+  }
+
+  async stopAndResume(tabId: string): Promise<void> {
+    if (!this.unanswered(tabId)) return;
+    this.answering(tabId, "stop");
+    if (!(await this.shellFree(tabId))) return this.answering(tabId, null);
+    const failed = await this.guard(this.backend.backgroundStop([tabId]));
+    if (!failed || failed.length) {
+      this.answering(tabId, null);
+      for (const f of failed ?? []) this.onNotice({ code: "resume_stop_failed", detail: whyNotStopped(f), tabId });
+      return;
+    }
+    // What the user started in the shell while the session stopped is not ended for this.
+    const meanwhile =
+      "The background session is stopped. Something was started in this tab meanwhile and was left to run: end it, then choose Resume.";
+    if (await this.shellFree(tabId, meanwhile)) return this.resumeHere(tabId);
+    const question = this.current.asked[tabId];
+    if (question) this.setQuestion(tabId, { ...question, answered: null, ended: true });
+  }
+
+  /** The usual resume, for a question whose session has ended. */
+  async resumeEnded(tabId: string): Promise<void> {
+    if (!this.unanswered(tabId)) return;
+    this.answering(tabId, "open");
+    if (await this.shellFree(tabId)) return this.resumeHere(tabId);
+    this.answering(tabId, null);
+  }
+
+  private async resumeHere(tabId: string): Promise<void> {
+    await this.start(tabId);
+    this.focusTerminal();
+  }
+
+  /** The background sessions of these tabs, started or not. */
+  private async behindOf(tabIds: string[]): Promise<BackgroundListed[]> {
+    const terminals = new Set(this.allTabs().filter((t) => !t.file).map((t) => t.id));
+    const ids = tabIds.filter((id) => terminals.has(id));
+    return ids.length ? ((await this.guard(this.backend.backgroundSessions(ids))) ?? []) : [];
+  }
+
+  private behindDialog(listed: BackgroundListed[]): Behind | undefined {
+    if (!listed.length) return undefined;
+    return { items: behindItems(listed, (id) => this.label(id) ?? "Terminal"), stop: false };
+  }
+
+  /** The answer of the dialog's choice about its background sessions. */
+  setStopBehind(stop: boolean): void {
+    const dialog = this.current.dialog;
+    if (dialog && "behind" in dialog && dialog.behind) dialog.behind.stop = stop;
+  }
+
+  /**
+   * Stops the sessions the user chose to stop, before their consoles close. False when one did
+   * not stop, which was said, or when the user gave up waiting: then nothing is to be closed.
+   */
+  private async stopChosen(behind: Behind | undefined, closing?: string[]): Promise<boolean> {
+    if (!behind?.stop) return true;
+    const items = behind.items.filter((i) => !closing || i.tabIds.some((id) => closing.includes(id)));
+    if (!items.length) return true;
+    let given = false;
+    const progress: Question = {
+      dialog: { type: "stopping", count: items.length },
+      confirm: () => {},
+      cancel: () => void (given = true),
+      relevant: () => true,
+    };
+    this.questions.unshift(progress);
+    this.showQuestion();
+    const failed = await this.guard(this.backend.backgroundStop(items.flatMap((i) => i.tabIds)));
+    this.questions = this.questions.filter((q) => q !== progress);
+    this.showQuestion();
+    for (const f of failed ?? []) this.onNotice({ code: "stop_failed", detail: whyNotStopped(f), tabId: f.tabId });
+    return !given && !!failed && !failed.length;
+  }
+
   private async pollBusy(): Promise<void> {
     const { snapshot, settings, runtime, busy } = this.current;
     if (this.polling || !snapshot || !settings || document.visibilityState === "hidden") return;
@@ -716,10 +863,13 @@ export class AppController {
     const generation = ++this.generation;
     const session = this.terminals.ensure(tabId);
     // What was said about the shell that is being replaced no longer holds.
-    for (const code of ["resume_failed", "session_untracked", "session_elsewhere", "claude_not_started"]) {
+    for (const code of ["resume_failed", "session_untracked", "session_elsewhere", "session_foreign", "claude_not_started", "attach_failed", "stop_failed", "resume_stop_failed"]) {
       this.onNoticeCleared({ code, tabId });
     }
     this.setRuntime(tabId, { status: "starting", generation });
+    // The start says anew what runs in the background, and whether there is a question.
+    this.onBackground({ tabId, background: null });
+    this.setQuestion(tabId, undefined);
     const stillStarting = () => {
       const now = this.current.runtime[tabId];
       return now?.generation === generation && now.status === "starting";
@@ -740,8 +890,21 @@ export class AppController {
   private onExit({ tabId, generation, code }: PtyExit): void {
     if (this.current.runtime[tabId]?.generation !== generation) return;
     this.setRuntime(tabId, { status: "exited", generation, code });
-    if (code === 0) void this.command(this.backend.tabClose(tabId));
+    if (code === 0) void this.closeExited(tabId, generation);
     else this.terminals?.get(tabId)?.stop(`process exited with code ${code}`);
+  }
+
+  /** `exit` in the shell closes the tab; a background session at work goes on, which is said. */
+  private async closeExited(tabId: string, generation: number): Promise<void> {
+    const listed = await this.behindOf([tabId]);
+    if (this.current.runtime[tabId]?.generation !== generation) return;
+    const name = this.label(tabId) ?? "A terminal";
+    await this.command(this.backend.tabClose(tabId));
+    if (listed.some((l) => l.activity !== "waiting")) {
+      this.notify(
+        `${name} is closed. Its Claude session goes on as a background session, and you can find it under Past sessions.`,
+      );
+    }
   }
 
   // Files
@@ -1511,7 +1674,9 @@ export class AppController {
     try {
       this.patch({ sessionsNote: "" });
       const live = ids.filter((id) => this.isLive(id));
-      const found = live.length ? await this.guard(this.backend.ptyBusy(live)) : [];
+      const behind = await this.behindOf(ids);
+      const all = live.length ? await this.guard(this.backend.ptyBusy(live)) : [];
+      const found = all && withoutClients(all, behind);
       const processes = new Map(
         found?.map((b) => [b.tabId, b.processes]) ?? live.map((id) => [id, ["unknown process"]]),
       );
@@ -1527,9 +1692,10 @@ export class AppController {
         return [{ ...row, idle: waited === null ? null : idleText(waited), processes: told ? running : [] }];
       });
       if (!items.length) return;
+      const listed = this.behindDialog(behind);
       this.ask({
-        dialog: { type: "closeSessions", hours, items },
-        confirm: () => this.closeListed(items, hours),
+        dialog: { type: "closeSessions", hours, items, ...(listed && { behind: listed }) },
+        confirm: () => this.closeListed(items, hours, listed),
         relevant: (snapshot) => items.some((i) => hasTab(snapshot, i.id)),
       });
     } finally {
@@ -1538,7 +1704,7 @@ export class AppController {
   }
 
   /** The sessions went on while the dialog was open: only what still qualifies is closed. */
-  private async closeListed(items: ListedSession[], hours: number | null): Promise<void> {
+  private async closeListed(items: ListedSession[], hours: number | null, behind?: Behind): Promise<void> {
     const rows = new Map(this.sessions().map((r) => [r.id, r]));
     const now = Date.now();
     const close: string[] = [];
@@ -1549,11 +1715,26 @@ export class AppController {
       if (stillQualifies(row, asked, hours, now)) close.push(row.id);
       else left.push(row);
     }
+    if (!(await this.stopChosen(behind, close))) return;
+    // A stop takes seconds: what began to work or ask meanwhile is asked about again.
+    const began: string[] = [];
+    if (behind?.stop) {
+      const stopped = new Set(behind.items.flatMap((i) => i.tabIds));
+      for (const row of this.sessions()) {
+        const before = rows.get(row.id)!;
+        if (!close.includes(row.id) || stopped.has(row.id) || stillQualifies(row, before, null, now)) continue;
+        began.push(row.id);
+        close.splice(close.indexOf(row.id), 1);
+      }
+    }
     if (close.length) await this.command(this.backend.tabsClose(close));
+    if (began.length) await this.askToCloseSessions(began, null);
     if (!left.length) return;
     const names = left.map((r) => `${r.name} in ${r.project} (${r.label})`).join(", ");
+    const notStopped = behind?.stop && behind.items.some((i) => !i.tabIds.some((id) => close.includes(id)));
     const closed = `Closed ${close.length} ${close.length === 1 ? "session" : "sessions"}.`;
-    this.patch({ sessionsNote: `${closed} Left open, changed while you were asked: ${names}.` });
+    const kept = notStopped ? " A background session of theirs was not stopped." : "";
+    this.patch({ sessionsNote: `${closed} Left open, changed while you were asked: ${names}.${kept}` });
   }
 
   private isLive(tabId: string): boolean {
@@ -1583,6 +1764,8 @@ export class AppController {
         // If the question cannot be answered, ask the user rather than kill something.
         busy = found ? worthAsking(found) : live.map((tabId) => ({ tabId, processes: ["unknown process"] }));
       }
+      const listed = await this.behindOf(tabIds());
+      busy = withoutClients(busy, listed);
       // A restored tab counts once its draft has been asked for.
       await Promise.all(tabIds().map((id) => this.reading.get(id)));
       // One tab closed by itself already says that its file is gone.
@@ -1591,10 +1774,15 @@ export class AppController {
       // The shell may have ended, taking the tab with it, while the question was out.
       if (!relevant(this.current.snapshot!)) return;
       const unsaved = this.dirtyOf(tabIds());
+      const behind = this.behindDialog(listed);
       const question = () => ({
         ...(dialog(this.describe(busy)) as DialogOfTabs),
         ...(gone.length && { gone: this.labels(gone) }),
+        ...(behind && { behind }),
       });
+      const act = async () => {
+        if (await this.stopChosen(behind)) await action();
+      };
       if (unsaved.length) {
         const news = async () =>
           this.dirtyOf(tabIds()).length > 0 ||
@@ -1602,14 +1790,14 @@ export class AppController {
         this.ask({
           dialog: { ...question(), files: this.labels(unsaved) },
           confirm: () =>
-            this.saveThen(key, unsaved, news, action, () =>
+            this.saveThen(key, unsaved, news, act, () =>
               this.unlessBusy(key, tabIds, dialog, relevant, action, worthAsking, always),
             ),
-          discard: action,
+          discard: act,
           relevant,
         });
-      } else if (busy.length || gone.length || always) {
-        this.ask({ dialog: question(), confirm: action, relevant });
+      } else if (busy.length || gone.length || always || (behind && worthAQuestion(behind.items))) {
+        this.ask({ dialog: question(), confirm: act, relevant });
       } else await action();
     } finally {
       this.closing.delete(key);
@@ -1630,13 +1818,14 @@ export class AppController {
     return project && `${project.name}: ${tabTitles(project, settings!.profiles)[tabId]}`;
   }
 
-  private async onCloseRequested({ busy }: CloseRequested): Promise<void> {
+  private async onCloseRequested({ busy, behind = [] }: CloseRequested): Promise<void> {
     this.closeRound++;
     void this.guard(this.backend.closeAck());
-    await this.askToClose(busy);
+    await this.askToClose(busy, false, behind);
   }
 
-  private async askToClose(busy: BusyTab[], lost = false): Promise<void> {
+  /** `behind`: the background sessions, when whoever asks to close has looked already. */
+  private async askToClose(busy: BusyTab[], lost = false, behindNow?: BackgroundListed[]): Promise<void> {
     const round = this.closeRound;
     if (this.reading.size) await Promise.all(this.reading.values());
     const all = this.allTabs().map((t) => t.id);
@@ -1646,15 +1835,22 @@ export class AppController {
       keep = await this.persisted();
       if (keep !== "off" && (lost || this.dirtyOf(await this.unwritten()).length)) keep = "lost";
     }
+    const listed = behindNow ?? (await this.behindOf(all));
+    busy = withoutClients(busy, listed);
+    const behind = this.behindDialog(listed);
     const unsaved = this.dirtyOf(all);
-    if (!busy.length && !unsaved.length) return this.finishClose(busy);
+    if (!busy.length && !unsaved.length && !(behind && worthAQuestion(behind.items))) return this.finishClose(busy);
     // A later request has a dialog of its own, which a cancel would leave without effect.
     const cancel = () => {
       if (round === this.closeRound) void this.guard(this.backend.closeCancel());
     };
+    const stopped = async (then: () => Promise<void>) => {
+      if (await this.stopChosen(behind)) await then();
+      else cancel();
+    };
     // Once told that the text is lost, nothing may keep the window open.
-    const close = () => this.finishClose(busy, keep === "off" || keep === "lost");
-    const dialog: Dialog = { type: "closeApp", items: this.describe(busy) };
+    const close = () => stopped(() => this.finishClose(busy, keep === "off" || keep === "lost"));
+    const dialog: Dialog = { type: "closeApp", items: this.describe(busy), ...(behind && { behind }) };
     this.ask({
       dialog: unsaved.length
         ? { ...dialog, files: this.labels(unsaved), ...(keep && { keep }) }
@@ -1662,7 +1858,7 @@ export class AppController {
       confirm: unsaved.length
         ? () => {
             const news = () => this.dirtyOf(all).length > 0;
-            const then = () => this.finishClose(busy);
+            const then = () => stopped(() => this.finishClose(busy));
             return this.saveThen("app", unsaved, news, then, () => this.askToClose(busy), cancel);
           }
         : close,

@@ -1,5 +1,7 @@
 // An in-memory stand-in for the Rust side, used by the tests and by the `?fake` dev page.
 import type {
+  BackgroundListed,
+  TabBackground,
   CopyCheck,
   CopyReport,
   OnConflict,
@@ -218,6 +220,33 @@ export class FakeBackend implements Backend {
   writes: { tabId: string; generation: number; text: string }[] = [];
   acks: { tabId: string; generation: number; bytes: number }[] = [];
   busy: Record<string, string[]> = {};
+  /** The tabs whose session runs as a background session. */
+  behind: BackgroundListed[] = [];
+  /** What `claude stop` says for a tab whose session it does not stop. */
+  stopFails: Record<string, string> = {};
+  /** Whether it is the command that failed then. */
+  stopCommandFails = true;
+  private backgroundHandlers: ((event: TabBackground) => void)[] = [];
+  async backgroundSessions(tabIds: string[]) {
+    this.call("backgroundSessions", tabIds);
+    return this.behind.filter((b) => tabIds.includes(b.tabId));
+  }
+  async backgroundStop(tabIds: string[]) {
+    this.call("backgroundStop", tabIds);
+    const failed = tabIds.filter((id) => this.stopFails[id]);
+    this.behind = this.behind.filter((b) => !tabIds.includes(b.tabId) || failed.includes(b.tabId));
+    return failed.map((tabId) => ({ tabId, error: this.stopFails[tabId], command: this.stopCommandFails }));
+  }
+  async backgroundAttach(tabId: string) {
+    this.call("backgroundAttach", tabId);
+  }
+  async onTabBackground(handler: (event: TabBackground) => void) {
+    this.backgroundHandlers.push(handler);
+    return () => {};
+  }
+  emitBackground(event: TabBackground) {
+    for (const handler of this.backgroundHandlers) handler(event);
+  }
   picked: string | null = "C:\\work\\picked";
   pickedFile: string | null = "C:\\work\\picked.json";
   preview: ProfilePreview = { start: "claude", resume: "claude --resume <session id>", files: [], problems: [] };

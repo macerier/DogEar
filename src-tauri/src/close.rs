@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use uuid::Uuid;
 
+use crate::background_tabs;
 use crate::commands::{busy_tabs, BusyTab};
 use crate::state::{self, lock, Shared};
 
@@ -17,6 +19,7 @@ const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Serialize, Clone)]
 struct CloseRequested {
     busy: Vec<BusyTab>,
+    behind: Vec<background_tabs::Listed>,
 }
 
 pub fn cancel(app: &Shared) {
@@ -37,7 +40,12 @@ pub fn requested(handle: AppHandle) {
     thread::spawn(move || {
         let busy = busy_tabs(&app, &app.terminal_tab_ids());
         let files = app.store.read(|state| state.file_tabs().next().is_some());
-        if !asks_the_page(&busy, files) {
+        let terminals: Vec<Uuid> = app
+            .store
+            .read(|state| state.terminal_tabs().map(|tab| tab.id).collect());
+        let behind = background_tabs::listed(&app, &terminals);
+        let working = behind.iter().any(|session| session.activity != "waiting");
+        if !asks_the_page(&busy, files, working) {
             let confirmed = lock(&app.close).confirm();
             if confirmed {
                 state::exit(&handle);
@@ -45,7 +53,11 @@ pub fn requested(handle: AppHandle) {
             return;
         }
         let round = lock(&app.close).ask();
-        let _ = handle.emit("close-requested", CloseRequested { busy: busy.clone() });
+        let asked = CloseRequested {
+            busy: busy.clone(),
+            behind,
+        };
+        let _ = handle.emit("close-requested", asked);
         thread::sleep(ACK_TIMEOUT);
         let unanswered = lock(&app.close).timeout(round);
         if unanswered {
@@ -54,9 +66,10 @@ pub fn requested(handle: AppHandle) {
     });
 }
 
-/// Only the page knows whether a file has changes that are not saved.
-fn asks_the_page(busy: &[BusyTab], file_tabs: bool) -> bool {
-    !busy.is_empty() || file_tabs
+/// Only the page knows whether a file has changes that are not saved. A background session
+/// at work is asked about although nothing here would stop it.
+fn asks_the_page(busy: &[BusyTab], file_tabs: bool, working_behind: bool) -> bool {
+    !busy.is_empty() || file_tabs || working_behind
 }
 
 /// The question when the page does not answer.
@@ -68,6 +81,7 @@ fn native_question(busy: &[BusyTab], file_tabs: bool) -> String {
         .collect();
     if names.is_empty() {
         return "The window is not responding, and unsaved changes to files may be lost.\n\
+                Any background session of Claude Code keeps running.\n\
                 Close anyway?"
             .into();
     }
@@ -77,7 +91,8 @@ fn native_question(busy: &[BusyTab], file_tabs: bool) -> String {
         ""
     };
     format!(
-        "Terminals are still running: {}.{unsaved}\nClose and stop them?",
+        "Terminals are still running: {}.{unsaved}\nAny background session of Claude Code keeps running.\n\
+         Close and stop the terminals?",
         names.join(", ")
     )
 }
@@ -219,9 +234,10 @@ mod tests {
             tab_id: "t".into(),
             processes: vec!["node.exe".into()],
         }];
-        assert!(!asks_the_page(&[], false));
-        assert!(asks_the_page(&busy, false));
-        assert!(asks_the_page(&[], true));
+        assert!(!asks_the_page(&[], false, false));
+        assert!(asks_the_page(&busy, false, false));
+        assert!(asks_the_page(&[], true, false));
+        assert!(asks_the_page(&[], false, true));
         assert!(native_question(&busy, false).contains("node.exe"));
         assert!(!native_question(&busy, false).contains("unsaved"));
         let both = native_question(&busy, true);

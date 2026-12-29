@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::background::{Activity, Asks};
 use crate::events::{Event, Line, Source};
 
 /// Hooks run at the same time, so their lines come a little out of order. A difference
@@ -411,6 +412,50 @@ impl Machine {
         self.refresh(line.at);
         if line.plugin && source == Source::Resume {
             self.status.since = last_activity;
+        }
+    }
+
+    /// A session that runs in the background, taken up from what Claude Code says about it,
+    /// since no start of it was seen. Its events count from here on. Nothing changes for one
+    /// already followed. `since` is when a waiting one was last active.
+    pub fn background(
+        &mut self,
+        id: &str,
+        activity: Option<Activity>,
+        since: Option<u64>,
+        at: u64,
+    ) {
+        let followed = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.followed && s.id.eq_ignore_ascii_case(id));
+        if followed && self.ended.is_none_or(|end| !end.observed) {
+            return;
+        }
+        let mut session = Session::new(id, true, at);
+        // A dialog is in the middle of a turn. Which agent asks is not said, nor the tool: for
+        // a question any will do that one key does not answer.
+        let tool = match activity {
+            Some(Activity::Waiting(Asks::Permission)) => Some(None),
+            Some(Activity::Waiting(Asks::Input)) => Some(Some("AskUserQuestion".to_string())),
+            _ => None,
+        };
+        session.dialogs.extend(tool.map(|tool| Dialog {
+            agent: None,
+            tool,
+            at,
+        }));
+        let idle = matches!(
+            activity,
+            Some(Activity::Idle | Activity::Waiting(Asks::Other))
+        );
+        session.busy = !idle;
+        self.session = Some(session);
+        self.ended = None;
+        self.status = Status::default();
+        self.refresh(at);
+        if self.status.state == SessionState::Waiting && since.is_some() {
+            self.status.since = since;
         }
     }
 

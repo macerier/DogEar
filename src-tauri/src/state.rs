@@ -1,5 +1,6 @@
 //! What the running application owns.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -25,6 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGD
 use crate::appearance::{import_at_first_start, WtSettings};
 use crate::claude::Claude;
 use crate::close::CloseFlow;
+use crate::commands::FOLDER_TIMEOUT;
 use crate::folders::Folders;
 use crate::history::History;
 use crate::sessions::{self, TabSession};
@@ -151,6 +153,8 @@ pub struct App {
     pub state_dir: PathBuf,
     pub close: Mutex<CloseFlow>,
     pub page: PageGate,
+    /// The tabs whose next start attaches to their background session.
+    pub attaching: Mutex<HashSet<Uuid>>,
     /// The window was shown.
     pub shown: AtomicBool,
     /// The window is gone and the terminals are closing.
@@ -245,6 +249,7 @@ impl App {
             state_dir,
             close: Mutex::default(),
             page: PageGate::default(),
+            attaching: Mutex::default(),
             shown: AtomicBool::new(false),
             leaving: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
@@ -297,14 +302,30 @@ impl App {
         let settings = self.settings();
         // A copy, so that the store is not held while processes are looked at.
         let state = self.store.read(State::clone);
+        let record = |tab: &Tab| record::read(&self.state_dir, &tab.id.to_string());
         sessions::holder(
             &state,
             &settings,
             tab_id,
-            id,
-            |tab| record::read(&self.state_dir, &tab.to_string()),
+            |tab| sessions::comes_back_to(&self.claude.dir, tab, record(tab).as_ref(), id),
             |tab| self.is_busy_tab(tab),
+            |tab| {
+                self.foreign_folder(&state, tab, record(tab).as_ref())
+                    .is_none()
+            },
         )
+    }
+
+    /// The folder of the session the tab would resume, when it is another project's.
+    pub fn foreign_folder(
+        &self,
+        state: &State,
+        tab: &Tab,
+        record: Option<&record::SessionRecord>,
+    ) -> Option<String> {
+        sessions::of_another_project(&self.claude.dir, state, tab, record, |folder| {
+            self.folders.check(folder, FOLDER_TIMEOUT) == Some(true)
+        })
     }
 
     pub fn project_folder(&self, tab_id: Uuid) -> Option<String> {
