@@ -384,3 +384,21 @@ fn the_target_of_a_linked_open_file_is_watched_under_the_name_of_the_link() {
     fs::write(real.join("a.txt"), "22").unwrap();
     assert!(named(&changes, &link, Duration::from_secs(2)));
 }
+
+#[test]
+fn the_temporary_file_of_a_copy_is_neither_told_nor_listed() {
+    let (_dir, root) = temp();
+    let (watcher, changes) = watcher();
+    watcher.watch(Some(&root), &[], None).unwrap();
+    let temporary = root.join(".dogear-copy-1234-0-1700000000.tmp");
+    fs::write(&temporary, "x").unwrap();
+    fs::write(root.join(".dogear-copy-notes"), "x").unwrap();
+    let (paths, _) = drain(&changes);
+    assert!(!paths.contains(&temporary), "{paths:?}");
+    assert!(
+        paths.contains(&root.join(".dogear-copy-notes")),
+        "{paths:?}"
+    );
+    let listed = dogear_files::dir_list(&root, &root).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+}

@@ -4,17 +4,18 @@
 //! never block and depend on that order are synchronous; everything else is `async`.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use dogear_claude::options;
 use dogear_claude::record;
 use dogear_claude::version::Asked;
 use dogear_core::model::{
     ColorScheme, GroupPatch, Panels, ProfileKind, Seen, Settings, Tab, SHELL_PROFILE_ID,
 };
 use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
-use dogear_pty::{shell, StartRequest, TabBusy};
+use dogear_pty::{shell, PtyError, StartRequest, TabBusy};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -128,6 +129,29 @@ pub async fn pick_folder(window: WebviewWindow) -> Answer<Option<String>> {
             .map(|path| path.to_string_lossy().into_owned())
     })
     .await
+}
+
+/// What is at each path: `"dir"`, `"file"` or nothing. Asked only about what was dropped on the
+/// window, so network paths are looked at too.
+#[tauri::command]
+pub async fn path_kinds(paths: Vec<String>) -> Answer<Vec<Option<&'static str>>> {
+    blocking(move || {
+        paths
+            .iter()
+            .map(|path| {
+                let found = std::fs::metadata(path).ok()?;
+                Some(if found.is_dir() { "dir" } else { "file" })
+            })
+            .collect()
+    })
+    .await
+}
+
+/// The same, but only of what is on this machine, so that it can be asked while the files are
+/// still in the air; null says nothing about the rest.
+#[tauri::command]
+pub async fn path_kinds_local(paths: Vec<PathBuf>) -> Answer<Vec<Option<dogear_files::EntryKind>>> {
+    blocking(move || dogear_files::local_kinds(&paths)).await
 }
 
 #[tauri::command]
@@ -343,8 +367,13 @@ fn closing(
 /// The tabs are gone from the state: their records, drafts and terminals go too.
 fn end_tabs(app: &Shared, ids: &[Uuid]) {
     for &id in ids {
+        let tab = id.to_string();
+        // Before the record goes: it names the session Claude is in now.
+        if let Some(session) = record::read(&app.state_dir, &tab).and_then(|r| r.session_id) {
+            app.ptys.hold(&tab, &session);
+        }
         app.forget_tab(id);
-        app.ptys.kill(&id.to_string());
+        app.ptys.kill(&tab);
     }
 }
 
@@ -501,6 +530,9 @@ pub async fn pty_start(
             if let Some(shell) = shell::resolve(settings.shell.as_deref(), path) {
                 let capabilities = app.claude.capabilities(Asked::Program(command), env);
                 let session = plan.session.as_ref().and_then(|s| s.id.as_deref());
+                let names = plan.env.iter().map(|(name, _)| name.as_str());
+                let added =
+                    options::interface_variable(fields.options, names, capabilities.as_ref());
                 let line = sessions::prepare(&Composing {
                     fields,
                     state_dir: &app.state_dir,
@@ -512,7 +544,10 @@ pub async fn pty_start(
                     cwd: Path::new(&cwd),
                 });
                 match line {
-                    Ok(line) => plan.launch.command = Some(line),
+                    Ok(line) => {
+                        plan.launch.command = Some(line);
+                        plan.env.extend(added);
+                    }
                     // Never started without what the profile says.
                     Err(why) => {
                         refused = Some(why);
@@ -544,6 +579,11 @@ pub async fn pty_start(
         {
             let _ = handle.emit("snapshot", snapshot);
         }
+        let resumed_id = plan
+            .session
+            .as_ref()
+            .and_then(|s| s.id.clone())
+            .filter(|_| start.claude);
         let request = StartRequest {
             tab_id: id.clone(),
             generation,
@@ -554,10 +594,16 @@ pub async fn pty_start(
             command: plan.launch.command.clone(),
             env: plan.env,
             state_dir: app.state_dir.clone(),
+            session: resumed_id,
         };
         let (exited, exit_id) = (handle.clone(), id.clone());
         let tracked = app.clone();
         let started = app.page.if_current(page, || {
+            // Before the new events: what an old Claude still writes is not this one's.
+            app.ptys.end_older(&id, generation);
+            if let Some(session) = &request.session {
+                app.ptys.wait_for_session(session);
+            }
             if plan.session.is_some() {
                 app.tracker
                     .register(&app.state_dir, tab_id, generation, start);
@@ -583,7 +629,11 @@ pub async fn pty_start(
         let Some(started) = started else {
             return Ok(kind); // the page that asked is gone
         };
-        started.map_err(|e| e.to_string())?;
+        match started {
+            // Nothing to say: the window is on its way out.
+            Err(PtyError::Closing) => return Ok(kind),
+            other => other.map_err(|e| e.to_string())?,
+        }
         // Closed while it was starting.
         if app.tab(tab_id).is_none() {
             app.forget_tab(tab_id);

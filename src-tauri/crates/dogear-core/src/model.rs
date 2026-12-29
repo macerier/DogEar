@@ -420,6 +420,16 @@ pub struct ClaudeOptions {
     pub add_dirs: Vec<String>,
     /// Arguments as typed, split when Claude is started.
     pub extra_args: Option<String>,
+    /// Given as a variable of the tab, not as an argument. Left out when not chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface: Option<Interface>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Interface {
+    Fullscreen,
+    Classic,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +451,8 @@ pub fn unknown_option_keys(options: &serde_json::Value) -> Vec<String> {
         given
             .into_iter()
             .flat_map(|object| object.keys())
+            // Left out of the default when not chosen.
+            .filter(|key| !(prefix.is_empty() && *key == "interface"))
             .filter(|key| known.get(key.as_str()).is_none())
             .map(|key| format!("{prefix}{key}"))
             .collect()

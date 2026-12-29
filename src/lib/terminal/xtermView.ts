@@ -11,7 +11,7 @@ import { filePathLinks, type FileTarget } from "./filePaths";
 import { joinRows, markCleared, serializeRow } from "./history";
 import { isSystemKey } from "./keys";
 import { isWebUrl, LinkRegistry, openOnCtrlClick } from "./links";
-import { rightClick, SelectionGesture } from "./mouse";
+import { keepsForLink, rightClick, SelectionGesture } from "./mouse";
 import { BLOCK_EDGES, copiedText, selectionEdges } from "./selection";
 import type { Size, TerminalView, ViewEvents } from "./view";
 import { WheelZoom, type Zoom } from "./zoom";
@@ -39,6 +39,8 @@ interface LinkContext {
   terminal: Terminal;
   element: HTMLElement;
   open(url: string): void;
+  /** Whether the pointer is over a link that Ctrl+click would open. */
+  hovered(over: boolean): void;
 }
 
 /** Below this a fit would rewrap the whole scrollback into a narrow strip. */
@@ -62,12 +64,16 @@ const turn = () =>
 const links = new LinkRegistry<LinkContext>();
 
 // Plain URLs and OSC 8 hyperlinks. The hover title shows where a disguised link really goes.
-links.register(({ terminal, element, open }) => {
+links.register(({ terminal, element, open, hovered }) => {
   const activate = openOnCtrlClick(open);
   const hover = (_: MouseEvent, url: string) => {
     if (isWebUrl(url)) element.title = `Ctrl+click to open ${url}`;
+    hovered(isWebUrl(url));
   };
-  const leave = () => element.removeAttribute("title");
+  const leave = () => {
+    element.removeAttribute("title");
+    hovered(false);
+  };
   terminal.options.linkHandler = { activate, hover, leave };
   const addon = new WebLinksAddon(activate, { hover, leave });
   terminal.loadAddon(addon);
@@ -75,8 +81,8 @@ links.register(({ terminal, element, open }) => {
 });
 
 // After the URLs, which therefore win where both would take the text.
-links.register(({ terminal, element, resolvePaths, openPath }) =>
-  filePathLinks({ terminal, element, resolve: resolvePaths, open: openPath }),
+links.register(({ terminal, element, resolvePaths, openPath, hovered }) =>
+  filePathLinks({ terminal, element, resolve: resolvePaths, open: openPath, hovered }),
 );
 
 export function createXtermView(events: ViewEvents, size: Size, env: ViewEnvironment): TerminalView {
@@ -104,12 +110,14 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(new Unicode11Addon());
   terminal.unicode.activeVersion = "11";
+  let overLink = false;
   const linked = links.attach({
     terminal,
     element,
     open: env.openUrl,
     resolvePaths: env.resolvePaths,
     openPath: env.openPath,
+    hovered: (over) => (overLink = over),
   });
 
   // False makes xterm ignore the key without preventing its default.
@@ -173,6 +181,14 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     terminal.focus();
     terminal.clearSelection();
     env.pasteClipboard();
+  };
+  // On the screen after the listener of the links, which opens on the release, and before the one
+  // that reports to the program.
+  const onScreenDown = (e: MouseEvent) => {
+    if (!keepsForLink(e, captured(), overLink)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    terminal.focus();
   };
   // Not a menu after a paste, nor over a program that was given the click.
   const onContextMenu = (e: MouseEvent) => {
@@ -296,6 +312,7 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
       element.style.display = "";
       if (!opened) {
         terminal.open(element);
+        element.querySelector(".xterm-screen")?.addEventListener("mousedown", onScreenDown as EventListener);
         opened = true;
       }
     },

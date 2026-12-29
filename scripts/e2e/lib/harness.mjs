@@ -18,7 +18,7 @@ export const E2E_EXE = join(root, "src-tauri/target/e2e/release/dogear.exe");
 export const RELEASE_EXE = join(root, "src-tauri/target/release/dogear.exe");
 
 const RUN_LIMIT_MS = 4 * 60_000;
-const TREE_LIMIT_MB = 1500;
+const TREE_LIMIT_MB = Number(process.env.DOGEAR_E2E_TREE_MB) || 1500;
 const FREE_MIN_MB = 4096;
 const WIN = join(dirname(fileURLToPath(import.meta.url)), "win.ps1");
 const LOCK = join(tmpdir(), "dogear-e2e.lock");

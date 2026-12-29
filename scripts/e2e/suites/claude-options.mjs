@@ -153,6 +153,47 @@ const unsupported = (shell) => async (dir) => {
   await quit(one);
 };
 
+const interfaceChoice = (version) => async (dir) => {
+  const chosen = (folder, id, choice, env = {}) => {
+    const made = profile(folder, id, { interface: choice });
+    return { ...made, env: { ...made.env, ...env } };
+  };
+  const folder = setUp(dir, "cmd", (folder) => [
+    chosen(folder, "full", "fullscreen"),
+    chosen(folder, "classic", "classic"),
+    chosen(folder, "typed", "fullscreen", { CLAUDE_CODE_NO_FLICKER: "0" }),
+    profile(folder, "plain"),
+  ]);
+  const env = version ? { FAKE_CLAUDE_VERSION: version } : {};
+  let one = await startWith(folder, env);
+  const project = await addProject(one, folder.work, 0);
+  const wanted = version
+    ? { full: undefined, classic: undefined, typed: "0", plain: undefined }
+    : { full: "1", classic: "0", typed: "0", plain: undefined };
+  const tabs = [];
+  for (const [id, flicker] of Object.entries(wanted)) {
+    const made = await newClaudeTab(one, folder, project, id);
+    check(made.started.flicker === flicker, `${id}: ${made.started.flicker}`);
+    await holds(one, made.tab, "claudeSessionId", made.id);
+    await say(one, made.tab, "kept");
+    tabs.push({ ...made, flicker, profileId: id });
+  }
+  const shown = await app.evaluate(one, `__dogear.backend.profilePreview(${JSON.stringify(chosen(folder, "draft", "classic"))})`);
+  check(JSON.stringify(shown.variables) === JSON.stringify(version ? [] : ["CLAUDE_CODE_NO_FLICKER=0"]), JSON.stringify(shown));
+  check((await notices(one)).length === 0, JSON.stringify(await notices(one)));
+  await quit(one);
+
+  // Restored tabs start when their project is shown.
+  const count = starts(folder).length;
+  one = await startWith(folder, env);
+  await app.running(one, tabs.map((t) => t.tab));
+  for (const t of tabs) {
+    const again = await nextStart(folder, t.tab, count);
+    check(again.source === "resume" && again.flicker === t.flicker, `${t.profileId}: ${again.source} ${again.flicker}`);
+  }
+  await quit(one);
+};
+
 async function preview(dir) {
   const folder = setUp(dir, "cmd", (folder) => [everything(folder)]);
   const one = await startWith(folder);
@@ -225,6 +266,8 @@ export default [
   ["an option the installed Claude Code lacks leaves a shell that says so, in cmd", unsupported("cmd")],
   ["an option the installed Claude Code lacks leaves a shell that says so, in pwsh", unsupported("pwsh")],
   ["a preview shows both lines and the files and writes nothing", preview],
+  ["the interface of a profile is a variable of its tabs, and a typed one wins", interfaceChoice()],
+  ["a Claude Code older than the interface choice starts without the variable", interfaceChoice("2.1.200")],
   ["a settings file that cannot be understood starts no Claude and keeps the session", brokenFile],
   ["a settings file without fields stays byte for byte", oldFile],
 ];

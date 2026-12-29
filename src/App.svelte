@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Dialogs from "./components/Dialogs.svelte";
+  import FileDrop from "./components/FileDrop.svelte";
   import Menu from "./components/Menu.svelte";
   import Notices from "./components/Notices.svelte";
   import QuickOpen from "./components/QuickOpen.svelte";
@@ -88,6 +89,7 @@
 {/if}
 {#if $ui.settingsOpen}<SettingsView {app} />{/if}
 <Dialogs {app} />
+<FileDrop {app} />
 
 <style>
   :global(:root) {

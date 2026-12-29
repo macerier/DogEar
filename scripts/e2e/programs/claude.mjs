@@ -25,10 +25,12 @@
 //   !die            gone without a word, as when killed
 // Every session start is added to `stand-in.log` in its folder. The session whose id is in the
 // file `refuse-resume` can not be resumed.
+// A console that is closed is noted in `closed.log`, with what DogEar had saved by then; with
+// FAKE_CLAUDE_STAYS set it does not leave for that.
 // Its folder comes from FAKE_CLAUDE_DIR, set by the test profile; it never uses ~/.claude.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -156,7 +158,7 @@ function filesGiven() {
 }
 
 function start(source) {
-  const line = { tab: process.env.DOGEAR_TAB_ID, id, source, args: given, plugins, cwd, files: filesGiven() };
+  const line = { tab: process.env.DOGEAR_TAB_ID, id, source, args: given, plugins, cwd, files: filesGiven(), flicker: process.env.CLAUDE_CODE_NO_FLICKER, at: Date.now() };
   appendFileSync(join(claudeDir, "stand-in.log"), `${JSON.stringify(line)}\n`);
   runHooks("SessionStart", { source });
   console.log(`session ${id} ${source === "resume" ? "resumed" : "started"}`);
@@ -415,6 +417,20 @@ if (printed !== undefined) {
   process.exit(0);
 }
 
+// The console was closed, as when DogEar ends the tab: Claude Code runs its hooks and leaves.
+let closing = false;
+process.on("SIGHUP", () => {
+  closing = true;
+  const state = process.env.DOGEAR_STATE_DIR ?? "";
+  const history = join(state, "history");
+  const texts = existsSync(history) ? readdirSync(history).map((file) => readFileSync(join(history, file), "utf8")) : [];
+  const saved = { state: json(join(state, "state.json")), history: texts.join("") };
+  appendFileSync(join(claudeDir, "closed.log"), `${JSON.stringify({ tab: process.env.DOGEAR_TAB_ID, id, saved })}\n`);
+  if (process.env.FAKE_CLAUDE_STAYS) return;
+  runHooks("SessionEnd", { reason: "other" });
+  process.exit(129);
+});
+
 const input = createInterface({ input: process.stdin, output: process.stdout, prompt: "claude> " });
 let reason = "other";
 // A dialog takes a digit or Esc at once, without Enter.
@@ -482,6 +498,7 @@ input.on("line", (line) => {
   input.prompt();
 });
 input.on("close", () => {
+  if (closing || process.env.FAKE_CLAUDE_STAYS) return;
   runHooks("SessionEnd", { reason });
   process.exit(0);
 });

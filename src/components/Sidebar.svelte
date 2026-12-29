@@ -112,6 +112,7 @@
         onrenamed={(from, to) => void app.renamed(from, to)}
         ondeleted={(path) => app.removed(path)}
         onfind={() => app.openQuickOpen()}
+        ondragout={(path) => app.dragOut([path], "tree")}
         findKey={$ui.settings?.ctrlPOpensFiles === false ? "Ctrl+Shift+P" : "Ctrl+P"}
       />
     </div>

@@ -170,6 +170,14 @@ describe("a profile set up with fields", () => {
     }
   });
 
+  it("saves the interface only when one is chosen", () => {
+    const stored = { ...structured(), claudeOptions: { ...none, interface: "classic" as const } };
+    const draft = draftFrom(stored);
+    expect(draft.interface).toBe("classic");
+    expect(profileFromDraft(stored.id, draft, stored)).toStrictEqual(stored);
+    expect(profileFromDraft(stored.id, { ...draft, interface: "" }, stored).claudeOptions).not.toHaveProperty("interface");
+  });
+
   it("starts from a new draft with the program claude", () => {
     const draft = { ...emptyDraft(), name: "New", claude: true };
     expect(profileFromDraft("i", draft)).toMatchObject({

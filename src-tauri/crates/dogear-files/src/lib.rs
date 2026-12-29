@@ -3,6 +3,7 @@
 
 #![cfg(windows)]
 
+mod copy;
 mod drafts;
 mod ignores;
 mod listing;
@@ -14,11 +15,14 @@ mod text;
 mod watch;
 mod win;
 
+pub use copy::{
+    copy_check, copy_into, CopiedSource, CopyCheck, CopyFailure, CopyReport, OnConflict,
+};
 pub use drafts::{
     draft_delete, draft_load, draft_read, draft_save, drafts_prune, Draft, DraftRead,
 };
 pub use listing::{dir_list, DirEntry, EntryKind};
-pub use lookup::{paths_resolve, ResolvedPath};
+pub use lookup::{local_kinds, paths_resolve, ResolvedPath};
 pub use ops::{create, rename};
 pub use paths::exact_name;
 pub use quick::{QuickIndex, QuickOpenList, QuickOpenMatch, QUICK_OPEN_CAP};
@@ -39,10 +43,24 @@ pub enum FilesError {
     BadName(String),
     #[error("\"{0}\" already exists")]
     Exists(String),
+    #[error("\"{0}\" is the short name of \"{1}\", which is left as it is")]
+    ShortName(String, String),
     #[error("Windows drops a dot or a space at the end of a name, so it would act on another file than \"{0}\"")]
     Inexact(String),
     #[error("not a file")]
     NotAFile,
+    #[error("\"{0}\" cannot be copied onto itself")]
+    OntoItself(String),
+    #[error("the folder \"{0}\" cannot be copied into itself")]
+    IntoItself(String),
+    #[error("\"{0}\" holds what is being copied")]
+    HoldsSource(String),
+    #[error("a file and a folder cannot replace each other: \"{0}\"")]
+    OtherKind(String),
+    #[error("\"{0}\" is a link there; nothing is written through it")]
+    LinkThere(String),
+    #[error("two of the items are named \"{0}\"")]
+    Twice(String),
     #[error("not a tab id")]
     BadTabId,
     #[error("the file could not be put back; the new text is in {0}")]

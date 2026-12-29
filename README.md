@@ -16,6 +16,7 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 - Tabs can be put in named groups with a colour. The sidebar shows projects, groups and tabs as a tree.
 - Past Claude Code sessions of a project are listed in the sidebar, and a click opens one in a new tab. Ones you no longer need can be sent to the Recycle Bin.
 - A light editor covers quick fixes. Open a file from the project's file tree, by name with Ctrl+P, or with Ctrl+click on its path in a terminal. Files sit in tabs next to the terminals, and unsaved text is kept over a restart.
+- Files can be dragged from Explorer onto a terminal, the editor, the project list or the file tree, and from the file tree or a file tab out to other programs.
 - Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
 - The font, colour scheme and cursor can be imported from Windows Terminal.
 - The version you run is shown in the sidebar. "Check for updates" under About looks for a newer release on GitHub, only when you press it.
@@ -44,8 +45,8 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.2.0_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
-- `DogEar_0.2.0_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.2.1_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
+- `DogEar_0.2.1_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 

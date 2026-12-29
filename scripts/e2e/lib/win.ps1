@@ -63,15 +63,32 @@ function Get-Tree([long]$Root) {
 $result = switch ($Action) {
   "tree" { @(Get-Tree $Id) }
   # $Arg is a list of pid:created; only processes that are still the same ones are reported or stopped.
-  { $_ -in "alive", "kill" } {
+  "alive" {
     $now = @{}
     Get-CimInstance Win32_Process -Property ProcessId, Name, CreationDate | Where-Object CreationDate | ForEach-Object {
       $now["$($_.ProcessId):$($_.CreationDate.ToFileTimeUtc())"] = $_
     }
     @($Arg -split "," | Where-Object { $_ -and $now.ContainsKey($_) } | ForEach-Object {
-      $p = $now[$_]
-      if ($Action -eq "kill") { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
-      @{ pid = $p.ProcessId; name = $p.Name }
+      @{ pid = $now[$_].ProcessId; name = $now[$_].Name }
+    })
+  }
+  # Stopped through a handle whose own creation time is the wanted one: a PID read from a list
+  # can belong to another process by the time it is used.
+  "kill" {
+    @($Arg -split "," | Where-Object { $_ } | ForEach-Object {
+      $target, $created = $_ -split ":"
+      try {
+        $process = [System.Diagnostics.Process]::GetProcessById([int]$target)
+        $null = $process.Handle
+        # CIM dates stop at the microsecond.
+        if ([Math]::Abs($process.StartTime.ToFileTimeUtc() - [long]$created) -lt 10000) {
+          $name = "$($process.ProcessName).exe"
+          $process.Kill()
+          @{ pid = [int]$target; name = $name }
+        }
+      } catch {
+        # Gone, or not ours to open.
+      }
     })
   }
   "windows" { @([Win]::Windows([uint32]$Id)) }

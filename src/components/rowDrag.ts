@@ -4,19 +4,27 @@ import type { Attachment } from "svelte/attachments";
 import type { Project } from "../lib/contract";
 import { dropAt, type Drop, type DropRow, type Mark, type RowRef } from "../lib/state/drop";
 import type { Move } from "../lib/state/groups";
-import { draggable } from "./reorderable";
+import { cancelDrags, draggable } from "./reorderable";
 
 export interface RowDrag {
   /** `y` for the tree, `x` for the tab bar. */
   axis: "x" | "y";
   projects(): Project[];
   move(move: Move): void;
+  /**
+   * A tab dragged out of the container: true when it left as a file, which ends this drag; false
+   * when it may not; null for what only moves inside.
+   */
+  outward?(tabId: string): boolean | null;
 }
 
 /** Where the line of the tree begins, by how deep the item will lie. As indented in `Tree`. */
 const INDENT: Record<Mark["depth"], number> = { project: 2, root: 22, member: 38 };
-/** How far outside the container the pointer may stray and still drop. */
-const SLACK = 24;
+/**
+ * How far outside the container the pointer may stray and still drop. More for the tab bar, which
+ * is low and has the terminal right under it.
+ */
+const SLACK = { x: 40, y: 24 };
 
 const refOf = (element: HTMLElement): RowRef => {
   const [kind, id] = element.dataset.row!.split(":");
@@ -57,12 +65,17 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
       line.hidden = true;
       let into: HTMLElement | null = null;
 
-      function find(x: number, y: number): Drop | null {
+      function outside(x: number, y: number): boolean {
         const bounds = container.getBoundingClientRect();
-        const outside =
-          x < bounds.left - SLACK || x > bounds.right + SLACK ||
-          y < bounds.top - SLACK || y > bounds.bottom + SLACK;
-        if (outside) return null;
+        const slack = SLACK[options.axis];
+        return (
+          x < bounds.left - slack || x > bounds.right + slack ||
+          y < bounds.top - slack || y > bounds.bottom + slack
+        );
+      }
+
+      function find(x: number, y: number): Drop | null {
+        if (outside(x, y)) return null;
         const rows = elements().map((element): DropRow => {
           const r = element.getBoundingClientRect();
           const indent = element.querySelector("[data-indent]")?.getBoundingClientRect().left;
@@ -110,8 +123,21 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
         }
       }
 
+      let stays = source.kind !== "tab";
+      /** Whether the pointer at (x, y) took the tab out, as a file: only where no drop is left. */
+      function left(x: number, y: number): boolean {
+        if (stays || !options.outward || !outside(x, y)) return false;
+        const gone = options.outward(source.id);
+        // Once refused, it is said once.
+        stays = gone !== true;
+        return !!gone;
+      }
+
       return {
-        over: (x, y) => show(find(x, y)?.mark),
+        over(x, y) {
+          if (left(x, y)) return cancelDrags();
+          show(find(x, y)?.mark);
+        },
         drop(x, y) {
           const found = find(x, y);
           if (found) options.move(found.move);

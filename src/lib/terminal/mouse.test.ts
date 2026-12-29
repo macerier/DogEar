@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rightClick, SelectionGesture } from "./mouse";
+import { keepsForLink, rightClick, SelectionGesture } from "./mouse";
 
 describe("rightClick", () => {
   const click = (copyOnSelect: boolean, captured: boolean, shift: boolean) =>
@@ -59,5 +59,18 @@ describe("SelectionGesture", () => {
     expect(finish(gesture)).toBeNull();
     gesture.down({ ...down, shiftKey: true }, true);
     expect(finish(gesture)).toBe("picked");
+  });
+});
+
+describe("keepsForLink", () => {
+  const press = { button: 0, buttons: 1, ctrlKey: true, shiftKey: false };
+
+  it("keeps only a Ctrl press of the left button, alone, on a link, from a program with the mouse", () => {
+    expect(keepsForLink(press, true, true)).toBe(true);
+    expect(keepsForLink(press, false, true)).toBe(false);
+    expect(keepsForLink(press, true, false)).toBe(false);
+    for (const other of [{ ctrlKey: false }, { button: 2 }, { shiftKey: true }, { buttons: 3 }]) {
+      expect(keepsForLink({ ...press, ...other }, true, true), JSON.stringify(other)).toBe(false);
+    }
   });
 });

@@ -165,6 +165,15 @@ pub(crate) fn is_local(path: &Path) -> bool {
     probe(&lexical(path), DEPTH).is_some()
 }
 
+/// What each path is, looking only at what is on this machine: `None` for the rest and for what
+/// is not there. Safe to ask while files are still being dragged over the window.
+pub fn local_kinds(paths: &[PathBuf]) -> Vec<Option<EntryKind>> {
+    paths
+        .iter()
+        .map(|path| probe(&lexical(path), DEPTH))
+        .collect()
+}
+
 /// `.` and `..` of a link target, worked out without looking.
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();

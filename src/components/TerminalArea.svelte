@@ -46,7 +46,7 @@
   }
 </script>
 
-<div class="area" style:--terminal-bg={background}>
+<div class="area" data-drop-zone="content" style:--terminal-bg={background}>
   <div class="host" inert={$ui.sessionsOpen} bind:this={host} {@attach fitOnResize}></div>
   {#if snapshot && !project}
     <div class="empty">

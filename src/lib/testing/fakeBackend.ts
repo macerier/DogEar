@@ -1,5 +1,8 @@
 // An in-memory stand-in for the Rust side, used by the tests and by the `?fake` dev page.
 import type {
+  CopyCheck,
+  CopyReport,
+  OnConflict,
   AboutInfo,
   AppearanceImport,
   Backend,
@@ -10,6 +13,7 @@ import type {
   DeletePlan,
   DetectedClaude,
   ColorScheme,
+  FileDrag,
   Group,
   GroupPatch,
   HookAction,
@@ -217,7 +221,12 @@ export class FakeBackend implements Backend {
   picked: string | null = "C:\\work\\picked";
   pickedFile: string | null = "C:\\work\\picked.json";
   preview: ProfilePreview = { start: "claude", resume: "claude --resume <session id>", files: [], problems: [] };
-  capabilities: ClaudeCapabilities = { version: null, options: null, permissionModes: [] };
+  capabilities: ClaudeCapabilities = {
+    version: null,
+    options: null,
+    permissionModes: [],
+    noFlickerSince: "2.1.358",
+  };
   /** Where an export goes; null as when the dialog is cancelled. */
   exportPath: string | null = "C:\\work\\profiles.json";
   /** What an import would read. */
@@ -706,6 +715,49 @@ export class FakeBackend implements Backend {
     this.call("windowBadge", waiting, asking);
   }
   private minimisedHandlers: ((minimised: boolean) => void)[] = [];
+  private dragHandlers: ((drag: FileDrag) => void)[] = [];
+  /** What `pathKinds` finds; a path that is not here does not exist. */
+  kinds: Record<string, "dir" | "file"> = {};
+  async onFileDrag(handler: (drag: FileDrag) => void) {
+    this.dragHandlers.push(handler);
+    return () => {};
+  }
+  emitFileDrag(drag: FileDrag) {
+    for (const handler of this.dragHandlers) handler(drag);
+  }
+  async pathKinds(paths: string[]) {
+    this.calls.push(["pathKinds", paths]);
+    return paths.map((path) => this.kinds[path] ?? null);
+  }
+  /** A network path is never looked at. */
+  async pathKindsLocal(paths: string[]) {
+    this.calls.push(["pathKindsLocal", paths]);
+    return paths.map((path) => (path.startsWith("\\\\") ? null : (this.kinds[path] ?? null)));
+  }
+  /** Set to end the outward drag later, or with an error. */
+  dragging: Promise<boolean> | null = null;
+  async dragOut(paths: string[]) {
+    this.call("dragOut", paths);
+    return this.dragging ?? false;
+  }
+  checked: CopyCheck = { conflicts: [], merged: [], refused: [], links: [], cancelled: false };
+  copied: CopyReport | Promise<CopyReport> = { sources: [], cancelled: false };
+  written = 0;
+  async copyCheck(dir: string, sources: string[]) {
+    this.call("copyCheck", dir, sources);
+    return this.checked;
+  }
+  async copyInto(dir: string, sources: string[], onConflict: OnConflict, conflicts: string[]) {
+    this.call("copyInto", dir, sources, onConflict, conflicts);
+    return this.copied;
+  }
+  async copyProgress() {
+    return this.written;
+  }
+  async copyCancel() {
+    this.call("copyCancel");
+  }
+
   async onMinimised(handler: (minimised: boolean) => void) {
     this.minimisedHandlers.push(handler);
     return () => {};

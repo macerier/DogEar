@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- Files and folders can be dropped on DogEar from Explorer: on a terminal to insert their paths, on the editor or the tab bar to open files, and on the project list to add folders as projects.
+- Dropped on the file tree, they are copied into the folder under the pointer. DogEar asks before it replaces anything.
+- A file or folder can be dragged from the file tree, or a file tab off the tab bar, into Explorer or another program, always as a copy. Dropped on a terminal, it inserts its path.
+- Claude profiles set up in the form have an "Interface" field: Claude's default, Fullscreen or Classic. It needs Claude Code 2.1.358 or newer. A click reaches Claude Code only in its fullscreen interface, and [the guide](GUIDE.md#the-mouse-in-claude-code) lists who gets the mouse in each.
+- Closing a tab or DogEar now tells the programs in its terminals that the terminal is closing, and gives them up to 2 seconds to leave before it stops them. Your own `SessionEnd` hooks of Claude Code now run when this happens. A hook that takes longer than about 2 seconds is cut off.
+- Fixed: closing a Claude tab or DogEar within seconds of Claude Code starting could count as a failed start, and after a few of those Claude Code turned its fullscreen interface off for every session on the computer. This is now rare. When several new sessions close together, Claude Code itself can still count one of them. If fullscreen is already off, run `/tui fullscreen` in Claude Code.
+- Fixed: in Claude Code's fullscreen interface, Ctrl+click on a link opened it twice.
+
 ## 0.2.0
 
 - A light editor for quick fixes. Files open in tabs next to the terminals, with syntax highlighting, completion without a language server, and find and replace.

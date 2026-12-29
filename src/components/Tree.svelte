@@ -247,6 +247,7 @@
 
 <div
   class="tree"
+  data-drop-zone="projects"
   {@attach rowDrag({
     axis: "y",
     projects: () => projects,

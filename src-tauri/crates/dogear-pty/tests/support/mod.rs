@@ -41,6 +41,7 @@ pub fn request(tab: &str, generation: u64, cwd: &Path, shell: &str) -> StartRequ
         command: None,
         env: Vec::new(),
         state_dir: std::env::temp_dir(),
+        session: None,
     }
 }
 

@@ -1,18 +1,23 @@
 //! The calls into Windows that the standard library does not offer.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{c_void, OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE, STILL_ACTIVE,
+    CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FindClose, FindFirstFileW, GetDriveTypeW, GetFinalPathNameByHandleW, MoveFileExW,
-    QueryDosDeviceW, ReplaceFileW, WIN32_FIND_DATAW,
+    CopyFileExW, FindClose, FindFirstFileW, GetDriveTypeW, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, MoveFileExW, QueryDosDeviceW, ReplaceFileW,
+    BY_HANDLE_FILE_INFORMATION, COPYPROGRESSROUTINE_PROGRESS, COPY_FILE_FAIL_IF_EXISTS,
+    FILE_FLAG_BACKUP_SEMANTICS, LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_REPLACE_EXISTING,
+    PROGRESS_CANCEL, PROGRESS_CONTINUE, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -75,6 +80,64 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (wide(from), wide(to));
     // SAFETY: both strings are NUL-terminated and outlive the call.
     check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })
+}
+
+/// A rename over the file that has the name, in one step. Not over a read-only one.
+pub(crate) fn move_over(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING) })
+}
+
+unsafe extern "system" fn go_on(
+    _: i64,
+    _: i64,
+    _: i64,
+    _: i64,
+    _: u32,
+    _: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+    _: HANDLE,
+    _: HANDLE,
+    stop: *const c_void,
+) -> COPYPROGRESSROUTINE_PROGRESS {
+    // SAFETY: `copy_new` passes its flag, which outlives the copy.
+    let stop = unsafe { &*stop.cast::<AtomicBool>() };
+    if stop.load(Ordering::Relaxed) {
+        PROGRESS_CANCEL
+    } else {
+        PROGRESS_CONTINUE
+    }
+}
+
+/// A copy under a name that is free, with attributes and alternate streams. Setting `stop`
+/// ends it and takes the part written away.
+pub(crate) fn copy_new(from: &Path, to: &Path, stop: &AtomicBool) -> io::Result<()> {
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: the strings are NUL-terminated, and they and the flag outlive the call.
+    check(unsafe {
+        CopyFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            Some(go_on),
+            std::ptr::from_ref(stop).cast(),
+            std::ptr::null_mut(),
+            COPY_FILE_FAIL_IF_EXISTS,
+        )
+    })
+}
+
+/// The volume and the number of a file or folder on it; `None` where there is none to tell.
+pub(crate) fn file_id(path: &Path) -> Option<(u32, u64)> {
+    let file = File::options()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open and `info` is a valid place for the answer.
+    check(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) }).ok()?;
+    let number = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+    (number != 0).then_some((info.dwVolumeSerialNumber, number))
 }
 
 /// Whether a process of this machine has this id. One that cannot be asked about counts.

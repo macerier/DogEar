@@ -185,7 +185,10 @@ fn leftovers_of_dead_processes_go_with_the_next_save() {
     let now = UNIX_EPOCH.elapsed().unwrap().as_secs();
     let old = now - 2 * 24 * 3600;
     let dir = tempfile::tempdir().unwrap();
-    let gone = [format!(".dogear-save-{dead}-0-{old}.tmp")];
+    let gone = [
+        format!(".dogear-save-{dead}-0-{old}.tmp"),
+        format!(".dogear-copy-{dead}-0-{old}.tmp"),
+    ];
     let kept = [
         format!(".dogear-save-{dead}-1-{old}.bak"),
         format!(".dogear-save-{dead}-2-{now}.tmp"),
@@ -193,10 +196,19 @@ fn leftovers_of_dead_processes_go_with_the_next_save() {
         format!(".dogear-kept-{dead}-4-{old}.bak"),
         format!(".dogear-save-{dead}-5-{old}.txt"),
         ".dogear-save-notes.tmp".to_string(),
+        format!(".dogear-copy-{live}-6-{old}.tmp"),
+        format!(".dogear-copy-{dead}-7-{now}.tmp"),
+        format!(".dogear-copy-{dead}-8-{old}"),
+        ".dogear-copy-notes.tmp".to_string(),
     ];
     for name in gone.iter().chain(&kept) {
         fs::write(dir.path().join(name), "x").unwrap();
     }
+    // As a copy of a read-only file is.
+    let copied = dir.path().join(&gone[1]);
+    let mut permissions = fs::metadata(&copied).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&copied, permissions).unwrap();
     let path = dir.path().join("a.txt");
     let format = TextFormat {
         encoding: Encoding::Utf8,

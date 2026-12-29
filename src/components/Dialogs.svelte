@@ -17,6 +17,8 @@
     removeProject: { title: "Remove this project?", confirm: "Remove project" },
     closeApp: { title: "Close DogEar?", confirm: "Close" },
     paste: { title: "Paste multiple lines?", confirm: "Paste" },
+    addProjects: { title: "Add this folder as a project?", confirm: "Add project" },
+    copyInto: { title: "Copy into this folder?", confirm: "Replace" },
     deleteProfile: { title: "Delete this profile?", confirm: "Delete profile" },
     deleteSessions: { title: "Delete this session?", confirm: "Delete session" },
     exportProfiles: { title: "Export variables too?", confirm: "Leave them out" },
@@ -25,6 +27,10 @@
   };
 
   const importing = $derived(dialog?.type === "importProfiles" ? dialog.profiles : []);
+  /** How many names of each kind the copy dialog lists. */
+  const LISTED = 8;
+  const taken = $derived(dialog?.type === "copyInto" ? dialog : null);
+
   const added = $derived(`Add ${importing.length} ${importing.length === 1 ? "profile" : "profiles"}`);
 
   /** The files with unsaved text that closing would touch. */
@@ -86,6 +92,8 @@
             ? deleting.title
             : dialog.type === "importProfiles" && !importing.length
               ? "Nothing to import"
+            : dialog.type === "addProjects" && dialog.paths.length > 1
+              ? "Add these folders as projects?"
             : dialog.type === "deletePath" && dialog.kind === "dir"
               ? "Delete this folder?"
             : dialog.type === "closeTab" && unsaved.length
@@ -189,6 +197,46 @@
         {#if dialog.hidden}
           <p>{dialog.hidden} more {dialog.hidden === 1 ? "line is" : "lines are"} not shown.</p>
         {/if}
+      {:else if dialog.type === "addProjects"}
+        {#each dialog.paths as path (path)}
+          <p class="name"><strong>{nameOf(path)}</strong><br /><span class="dim">{path}</span></p>
+        {/each}
+      {:else if dialog.type === "copyInto"}
+        {#snippet names(paths: string[])}
+          <ul>
+            {#each paths.slice(0, LISTED) as path (path)}<li title={path}><strong>{nameOf(path)}</strong></li>{/each}
+            {#if paths.length > LISTED}<li class="dim">and {paths.length - LISTED} more</li>{/if}
+          </ul>
+        {/snippet}
+        {#if dialog.conflicts.length}
+          <p>
+            {dialog.conflicts.length === 1 ? "A file" : `${dialog.conflicts.length} files`} in {dialog.name}
+            already {dialog.conflicts.length === 1 ? "has this name" : "have these names"}:
+          </p>
+          {@render names(dialog.conflicts)}
+        {/if}
+        {#if dialog.dirty.length}
+          <p class="warning">
+            Unsaved changes in a tab. The text stays in the tab if the file is replaced:
+          </p>
+          {@render names(dialog.dirty)}
+        {/if}
+        {#if dialog.merged.length}
+          <p>
+            {dialog.merged.length === 1 ? "A folder is" : "Folders are"} already there. What is copied goes
+            into {dialog.merged.length === 1 ? "it" : "them"}, and nothing there is removed:
+          </p>
+          {@render names(dialog.merged)}
+        {/if}
+        {#if dialog.refused.length}
+          <p class="warning">These will not be copied:</p>
+          <ul>
+            {#each dialog.refused.slice(0, LISTED) as item (item.path)}
+              <li><strong>{nameOf(item.path)}</strong> {item.message}</li>
+            {/each}
+            {#if dialog.refused.length > LISTED}<li class="dim">and {dialog.refused.length - LISTED} more</li>{/if}
+          </ul>
+        {/if}
       {:else if dialog.type === "deletePath"}
         <p class="name"><strong>{nameOf(dialog.path)}</strong><br /><span class="dim">{dialog.path}</span></p>
         <p>
@@ -278,6 +326,9 @@
         {#if dialog.type === "exportProfiles"}
           <button onclick={() => void app.confirmDialog(true)}>Include them</button>
         {/if}
+        {#if taken?.conflicts.length}
+          <button onclick={() => void app.confirmDialog(true)}>Skip those</button>
+        {/if}
         {#if unsaved.length}
           <button onclick={() => void app.discardDialog()}
             >{keep === "off"
@@ -305,6 +356,8 @@
               ? deleting.confirm
               : dialog.type === "importProfiles"
                 ? added
+                : taken && !taken.conflicts.length
+                ? "Copy"
                 : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
         >
         {/if}

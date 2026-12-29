@@ -105,12 +105,14 @@
 <!-- Always present, so that the terminals do not change height when it fills. -->
 <div
   class="bar"
+  data-drop-zone="tabs"
   role="presentation"
   oncontextmenu={onBarMenu}
   {@attach rowDrag({
     axis: "x",
     projects: () => $ui.snapshot?.projects ?? [],
     move: (m) => void app.move(m).then(() => app.focusTerminal()),
+    outward: (id) => app.dragTabOut(id),
   })}
 >
   {#if project && !(project.missing && !current)}

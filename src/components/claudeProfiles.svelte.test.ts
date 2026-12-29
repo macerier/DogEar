@@ -108,7 +108,7 @@ describe("how a Claude profile is set up", () => {
 
   it("disables what the installed Claude Code lacks, and keeps the value", async () => {
     await screen((backend) => {
-      backend.capabilities = { version: "2.0.0", options: ["--model", "--permission-mode"], permissionModes: ["plan"] };
+      backend.capabilities = { version: "2.0.0", options: ["--model", "--permission-mode"], permissionModes: ["plan"], noFlickerSince: "2.1.358" };
       backend.settings.profiles[1].claudeOptions = {
         model: null, permissionMode: null, appendSystemPrompt: "Be brief", settings: null, mcp: null, chrome: null,
         allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
@@ -126,6 +126,45 @@ describe("how a Claude profile is set up", () => {
     why.querySelector("button")!.click();
     await flush();
     expect(prompt.value).toBe("");
+  });
+
+  it("saves the interface and says when the variables win", async () => {
+    const { saved } = await screen((backend) => {
+      backend.preview = { ...backend.preview, variables: ["CLAUDE_CODE_NO_FLICKER=1"] };
+    });
+    await newClaude();
+    const select = field<HTMLSelectElement>("Interface");
+    const hint = () => document.getElementById(select.getAttribute("aria-describedby")!.split(" ").at(-1)!)!.textContent!;
+    expect(hint()).toContain("Shift");
+    expect(hint()).not.toContain("wins");
+    select.value = "fullscreen";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush(400);
+    expect(document.body.textContent).toContain("Set for the tab: CLAUDE_CODE_NO_FLICKER=1");
+    await press("+ Add variable");
+    await write(document.querySelector<HTMLInputElement>('form input[aria-label="Name of variable 1"]')!, "claude_code_no_flicker");
+    expect(hint()).toContain("wins over this choice");
+    await press("Save profile");
+    expect(saved().at(-1)!.claudeOptions!.interface).toBe("fullscreen");
+  });
+
+  it("disables the interface for an older Claude Code and clears it", async () => {
+    await screen((backend) => {
+      backend.capabilities = { version: "2.1.200", options: ["--model"], permissionModes: [], noFlickerSince: "2.1.300" };
+      backend.settings.profiles[1].claudeOptions = {
+        interface: "fullscreen", model: null, permissionMode: null, appendSystemPrompt: null, settings: null, mcp: null,
+        chrome: null, allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
+      };
+    });
+    await press("Edit Claude");
+    await flush(400);
+    const select = field<HTMLSelectElement>("Interface");
+    expect(select.disabled).toBe(true);
+    const why = document.getElementById(select.getAttribute("aria-describedby")!.split(" ")[0])!;
+    expect(why.textContent).toContain("Claude Code 2.1.200 starts without it; DogEar sets it from 2.1.300 on.");
+    why.querySelector("button")!.click();
+    await flush();
+    expect(select.value).toBe("");
   });
 
   it("enables everything while the capabilities are not known", async () => {

@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
-use crate::text::{follow_links, TEMP_PREFIX};
+use crate::text::{follow_links, is_copy_temporary, TEMP_PREFIX};
 use crate::{paths, win, Result};
 
 /// The most paths one delivery names; beyond it, `rescan`.
@@ -429,7 +429,8 @@ impl Reader {
             let path = self.folder.join(String::from_utf16_lossy(&name));
             let temporary = path
                 .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with(TEMP_PREFIX));
+                .map(|n| n.to_string_lossy())
+                .is_some_and(|n| n.starts_with(TEMP_PREFIX) || is_copy_temporary(&n));
             let modified = action == FILE_ACTION_MODIFIED;
             if !temporary {
                 let key = paths::key(&path);

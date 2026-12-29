@@ -2,6 +2,7 @@
 // commands, call `invoke` or `listen`.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 export interface Tab {
   id: string;
@@ -98,6 +99,8 @@ export interface Profile {
 }
 
 export interface ClaudeOptions {
+  /** Left out for Claude's default. */
+  interface?: "fullscreen" | "classic" | null;
   model: string | null;
   permissionMode: string | null;
   appendSystemPrompt: string | null;
@@ -118,6 +121,7 @@ export type ProfileField =
   | "executable"
   | "model"
   | "permissionMode"
+  | "interface"
   | "appendSystemPrompt"
   | "settings"
   | "mcp"
@@ -150,6 +154,8 @@ export interface ProfilePreview {
   resume: string | null;
   files: ProfileFile[];
   problems: ProfileProblem[];
+  /** `NAME=value` that the fields add to the tab. */
+  variables?: string[];
 }
 
 export interface ClaudeCapabilities {
@@ -157,6 +163,8 @@ export interface ClaudeCapabilities {
   /** Null when not known: every option is then taken to be there. */
   options: string[] | null;
   permissionModes: string[];
+  /** The first version that is given `CLAUDE_CODE_NO_FLICKER`. */
+  noFlickerSince: string;
 }
 
 export interface ProfilesImport {
@@ -390,6 +398,46 @@ export interface CloseRequested {
 
 export type Unlisten = () => void;
 
+export type PathKind = "dir" | "file" | null;
+
+export interface CopyFailure {
+  path: string;
+  message: string;
+}
+
+/** What copying files into a folder of a tree would meet; nothing has been written. */
+export interface CopyCheck {
+  /** Files there that one of the copied files has the name of. */
+  conflicts: string[];
+  /** Folders there that would be merged into. */
+  merged: string[];
+  refused: CopyFailure[];
+  links: string[];
+  cancelled: boolean;
+}
+
+export interface CopyReport {
+  sources: {
+    from: string;
+    to: string;
+    files: number;
+    replaced: string[];
+    skipped: string[];
+    links: string[];
+    failed: CopyFailure[];
+  }[];
+  cancelled: boolean;
+}
+
+export type OnConflict = "replace" | "skip";
+
+/** Files dragged over the window from outside; positions in physical pixels of the web view. */
+export type FileDrag =
+  | { type: "enter"; paths: string[]; x: number; y: number }
+  | { type: "over"; x: number; y: number }
+  | { type: "drop"; paths: string[]; x: number; y: number }
+  | { type: "leave" };
+
 export interface Backend {
   appBootstrap(): Promise<Bootstrap>;
   pickFolder(): Promise<string | null>;
@@ -403,6 +451,22 @@ export interface Backend {
   /** Null when cancelled. Saving is a `settingsSave`. */
   profilesImportRead(): Promise<ProfilesImport | null>;
   projectAdd(path: string): Promise<Snapshot>;
+  /** For what was dropped on the window; null where nothing is. */
+  pathKinds(paths: string[]): Promise<PathKind[]>;
+  /** Only of what is on this machine, so it can be asked while the files are still dragged. */
+  pathKindsLocal(paths: string[]): Promise<PathKind[]>;
+  /**
+   * Drags files of the open projects or tabs out of the window, as copies. Resolves when the
+   * drag is over: true when something took them.
+   */
+  dragOut(paths: string[]): Promise<boolean>;
+  /** `dir` is a folder of an open project. */
+  copyCheck(dir: string, sources: string[]): Promise<CopyCheck>;
+  /** `conflicts` are those of the check that `onConflict` is the answer about. */
+  copyInto(dir: string, sources: string[], onConflict: OnConflict, conflicts: string[]): Promise<CopyReport>;
+  /** The files written so far by the copy that runs. */
+  copyProgress(): Promise<number>;
+  copyCancel(): Promise<void>;
   projectRename(id: string, name: string): Promise<Snapshot>;
   projectRemove(id: string): Promise<Snapshot>;
   projectActivate(id: string): Promise<Snapshot>;
@@ -494,6 +558,7 @@ export interface Backend {
   /** One for each change. */
   onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
   onMinimised(handler: (minimised: boolean) => void): Promise<Unlisten>;
+  onFileDrag(handler: (drag: FileDrag) => void): Promise<Unlisten>;
 
   // File tabs. The files themselves are in `files/contract.ts`.
   /** `tabId` is the new tab's. A path open in any project makes that tab and project active instead. */
@@ -511,6 +576,14 @@ function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unl
 export const tauriBackend: Backend = {
   appBootstrap: () => invoke("app_bootstrap"),
   pickFolder: () => invoke("pick_folder"),
+  pathKinds: (paths) => invoke("path_kinds", { paths }),
+  pathKindsLocal: (paths) => invoke("path_kinds_local", { paths }),
+  dragOut: (paths) => invoke("drag_out", { paths }),
+  copyCheck: (dir, sources) => invoke("copy_check", { dir, sources }),
+  copyInto: (dir, sources, onConflict, conflicts) =>
+    invoke("copy_into", { dir, sources, onConflict, conflicts }),
+  copyProgress: () => invoke("copy_progress"),
+  copyCancel: () => invoke("copy_cancel"),
   pickFile: () => invoke("pick_file"),
   profilePreview: (profile) => invoke("profile_preview", { profile }),
   claudeCapabilities: (executable, path) => invoke("claude_capabilities", { executable, path }),
@@ -586,6 +659,13 @@ export const tauriBackend: Backend = {
   onSettings: (handler) => subscribe("settings", handler),
   onTabStatus: (handler) => subscribe("tab-status", handler),
   onMinimised: (handler) => subscribe("minimised", handler),
+  onFileDrag: (handler) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "leave") return handler({ type: "leave" });
+      const { x, y } = payload.position;
+      if (payload.type === "over") handler({ type: "over", x, y });
+      else handler({ type: payload.type, paths: payload.paths, x, y });
+    }),
 
   fileTabOpen: (projectId, path, groupId, tabId) =>
     invoke("file_tab_open", { projectId, path, groupId, tabId }),

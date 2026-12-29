@@ -36,6 +36,7 @@ export interface ProfileDraft {
   mcp: McpMode;
   mcpFile: string;
   chrome: "" | "on" | "off";
+  interface: "" | "fullscreen" | "classic";
   allowedTools: string;
   disallowedTools: string;
   addDirs: string;
@@ -51,6 +52,7 @@ const NO_FIELDS = {
   mcp: "default" as McpMode,
   mcpFile: "",
   chrome: "" as const,
+  interface: "" as const,
   allowedTools: "",
   disallowedTools: "",
   addDirs: "",
@@ -106,6 +108,7 @@ function fieldsFrom({ command, claudeOptions: options }: Profile) {
     mcp: options.mcp?.mode ?? "default",
     mcpFile: options.mcp?.file ?? "",
     chrome: options.chrome === true ? "on" as const : options.chrome === false ? "off" as const : "" as const,
+    interface: options.interface ?? "" as const,
     allowedTools: options.allowedTools.join("\n"),
     disallowedTools: options.disallowedTools.join("\n"),
     addDirs: options.addDirs.join("\n"),
@@ -134,6 +137,7 @@ function optionsFrom(draft: ProfileDraft, base: ClaudeOptions | null | undefined
     disallowedTools: lines(draft.disallowedTools),
     addDirs: lines(draft.addDirs).map(unquoted),
     extraArgs: draft.extraArgs.trim() || null,
+    ...(draft.interface ? { interface: draft.interface } : {}),
   };
 }
 

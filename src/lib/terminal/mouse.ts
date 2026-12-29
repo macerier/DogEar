@@ -8,6 +8,19 @@ export function rightClick(click: { copyOnSelect: boolean; captured: boolean; sh
   return click.copyOnSelect ? "paste" : "menu";
 }
 
+/**
+ * A press that will open the link under it stays here: a program with the mouse would open it too.
+ * Neither the press nor its release is then reported. Shift already keeps a click from the program.
+ */
+export function keepsForLink(
+  press: { button: number; buttons: number; ctrlKey: boolean; shiftKey: boolean },
+  captured: boolean,
+  overLink: boolean,
+): boolean {
+  // With another button held the program would still be told of this release.
+  return captured && overLink && press.button === 0 && press.ctrlKey && !press.shiftKey && !(press.buttons & ~1);
+}
+
 export interface SelectionStart {
   button: number;
   shiftKey: boolean;

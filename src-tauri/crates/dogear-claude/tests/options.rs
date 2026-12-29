@@ -520,3 +520,53 @@ fn what_moves_the_session_and_loose_text_are_warnings() {
         assert!(extra(text).is_empty(), "{text}: {:?}", extra(text));
     }
 }
+
+#[test]
+fn the_interface_is_a_variable_the_profile_can_override() {
+    let variable = |value: serde_json::Value, names: &[&str], version: Option<(u32, u32, u32)>| {
+        let mut known = parse_help(include_str!("fixtures/claude-help.txt")).unwrap();
+        known.version = version;
+        let names = names.iter().copied();
+        interface_variable(&options(value), names, Some(&known)).map(|(name, value)| {
+            assert_eq!(name, "CLAUDE_CODE_NO_FLICKER");
+            value
+        })
+    };
+    let full = || json!({"interface": "fullscreen"});
+    let tried = Some((2, 1, 358));
+    assert_eq!(variable(full(), &[], tried).as_deref(), Some("1"));
+    let classic = json!({"interface": "classic"});
+    assert_eq!(
+        variable(classic, &[], Some((3, 0, 0))).as_deref(),
+        Some("0")
+    );
+    assert_eq!(variable(json!({}), &[], tried), None);
+    assert_eq!(
+        variable(full(), &["claude_code_no_flicker"], tried),
+        None,
+        "what was typed wins"
+    );
+    assert_eq!(variable(full(), &[], Some((2, 1, 357))), None);
+    assert_eq!(variable(full(), &[], None).as_deref(), Some("1"));
+    assert!(interface_variable(&options(full()), [].into_iter(), None).is_some());
+
+    // It is no argument, and an old Claude Code is still started.
+    let given = options(full());
+    let mut old = parse_help(include_str!("fixtures/claude-help.txt")).unwrap();
+    old.version = Some((2, 1, 200));
+    let mut input = input(&given);
+    input.capabilities = Some(&old);
+    assert_eq!(
+        values(&build(&input).unwrap()),
+        ["--plugin-dir", r"C:\state\plugin"]
+    );
+
+    assert_eq!(
+        serde_json::to_value(&given).unwrap()["interface"],
+        "fullscreen"
+    );
+    assert!(serde_json::to_value(ClaudeOptions::default())
+        .unwrap()
+        .get("interface")
+        .is_none());
+}

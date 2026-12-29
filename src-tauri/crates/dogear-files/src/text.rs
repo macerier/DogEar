@@ -22,6 +22,8 @@ pub const OPEN_LIMIT: u64 = 50 * 1024 * 1024;
 const SNIFF: usize = 8 * 1024;
 /// How the temporary files of a save begin; the watcher leaves them out.
 pub(crate) const TEMP_PREFIX: &str = ".dogear-save-";
+/// Of the file a copy writes beside its target.
+pub(crate) const COPY_PREFIX: &str = ".dogear-copy-";
 /// How a file is renamed when it holds the only copy of something: nothing clears it away.
 const KEPT_PREFIX: &str = ".dogear-kept-";
 /// A leftover younger than this may be in use by a DogEar on another machine of a share.
@@ -449,9 +451,13 @@ fn keep(file: &Path) -> PathBuf {
     }
 }
 
-/// The process and the Unix seconds in `.dogear-save-<pid>-<n>-<seconds>.tmp` or `.bak`.
+/// The process and the Unix seconds in `.dogear-save-<pid>-<n>-<seconds>.tmp`, or in the same
+/// with the prefix of a copy.
 fn leftover(name: &str) -> Option<(u32, u64)> {
-    let middle = name.strip_prefix(TEMP_PREFIX)?.strip_suffix(".tmp")?;
+    let rest = name
+        .strip_prefix(TEMP_PREFIX)
+        .or_else(|| name.strip_prefix(COPY_PREFIX))?;
+    let middle = rest.strip_suffix(".tmp")?;
     let mut parts = middle.split('-');
     let pid = parts.next()?.parse().ok()?;
     parts.next()?.parse::<u64>().ok()?;
@@ -459,11 +465,16 @@ fn leftover(name: &str) -> Option<(u32, u64)> {
     parts.next().is_none().then_some((pid, seconds))
 }
 
+/// A file a copy is writing, or left behind.
+pub(crate) fn is_copy_temporary(name: &str) -> bool {
+    name.starts_with(COPY_PREFIX) && leftover(name).is_some()
+}
+
 fn now_seconds() -> u64 {
     UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
 }
 
-/// What saves that crashed left in `folder`. A backup stays: it may be all that is left of the file.
+/// What saves and copies that crashed left in `folder`. A backup stays: it may be all that is left of the file.
 fn remove_leftovers(folder: &Path) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -477,7 +488,7 @@ fn remove_leftovers(folder: &Path) {
             && !win::process_runs(pid)
             && entry.file_type().is_ok_and(|kind| kind.is_file())
         {
-            let _ = fs::remove_file(entry.path());
+            crate::copy::remove(&entry.path());
         }
     }
 }

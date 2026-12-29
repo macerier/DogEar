@@ -11,6 +11,7 @@ import type {
   CloseRequested,
   DeletePlan,
   ColorScheme,
+  FileDrag,
   FileTab,
   Notice as BackendNotice,
   NoticeCleared,
@@ -32,6 +33,8 @@ import { TerminalManager } from "../terminal/manager";
 import { readClipboard } from "../terminal/clipboard";
 import type { FileTarget } from "../terminal/filePaths";
 import type { Shortcut } from "../terminal/keys";
+import { offerFor, startsWsl, terminalPaths, type DragSource, type DropOffer, type ZoneKind } from "./fileDrop";
+import type { CopyCheck, CopyFailure, CopyReport, OnConflict, PathKind } from "../contract";
 import { decidePaste, IMAGE_PASTE, preview, sanitizePaste, trimPaste } from "../terminal/paste";
 import type { Size, TerminalView, ViewEvents } from "../terminal/view";
 import { FontZoom, type Zoom } from "../terminal/zoom";
@@ -68,6 +71,14 @@ export const FILES_MAX = 1200;
 /** How many files of a project the Ctrl+P box offers as recent. */
 const RECENT = 20;
 const PANELS_DEBOUNCE_MS = 300;
+/** A drag's own events may arrive this long after the backend said it was over. */
+const OWN_DRAG_MS = 1000;
+/** A copy shorter than this shows nothing. */
+const COPY_SHOWN_AFTER_MS = 500;
+const COPY_POLL_MS = 300;
+/** How many names a note about a copy lists. */
+const NAMED = 5;
+const dragKeys = (paths: string[]) => paths.map(pathKey).join("\n");
 /** A folder is listed after this long even if the watch, on a share that is away, has not answered. */
 const WATCH_WAIT_MS = 1000;
 /** A maximised window has its size within this after it is shown, once no change follows for a moment. */
@@ -114,6 +125,18 @@ export type Dialog =
   /** `hours` when they were picked by their idle time rather than by hand. */
   | { type: "closeSessions"; hours: number | null; items: ListedSession[] }
   | { type: "paste"; lines: number; shown: string; hidden: number }
+  /** Folders dropped on the list of projects. */
+  | { type: "addProjects"; paths: string[] }
+  /** Names that are taken where files are copied into a tree. */
+  | {
+      type: "copyInto";
+      name: string;
+      conflicts: string[];
+      merged: string[];
+      refused: CopyFailure[];
+      /** Those of `conflicts` with unsaved text in a tab. */
+      dirty: string[];
+    }
   | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean }
   | { type: "deleteSessions"; plans: DeletePlan[] }
   | { type: "exportProfiles"; names: string[] }
@@ -167,6 +190,8 @@ export interface AppState {
   /** The Ctrl+P box, while it is open. */
   quickOpen: { root: string; recent: string[] } | null;
   dialog: Dialog | null;
+  /** A copy into a tree that has lasted long enough to be shown. */
+  copying: { name: string; files: number } | null;
   notices: Notice[];
   settingsOpen: boolean;
   /** The section Settings opens at; null: the top. */
@@ -225,6 +250,7 @@ export class AppController {
     filesHeight: 220,
     quickOpen: null,
     dialog: null,
+    copying: null,
     notices: [],
     settingsOpen: false,
     settingsAt: null,
@@ -980,6 +1006,227 @@ export class AppController {
     const path = this.workspace.document(tabId)?.path;
     this.notify(message(path ? nameOf(path) : "a file"));
     await this.activateTab(tabId);
+  }
+
+  // Files dragged over the window, out of it, and into a tree
+
+  /** The drag that started here; kept a moment after its end for events still on their way. */
+  private own: { keys: string; from: "tree" | "tab"; ended: number | null } | null = null;
+  private copyRunning = false;
+
+  /** What of this window the dragged files are, when the drag started here. */
+  ownDragOf(paths: string[]): DragSource {
+    const own = this.own;
+    if (!own || (own.ended !== null && Date.now() - own.ended > OWN_DRAG_MS)) return null;
+    return own.keys === dragKeys(paths) ? own.from : null;
+  }
+
+  /** Drags files out of the window, as copies; resolves when that drag is over. */
+  async dragOut(paths: string[], from: "tree" | "tab"): Promise<void> {
+    if (this.own && this.own.ended === null) return;
+    const own = { keys: dragKeys(paths), from, ended: null as number | null };
+    this.own = own;
+    try {
+      await this.backend.dragOut(paths);
+    } catch (error) {
+      this.notify(`Cannot drag: ${error}`);
+    } finally {
+      own.ended = Date.now();
+    }
+  }
+
+  /** A tab dragged off the tab bar: true when its file left, false when it cannot. */
+  dragTabOut(tabId: string): boolean | null {
+    const tab = this.allTabs().find((t) => t.id === tabId);
+    if (!tab?.file) return null;
+    const document = this.workspace.document(tabId);
+    const path = document?.path ?? tab.file.path;
+    if (document?.deleted) {
+      this.notify(`${nameOf(path)} was deleted from disk, so there is nothing to drag.`);
+      return false;
+    }
+    if (document?.dirty) {
+      this.notify(`${nameOf(path)} has unsaved changes: what is dragged is the file on disk.`);
+    }
+    void this.dragOut([path], "tab");
+    return true;
+  }
+
+  onFileDrag(handler: (drag: FileDrag) => void) {
+    return this.backend.onFileDrag(handler);
+  }
+
+  async localKinds(paths: string[]): Promise<PathKind[] | null> {
+    return (await this.guard(this.backend.pathKindsLocal(paths))) ?? null;
+  }
+
+  dropOffer(
+    zone: ZoneKind,
+    count: number,
+    menuOpen: boolean,
+    drag: { own?: DragSource; kinds?: PathKind[] | null; folder?: string | null } = {},
+  ): DropOffer | null {
+    const { snapshot, dialog, settingsOpen, quickOpen, sessionsOpen, runtime } = this.current;
+    const project = activeProject(snapshot);
+    const tab = activeTab(project);
+    const active = !tab
+      ? null
+      : tab.file
+        ? { id: tab.id, kind: "file" as const }
+        : {
+            id: tab.id,
+            kind: "terminal" as const,
+            running: runtime[tab.id]?.status === "running" && !this.terminals?.get(tab.id)?.stopped,
+          };
+    const context = {
+      blocked: menuOpen || !!dialog || settingsOpen || !!quickOpen,
+      contentCovered: sessionsOpen,
+      hasProject: !!project,
+      active,
+      own: drag.own ?? null,
+      kinds: drag.kinds ?? null,
+      folder: project && !project.missing ? (drag.folder ?? null) : null,
+      copying: this.copyRunning,
+    };
+    return offerFor(zone, context, count);
+  }
+
+  /** Does what the offer said; resolves with why nothing was done, if so. */
+  async dropFiles(offer: DropOffer, paths: string[], own: DragSource = null): Promise<string | null> {
+    if (offer.action === "insert") {
+      this.insertPaths(offer.tabId, paths, own);
+      return null;
+    }
+    if (offer.action === "copy") {
+      // Not awaited: the drag is over, the copy shows its own progress.
+      void this.copyIntoTree(offer.dir, paths);
+      return null;
+    }
+    const kinds = (await this.guard(this.backend.pathKinds(paths))) ?? [];
+    const of = (kind: "dir" | "file") => paths.filter((_, i) => kinds[i] === kind);
+    if (offer.action === "open") {
+      const files = of("file");
+      for (const path of files) await this.openFile(path);
+      return files.length ? null : "Only files can be opened";
+    }
+    if (offer.action === "addProject") {
+      const folders = of("dir");
+      if (!folders.length) return "Only folders can be added";
+      // Something else may have asked meanwhile.
+      if (!this.current.dialog) this.askToAddProjects(folders);
+    }
+    return null;
+  }
+
+  private insertPaths(tabId: string, paths: string[], own: DragSource): void {
+    const tab = this.allTabs().find((t) => t.id === tabId);
+    const { settings } = this.current;
+    if (!tab || !settings) return;
+    const profile = profileOf(settings.profiles, tab.profileId);
+    const wsl = profile?.kind !== "claude" && (startsWsl(profile?.command) || startsWsl(settings.shell));
+    const style = { wsl, from: own ? tab.cwd : null, wholeImages: this.isClaudeTab(tabId) };
+    this.onPaste(tabId, terminalPaths(paths, style), false);
+    this.focusTerminal();
+  }
+
+  private async copyIntoTree(dir: string, sources: string[]): Promise<void> {
+    if (this.copyRunning) return;
+    this.copyRunning = true;
+    let stop = this.showCopying(nameOf(dir));
+    try {
+      const check = await this.backend.copyCheck(dir, sources);
+      if (check.cancelled) return;
+      let choice: OnConflict = "skip";
+      if (check.conflicts.length || check.merged.length) {
+        stop();
+        if (this.reading.size) await Promise.all(this.reading.values());
+        const answer = await this.askCopy(dir, check);
+        if (!answer) return;
+        choice = answer;
+        stop = this.showCopying(nameOf(dir));
+      }
+      const report = await this.backend.copyInto(dir, sources, choice, check.conflicts);
+      this.reportCopy(report);
+      await this.showCopied(report);
+    } catch (error) {
+      this.notify(`Could not copy: ${error}`);
+    } finally {
+      stop();
+      this.copyRunning = false;
+    }
+  }
+
+  /** Says so only for a copy that lasts; returns what takes that away. */
+  private showCopying(name: string): () => void {
+    let asking: ReturnType<typeof setInterval> | undefined;
+    let over = false;
+    const late = setTimeout(() => {
+      this.patch({ copying: { name, files: 0 } });
+      asking = setInterval(async () => {
+        const files = await this.backend.copyProgress().catch(() => 0);
+        if (!over) this.patch({ copying: { name, files } });
+      }, COPY_POLL_MS);
+    }, COPY_SHOWN_AFTER_MS);
+    return () => {
+      over = true;
+      clearTimeout(late);
+      clearInterval(asking);
+      if (this.current.copying) this.patch({ copying: null });
+    };
+  }
+
+  cancelCopy(): void {
+    void this.guard(this.backend.copyCancel());
+  }
+
+  private askCopy(dir: string, check: CopyCheck): Promise<OnConflict | null> {
+    const { conflicts, merged, refused } = check;
+    const unsaved = new Set(this.workspace.dirtyFiles().map((f) => pathKey(f.path)));
+    const dirty = conflicts.filter((path) => unsaved.has(pathKey(path)));
+    return new Promise((done) => {
+      this.ask({
+        dialog: { type: "copyInto", name: nameOf(dir), conflicts, merged, refused, dirty },
+        // The second way keeps what is there, and so does a question that named no file.
+        confirm: (skip) => done(skip || !conflicts.length ? "skip" : "replace"),
+        cancel: () => done(null),
+        relevant: () => true,
+      });
+    });
+  }
+
+  private reportCopy(report: CopyReport): void {
+    const some = (items: string[]) =>
+      items.slice(0, NAMED).join(", ") + (items.length > NAMED ? ` and ${items.length - NAMED} more` : "");
+    const failed = report.sources.flatMap((s) => s.failed);
+    if (failed.length) {
+      this.notify(`Not copied: ${some(failed.map((f) => `${nameOf(f.path)} (${f.message})`))}.`);
+    }
+    const links = report.sources.flatMap((s) => s.links);
+    if (links.length) this.notify(`Links were left out: ${some(links.map(nameOf))}.`);
+    if (report.cancelled) this.notify("Copy cancelled. What was already copied stays.");
+  }
+
+  /** Opens the folder that was copied into and selects what arrived, if it is still on screen. */
+  private async showCopied(report: CopyReport): Promise<void> {
+    await this.tree.refresh();
+    const first = report.sources.find((s) => s.files > 0);
+    if (first) await this.tree.reveal(first.to);
+  }
+
+  private askToAddProjects(paths: string[]): void {
+    this.ask({
+      dialog: { type: "addProjects", paths },
+      confirm: async () => {
+        // A drop switches no tab: the project that was on screen stays.
+        const shown = this.current.snapshot?.activeProjectId;
+        let next: Snapshot | undefined;
+        for (const path of paths) next = (await this.guard(this.backend.projectAdd(path))) ?? next;
+        if (next && shown) next = (await this.guard(this.backend.projectActivate(shown))) ?? next;
+        if (next) this.apply(next);
+        this.focusTerminal();
+      },
+      relevant: () => true,
+    });
   }
 
   // Projects

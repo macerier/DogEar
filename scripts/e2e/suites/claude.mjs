@@ -117,7 +117,7 @@ async function followsTheSession(dir) {
   const last = (await nextStart(folder, tab, count)).id;
   const all = await tree(one.pid);
   app.checkPage(one);
-  process.kill(one.pid);
+  one.child.kill("SIGKILL");
   await waitExit(one);
   await gone(all);
   // The stand-in writes a transcript with the first message only, and there was none yet.

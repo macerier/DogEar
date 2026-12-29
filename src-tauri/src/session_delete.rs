@@ -80,7 +80,7 @@ fn blocking_of(app: &Shared, id: &str, elsewhere: &HashMap<String, u32>) -> Bloc
     let holders = holders(app, id);
     if let Some(&tab) = holders.iter().find(|&&tab| runs(app, tab)) {
         return Blocking {
-            reason: Some("It is running in a tab.".into()),
+            reason: Some(IN_A_TAB.into()),
             tab_id: Some(tab),
             held: false,
         };
@@ -94,6 +94,8 @@ fn blocking_of(app: &Shared, id: &str, elsewhere: &HashMap<String, u32>) -> Bloc
         reason,
     }
 }
+
+const IN_A_TAB: &str = "It is running in a tab.";
 
 fn plan(app: &Shared, id: String, elsewhere: &HashMap<String, u32>) -> DeletePlan {
     let (files, refused) = match session_files::find(&app.claude.dir, &id) {
@@ -127,6 +129,10 @@ fn plan(app: &Shared, id: String, elsewhere: &HashMap<String, u32>) -> DeletePla
 }
 
 fn delete(app: &Shared, id: &str) -> Result<(), String> {
+    // A tab closed a moment ago: its Claude may still be writing.
+    if !app.ptys.wait_for_session(id) {
+        return Err(IN_A_TAB.into());
+    }
     let elsewhere = session_files::running_here(&app.claude.dir);
     let blocking = blocking_of(app, id, &elsewhere);
     if let Some(reason) = blocking.reason {
@@ -150,6 +156,10 @@ fn delete(app: &Shared, id: &str) -> Result<(), String> {
 pub async fn sessions_delete_plan(app: Store<'_>, ids: Vec<String>) -> Answer<Vec<DeletePlan>> {
     let app = app.inner().clone();
     blocking(move || {
+        // A Claude that is still leaving would read as one that runs.
+        for id in &ids {
+            app.ptys.wait_for_session(id);
+        }
         let elsewhere = session_files::running_here(&app.claude.dir);
         ids.into_iter()
             .filter(|id| is_uuid(id))

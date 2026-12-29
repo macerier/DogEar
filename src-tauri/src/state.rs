@@ -153,6 +153,12 @@ pub struct App {
     pub page: PageGate,
     /// The window was shown.
     pub shown: AtomicBool,
+    /// The window is gone and the terminals are closing.
+    pub leaving: AtomicBool,
+    /// The exit has begun, though a question of it may still be on screen.
+    pub exiting: AtomicBool,
+    /// DogEar was started again meanwhile: it opens once this process has left.
+    pub launch_again: AtomicBool,
     /// Problems to tell every page that loads.
     notices: Arc<Mutex<Vec<Notice>>>,
     exit: Once,
@@ -240,6 +246,9 @@ impl App {
             close: Mutex::default(),
             page: PageGate::default(),
             shown: AtomicBool::new(false),
+            leaving: AtomicBool::new(false),
+            exiting: AtomicBool::new(false),
+            launch_again: AtomicBool::new(false),
             notices,
             exit: Once::new(),
             _lock: state_lock,
@@ -379,6 +388,8 @@ impl App {
     /// A new page takes over: what the old one started would run unseen.
     pub fn reset_page(&self) {
         self.page.next(|| {
+            // Before: what an old Claude writes as it leaves is not for the new page.
+            self.tracker.clear();
             self.ptys.kill_all();
             self.tracker.clear();
             lock(&self.close).reset();
@@ -389,6 +400,7 @@ impl App {
     /// cost the save.
     pub fn shutdown(self: &Arc<Self>) {
         self.exit.call_once(|| {
+            self.ptys.refuse_starts();
             tracker::finish(self);
             self.history_end();
             // A failure is reported through the store; there is nobody left to tell.
@@ -458,6 +470,8 @@ fn take_records(
 /// the UI thread.
 pub fn exit(handle: &AppHandle) {
     let app = handle.state::<Shared>().inner().clone();
+    app.exiting.store(true, Ordering::SeqCst);
+    app.ptys.refuse_starts();
     tracker::finish(&app);
     // While the terminals still run.
     app.history_flush(handle);
@@ -466,6 +480,9 @@ pub fn exit(handle: &AppHandle) {
             break;
         }
     }
+    // The terminals get a moment to close; there is nothing left to see or to answer.
+    app.leaving.store(true, Ordering::SeqCst);
+    crate::window::hide(handle);
     app.shutdown();
     handle.exit(0);
 }

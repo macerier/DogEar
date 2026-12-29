@@ -18,6 +18,9 @@ export interface TreeRow {
   loading: boolean;
 }
 
+/** The height of a row of the tree, in CSS pixels. */
+export const ROW_HEIGHT = 22;
+
 export type TreeEdit = {
   /** What the input starts with: the old name, or the one that failed. */
   value: string;

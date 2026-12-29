@@ -25,6 +25,8 @@ export interface FileLinkContext {
   /** For each candidate what exists there, relative ones from the folder of the tab. */
   resolve(candidates: string[]): Promise<(ResolvedPath | null)[]>;
   open(target: FileTarget): void;
+  /** The pointer came over a link of this provider, or left it. */
+  hovered?(over: boolean): void;
   now?(): number;
 }
 
@@ -311,7 +313,8 @@ const before = (a: Cell, b: Cell) => a.row < b.row || (a.row === b.row && a.x <=
 const overlap = (a: Placed, b: Placed) => before(a.start, b.end) && before(b.start, a.end);
 const span = (c: Placed, cols: number) => (c.end.row - c.start.row) * cols + c.end.x - c.start.x;
 
-export function filePathLinks({ terminal, element, resolve, open, now = Date.now }: FileLinkContext): Disposable {
+export function filePathLinks(context: FileLinkContext): Disposable {
+  const { terminal, element, resolve, open, hovered, now = Date.now } = context;
   // Output is hovered again and again; what appears on disk shows up soon enough.
   const cache = new Map<string, { found: ResolvedPath | null; until: number }>();
 
@@ -360,8 +363,14 @@ export function filePathLinks({ terminal, element, resolve, open, now = Date.now
         activate(event) {
           if (event.ctrlKey && event.button === 0) open({ path: found.path, kind: found.kind, line, column });
         },
-        hover: () => (element.title = `Ctrl+click to open ${found.path}`),
-        leave: () => element.removeAttribute("title"),
+        hover: () => {
+          element.title = `Ctrl+click to open ${found.path}`;
+          hovered?.(true);
+        },
+        leave: () => {
+          element.removeAttribute("title");
+          hovered?.(false);
+        },
       });
     }
     return links;

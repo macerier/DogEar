@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::ignores::Rules;
+use crate::text::is_copy_temporary;
 use crate::{paths, Result};
 
 const DIRECTORY_ATTRIBUTE: u32 = 0x10;
@@ -42,10 +43,14 @@ pub fn dir_list(root: &Path, dir: &Path) -> Result<Vec<DirEntry>> {
         let Ok(meta) = entry.metadata() else {
             continue;
         };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_copy_temporary(&name) {
+            continue;
+        }
         let folder = is_folder(&meta);
         let path = dir.join(entry.file_name());
         entries.push(DirEntry {
-            name: entry.file_name().to_string_lossy().into_owned(),
+            name,
             ignored: rules.ignores(&path, folder),
             path: paths::string(&path),
             kind: if folder {

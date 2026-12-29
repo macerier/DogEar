@@ -7,7 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use dogear_claude::capabilities::{Capabilities, HIDDEN};
+use dogear_claude::capabilities::{Capabilities, HIDDEN, NO_FLICKER, NO_FLICKER_SINCE};
 use dogear_claude::launch::{self, LaunchInput};
 use dogear_claude::options::{self, Field};
 use dogear_claude::profile_files::profile_dir;
@@ -65,6 +65,8 @@ pub struct Preview {
     resume: Option<String>,
     files: Vec<PreviewFile>,
     problems: Vec<PreviewProblem>,
+    /// `NAME=value` that the fields add to the tab.
+    variables: Vec<String>,
 }
 
 /// The lines of a profile with its own command.
@@ -142,6 +144,11 @@ fn preview(app: &Shared, profile: &Profile) -> Preview {
     };
     let Some(shell) = shell else { return found };
     let capabilities = app.claude.capabilities(asked, &env);
+    let names = profile.env.keys().map(String::as_str);
+    found.variables = options::interface_variable(fields.options, names, capabilities.as_ref())
+        .map(|(name, value)| format!("{name}={value}"))
+        .into_iter()
+        .collect();
     for resume_id in [None, Some(SOME_ID)] {
         let composed = sessions::compose(&Composing {
             fields: Fields { ..fields },
@@ -185,10 +192,16 @@ pub struct ClaudeCapabilities {
     version: Option<String>,
     options: Option<Vec<String>>,
     permission_modes: Vec<String>,
+    /// The first version that is given [`NO_FLICKER`].
+    no_flicker_since: String,
 }
 
 fn options_of(known: &Capabilities) -> Vec<String> {
-    let hidden = HIDDEN.iter().filter(|name| known.has(name));
+    // The variable is listed with the options, so the form asks about it the same way.
+    let hidden = HIDDEN
+        .iter()
+        .chain([&NO_FLICKER])
+        .filter(|name| known.has(name));
     let mut all = known.options.clone();
     all.extend(hidden.map(|name| name.to_string()));
     all.into_iter().collect()
@@ -208,10 +221,12 @@ pub async fn claude_capabilities(
         let asked = Asked::Program(&executable);
         let version = app.claude.version(asked, &env);
         let known = app.claude.capabilities(asked, &env);
+        let (major, minor, patch) = NO_FLICKER_SINCE;
         ClaudeCapabilities {
             version: version.map(|version| version.to_string()),
             options: known.as_ref().map(options_of),
             permission_modes: known.map(|k| k.permission_modes).unwrap_or_default(),
+            no_flicker_since: format!("{major}.{minor}.{patch}"),
         }
     })
     .await
@@ -510,7 +525,7 @@ pub fn refused_fields(settings: &Settings, stored: &Settings) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dogear_core::model::ClaudeOptions;
+    use dogear_core::model::{ClaudeOptions, Interface};
 
     fn structured(name: &str, settings: &str) -> Profile {
         Profile {
@@ -580,6 +595,17 @@ mod tests {
             let why = import(wrong.as_bytes(), &Settings::default()).unwrap_err();
             assert!(why.contains("not a DogEar profiles file"), "{why}");
         }
+    }
+
+    #[test]
+    fn the_interface_goes_with_an_export_and_is_known_to_an_import() {
+        let mut profile = structured("Work", "{}");
+        profile.claude_options.as_mut().unwrap().interface = Some(Interface::Classic);
+        let text = export_text(&with(profile), &["work".to_string()], false).unwrap();
+        let got = import(text.as_bytes(), &Settings::default()).unwrap();
+        let options = got.profiles[0].claude_options.as_ref().unwrap();
+        assert_eq!(options.interface, Some(Interface::Classic));
+        assert!(got.notes.is_empty(), "{:?}", got.notes);
     }
 
     #[test]

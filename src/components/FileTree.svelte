@@ -2,9 +2,10 @@
   // The files of the active project. Fills its container, which the caller sizes.
   import { tick, untrack } from "svelte";
   import { nameOf, parentOf, relativeTo } from "../lib/files/paths";
-  import type { FileTreeStore, TreeRow } from "../lib/files/tree";
+  import { ROW_HEIGHT as HEIGHT, type FileTreeStore, type TreeRow } from "../lib/files/tree";
   import FileIcon from "./FileIcon.svelte";
   import { menu, openMenu, type MenuItem } from "./menu";
+  import { cancelDrags, draggable } from "./reorderable";
   import RenameInput from "./RenameInput.svelte";
 
   let {
@@ -19,6 +20,7 @@
     onrenamed,
     ondeleted,
     onfind,
+    ondragout,
     findKey = "Ctrl+P",
   }: {
     tree: FileTreeStore;
@@ -35,11 +37,12 @@
     ondeleted?: (path: string) => void;
     /** Adds the button of the Ctrl+P box. */
     onfind?: () => void;
+    /** A row is dragged; resolves when that drag is over. Without it rows are not dragged. */
+    ondragout?: (path: string) => Promise<void>;
     /** The shortcut the button's tooltip names. */
     findKey?: string;
   } = $props();
 
-  const HEIGHT = 22;
   const SPARE = 10;
 
   let scroller = $state<HTMLElement>();
@@ -61,6 +64,27 @@
     for (let i = first; i < last; i++) wanted.add(i);
     for (const i of [at, editing]) if (i >= 0) wanted.add(i);
     return [...wanted].sort((a, b) => a - b).map((i) => ({ row: rows[i], i }));
+  });
+
+  /** A row dragged past the threshold leaves as a file, for this window or for another. */
+  const dragRows = draggable((target) => {
+    const id = target.closest<HTMLElement>("[data-index]")?.dataset.index;
+    const row = id === undefined ? undefined : rows[Number(id)];
+    if (!row || !isEntry(row) || !ondragout) return null;
+    const { path } = row;
+    return () => {
+      let sent = false;
+      return {
+        over() {
+          if (sent) return;
+          sent = true;
+          // The release never reaches the page.
+          void ondragout(path).finally(cancelDrags);
+        },
+        drop: () => {},
+        end: () => {},
+      };
+    };
   });
 
   function measure(element: HTMLElement) {
@@ -219,7 +243,7 @@
   }
 </script>
 
-<section class="files" aria-label="Files">
+<section data-drop-zone="tree" class="files" aria-label="Files">
   <header>
     <button
       class="heading"
@@ -282,6 +306,7 @@
       aria-label="Files of the project"
       aria-activedescendant={at >= 0 ? `file-row-${at}` : undefined}
       {@attach measure}
+      {@attach dragRows}
       onscroll={(e) => {
         top = tree.scrollTop = e.currentTarget.scrollTop;
       }}

@@ -53,9 +53,9 @@ export async function sameSize(one, dir) {
 }
 
 /** Starts the program that records its input as hex; returns how to read what arrived. */
-export async function hexProgram(one, file, bracketed = false, mouse = false) {
+export async function hexProgram(one, file, bracketed = false, mouse = false, show = "") {
   rmSync(file, { force: true });
-  await app.type(one, `pwsh -NoProfile -File "${join(PROGRAMS, "hex.ps1")}" "${file}" ${bracketed ? 1 : 0} ${mouse ? 1 : 0}`);
+  await app.type(one, `pwsh -NoProfile -File "${join(PROGRAMS, "hex.ps1")}" "${file}" ${bracketed ? 1 : 0} ${mouse ? 1 : 0}${show && ` "${show}"`}`);
   await app.sees(one, /HEX-READY\s*$/, 30_000);
   let read = 0;
   const all = () => (existsSync(file) ? readFileSync(file, "utf8") : "");

@@ -1,16 +1,23 @@
 // Session restore checked against the real Claude Code. Run by hand only, never part of
-// `npm run e2e`: it spends tokens (on the cheapest model) and reads the given Claude folder.
+// `npm run e2e`: it spends tokens (on the cheapest model) and uses the given Claude folder.
+//
+// It never runs on your own configuration. --claude-dir is refused when it is ~/.claude, the folder
+// CLAUDE_CONFIG_DIR names in the calling shell, a folder inside either, or your home folder. Claude
+// Code gets CLAUDE_CONFIG_DIR set to that folder, and everything the script starts gets an empty
+// temporary user folder, so what runs without the variable finds nothing of yours either.
 //
 //   node scripts/e2e/real-claude.mjs --probe=DIR --claude-dir=DIR --command=CMD --points=1,2
 //     [--launchers=CMD_A,CMD_B] (point 9)  [--list=DIR] (point 10, a project that is only listed)
 //     [--logger=PLUGIN_DIR] [--log=FILE]  a logging hook given to Claude as a plugin, and its log
 //
 // What to prepare, all of it outside this repository (there are no defaults):
-// --probe=DIR       a scratch project folder that the runs may use freely. Open it once with Claude
-//                   Code and accept the question about trusting the folder.
-// --claude-dir=DIR  the configuration folder of the Claude Code under test, usually
-//                   %USERPROFILE%\.claude.
-// --command=CMD     what starts Claude Code, for example `claude`.
+// --probe=DIR       a scratch project folder that the runs may use freely.
+// --claude-dir=DIR  a configuration folder used for nothing else. Start Claude Code once with
+//                   CLAUDE_CONFIG_DIR set to it, in the probe folder: sign in (or set
+//                   ANTHROPIC_API_KEY in the shell that runs this; never pass a key as an argument)
+//                   and accept the question about trusting the folder.
+// --command=CMD     what starts Claude Code, for example `claude`. Neither it nor a launcher of
+//                   --launchers may set CLAUDE_CONFIG_DIR or a user folder of its own.
 // A logging hook for that project, at least for SessionStart and SessionEnd, defined in the
 // project's .claude/settings.local.json. For each event it appends one JSON line to hook-log.jsonl
 // in the probe folder: { stdin, DOGEAR_TAB_ID, entrypoint }, where stdin is the text the hook got
@@ -25,6 +32,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as app from "./lib/app.mjs";
+import { refusedConfigFolder } from "./lib/config-folder.mjs";
 import { holds, notices, projectsFolder, quit as quitApp, tabOf, titleShown } from "./lib/claude.mjs";
 import { alive, check, sleep, tree, until, waitExit, win } from "./lib/harness.mjs";
 
@@ -32,6 +40,9 @@ const options = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^
 for (const name of ["probe", "claude-dir", "command", "points"]) check(options[name], `--${name}= is required`);
 const probe = resolve(options.probe);
 const claudeDir = resolve(options["claude-dir"]);
+// Before the calling shell's CLAUDE* variables are dropped below.
+const refused = refusedConfigFolder(claudeDir);
+check(!refused, `--claude-dir: ${refused}. Give a folder used for nothing else.`);
 // No MCP servers: they are not what is checked and each session would start its own set.
 const noMcp = join(mkdtempSync(join(tmpdir(), "dogear-mcp-")), "mcp.json");
 writeFileSync(noMcp, JSON.stringify({ mcpServers: {} }));
@@ -46,6 +57,13 @@ process.env.DOGEAR_E2E_BACKGROUND = "1";
 for (const name of Object.keys(process.env)) {
   if (/^(CLAUDE|ENABLE_CLAUDEAI|AI_AGENT)/i.test(name)) delete process.env[name];
 }
+// For what this script runs itself. DogEar keeps CLAUDE* away from its tabs, so the profiles name
+// the folder too, and the empty user folder covers what DogEar asks Claude outside a tab.
+process.env.CLAUDE_CONFIG_DIR = claudeDir;
+const home = mkdtempSync(join(tmpdir(), "dogear-home-"));
+Object.assign(process.env, {
+  USERPROFILE: home, HOME: home, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2),
+});
 
 const note = (text) => console.log(`  ${text}`);
 const started = new Set();
@@ -90,7 +108,7 @@ function cheapOnly(id) {
 
 async function setup(profiles, shell) {
   const state = mkdtempSync(join(tmpdir(), "dogear-real-"));
-  const list = profiles.map(([id, run]) => ({ id, name: id[0].toUpperCase() + id.slice(1), kind: "claude", command: run }));
+  const list = profiles.map(([id, run]) => ({ id, name: id[0].toUpperCase() + id.slice(1), kind: "claude", command: run, env: { CLAUDE_CONFIG_DIR: claudeDir } }));
   writeFileSync(join(state, "settings.json"), JSON.stringify({ version: 2, ...(shell && { shell }), profiles: [{ id: "shell", name: "Shell" }, ...list] }));
   return { state };
 }

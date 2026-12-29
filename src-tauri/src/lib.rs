@@ -7,6 +7,9 @@ mod claude;
 mod claude_commands;
 mod close;
 mod commands;
+mod drag_out;
+#[cfg(feature = "e2e")]
+mod e2e_drag;
 mod files;
 mod folders;
 mod geometry;
@@ -24,6 +27,7 @@ mod whats_new;
 mod window;
 
 use std::ffi::OsString;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,7 +74,17 @@ pub fn run() {
     let app = tauri::Builder::default()
         // First, so that a second instance leaves before doing anything else.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
-            window::bring_to_front(handle)
+            if let Some(app) = handle.try_state::<state::Shared>() {
+                // A closing application: a new one once it has gone.
+                if app.exiting.load(Ordering::SeqCst) {
+                    app.launch_again.store(true, Ordering::SeqCst);
+                }
+                // Not the window that is going away.
+                if app.leaving.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
+            window::bring_to_front(handle);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(opener)
@@ -83,6 +97,17 @@ pub fn run() {
             profiles::claude_capabilities,
             profiles::profiles_export,
             profiles::profiles_import_read,
+            commands::path_kinds,
+            commands::path_kinds_local,
+            drag_out::drag_out,
+            files::copy_check,
+            files::copy_into,
+            files::copy_progress,
+            files::copy_cancel,
+            #[cfg(feature = "e2e")]
+            e2e_drag::e2e_drag,
+            #[cfg(feature = "e2e")]
+            e2e_drag::e2e_drag_pointer,
             commands::project_add,
             commands::project_rename,
             commands::project_remove,
@@ -169,6 +194,9 @@ pub fn run() {
             app.manage(state);
             app.manage(files::Files::new(app.handle(), &location.dir));
             window::create(app.handle(), &location)?;
+            if let Some(window) = app.get_webview_window(window::LABEL) {
+                drag_out::install(&window)?;
+            }
             Ok(())
         })
         .build(context);
@@ -181,10 +209,28 @@ pub fn run() {
                     app.shutdown();
                 }
                 files::close(handle);
+                // The single-instance guard is let go by now; the new process waits for the
+                // state folder.
+                if let Some(app) = handle.try_state::<state::Shared>() {
+                    if app.launch_again.load(Ordering::SeqCst) && !state::session_ending() {
+                        launch_again(&app.inherited);
+                    }
+                }
             }
         }),
         Err(error) => fail(&format!("Cannot start: {error}")),
     }
+}
+
+fn launch_again(inherited: &[(OsString, OsString)]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env_clear()
+        .envs(inherited.iter().map(|(name, value)| (name, value)))
+        .spawn();
 }
 
 /// Must run before anything else in the process. Returns the environment as it was found,

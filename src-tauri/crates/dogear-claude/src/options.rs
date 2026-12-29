@@ -12,9 +12,9 @@ use dogear_pty::shell::{self, ShellKind};
 use serde::Serialize;
 use serde_json::Value;
 
-pub use dogear_core::model::{ClaudeOptions, Mcp, McpMode};
+pub use dogear_core::model::{ClaudeOptions, Interface, Mcp, McpMode};
 
-use crate::capabilities::Capabilities;
+use crate::capabilities::{Capabilities, NO_FLICKER};
 use crate::launch::is_uuid;
 use crate::profile_files::ProfileFile;
 
@@ -427,6 +427,23 @@ pub fn files(options: &ClaudeOptions) -> Vec<ProfileFile> {
         files.push(ProfileFile::new(2, NO_SERVERS));
     }
     files
+}
+
+/// The variable "Interface" adds to the tab. None for Claude's default, for a
+/// Claude Code that does not have it, and when the profile's own variables name
+/// it: what was typed there wins.
+pub fn interface_variable<'a>(
+    options: &ClaudeOptions,
+    mut profile_names: impl Iterator<Item = &'a str>,
+    capabilities: Option<&Capabilities>,
+) -> Option<(String, String)> {
+    let value = match options.interface? {
+        Interface::Fullscreen => "1",
+        Interface::Classic => "0",
+    };
+    let typed = profile_names.any(|name| name.eq_ignore_ascii_case(NO_FLICKER));
+    let there = capabilities.is_none_or(|known| known.has(NO_FLICKER));
+    (!typed && there).then(|| (NO_FLICKER.to_string(), value.to_string()))
 }
 
 #[derive(Clone, Copy, Debug)]

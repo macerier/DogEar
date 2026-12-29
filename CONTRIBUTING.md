@@ -55,7 +55,36 @@ A part of a test name runs only the tests that match it:
 npm run e2e -- "F6"
 ```
 
-`scripts/e2e/real-claude.mjs` checks session restore against the real Claude Code. It spends tokens and needs a prepared project, so it is only run by hand. Its header explains the setup.
+### Stopping processes
+
+A test, a probe or a script stops only processes it started, through a handle it holds or a Job Object. Never stop one by name, never run `taskkill /T`, and never stop a tree put together from parent PIDs alone. Windows reuses PIDs, so such a kill can land on someone else's process.
+
+### Running the real Claude Code
+
+Anything that starts the real Claude Code, whether a script, a build of DogEar under test or a quick experiment of your own, has to run on a configuration folder used for nothing else. Never run it on your own.
+
+Claude Code writes to its configuration as it runs. A few fullscreen sessions killed while they start turn fullscreen off for every session on your computer, and commands such as `/tui` and `/model` save the choice in your settings.
+
+A run that needs no real answer from Claude does not need your account at all:
+
+- Make new, empty folders for the configuration and for the user folder, and a project with its own `git init` outside your user folder.
+- Build the environment from nothing instead of inheriting yours. Set `CLAUDE_CONFIG_DIR` to the configuration folder, and point `USERPROFILE`, `HOME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP` and `CLAUDE_CODE_TMPDIR` into the user folder.
+- Set `ANTHROPIC_API_KEY` to a made-up key, `ANTHROPIC_BASE_URL`, `HTTP_PROXY` and `HTTPS_PROXY` to a stub server on your machine, and `NO_PROXY=127.0.0.1,localhost`.
+- Set `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+
+DogEar does not pass the `CLAUDE*` variables it inherits on to its tabs, so a run through the app also has to set `CLAUDE_CONFIG_DIR` among the variables of the profile.
+
+Some things stay shared with your own sessions even then:
+
+- the clipboard. A drag selection in a fullscreen session may copy to it;
+- the named pipes that sessions use to message each other. Send nothing to a session your test did not start;
+- managed settings in `C:\Program Files\ClaudeCode` and policies under `SOFTWARE\Policies\ClaudeCode` in the registry;
+- the installed Claude Code program, which is why the updater is turned off.
+
+Two scripts do such runs. They are only run by hand, need the e2e build, and their headers explain the setup.
+
+- `scripts/e2e/real-claude.mjs` checks session restore. It uses a real sign-in or API key and spends tokens. It refuses a `--claude-dir` that is your own configuration (`~/.claude` or the folder `CLAUDE_CONFIG_DIR` names) or inside it, or your home folder. The command and launchers you give it must not set `CLAUDE_CONFIG_DIR` or a user folder of their own.
+- `scripts/e2e/real-claude-close.mjs` checks that closing tabs and DogEar does not count as a failed start of Claude Code. It needs no account: it isolates each run as described above and answers in place of the API.
 
 ## Code layout
 

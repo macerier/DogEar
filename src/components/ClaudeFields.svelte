@@ -39,6 +39,18 @@
     const which = capabilities?.version ? `Claude Code ${capabilities.version}` : "This Claude Code";
     return `${which} does not have ${missing.join(" or ")}.`;
   }
+  /** Goes by the version only, and never keeps Claude from starting. */
+  const NO_FLICKER = "CLAUDE_CODE_NO_FLICKER";
+  const noInterface = $derived(
+    has(NO_FLICKER)
+      ? ""
+      : `Claude Code ${capabilities?.version} starts without it; DogEar sets it from ${capabilities?.noFlickerSince} on.`,
+  );
+  const typedInterface = $derived(values.env.some((row) => row.name.trim().toUpperCase() === NO_FLICKER));
+  const interfaceHint = $derived(
+    "In Fullscreen Claude has the mouse; hold Shift to select text or right-click in DogEar." +
+      (typedInterface ? ` ${NO_FLICKER} in this profile's variables wins over this choice.` : ""),
+  );
   const noModel = $derived(lacks("--model"));
   const noMode = $derived(lacks("--permission-mode"));
   const noPrompt = $derived(lacks("--append-system-prompt-file"));
@@ -150,6 +162,21 @@
   <p class="indent note warning" id="profile-permissionMode-risk">Claude then runs any tool without asking you.</p>
 {/if}
 {@render notes("permissionMode", noMode, "", values.permissionMode ? { permissionMode: "" } : undefined)}
+
+<label class="field">
+  <span>Interface</span>
+  <select
+    value={values.interface}
+    onchange={(e) => change({ interface: e.currentTarget.value as ProfileDraft["interface"] })}
+    disabled={!!noInterface}
+    aria-describedby={described("interface", !!noInterface && "missing", "hint")}
+  >
+    <option value="">Claude's default</option>
+    <option value="fullscreen">Fullscreen</option>
+    <option value="classic">Classic</option>
+  </select>
+</label>
+{@render notes("interface", noInterface, interfaceHint, values.interface ? { interface: "" } : undefined)}
 
 <label class="field tall">
   <span>Added to the system prompt</span>

@@ -19,7 +19,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::ProcessFailedEventHandler;
 use windows_core::Interface;
-use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, ShowWindow, SW_SHOWNOACTIVATE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IsZoomed, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE,
+};
 
 use crate::geometry::{self, Observation, Rect};
 use crate::state::{self, Shared};
@@ -148,7 +150,7 @@ fn harden(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
 /// Shows the window, once. `true` when showing it maximises it, so that its size is yet to come.
 pub fn show(handle: &AppHandle) -> bool {
     let app = handle.state::<Shared>();
-    if app.shown.swap(true, Ordering::SeqCst) {
+    if app.leaving.load(Ordering::SeqCst) || app.shown.swap(true, Ordering::SeqCst) {
         return false;
     }
     let maximizes = !in_background()
@@ -178,6 +180,21 @@ pub fn set_badge(window: &WebviewWindow, waiting: u32, asking: bool) -> tauri::R
     let image =
         (waiting > 0).then(|| Image::new_owned(badge::draw(waiting, asking, size), size, size));
     window.set_overlay_icon(image)
+}
+
+/// For an application on its way out.
+pub fn hide(handle: &AppHandle) {
+    let Some(window) = handle.get_webview_window(LABEL) else {
+        return;
+    };
+    let _ = window.hide();
+    // Shown behind Tauri's back, so to Tauri there is nothing to hide.
+    if in_background() {
+        if let Ok(hwnd) = window.hwnd() {
+            // SAFETY: the handle of the window just looked up.
+            unsafe { ShowWindow(hwnd.0, SW_HIDE) };
+        }
+    }
 }
 
 /// A second instance was started.

@@ -2,6 +2,8 @@
 //!
 //! Each session has a reader (terminal to channel, pausable), a sender (channel to the sink,
 //! then the exit callback), a writer (input) and a waiter (process exit and ConPTY teardown).
+//! A session that is killed also gets a closer, which closes ConPTY first and ends what is left
+//! after a grace.
 //! The manager lock only guards the table: nothing blocking happens under it.
 //!
 //! ConPTY asks the terminal for the cursor position when it starts (`ESC[6n`) and holds back
@@ -13,7 +15,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -31,6 +33,9 @@ const SETTLE: Duration = Duration::from_millis(50);
 /// ...or after this long.
 const SETTLE_MAX: Duration = Duration::from_millis(500);
 const KILL_ALL_TIMEOUT: Duration = Duration::from_secs(3);
+/// What the programs of a killed terminal have to leave by themselves after the console closed.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
+const CLOSE_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Debug)]
 pub struct StartRequest {
@@ -46,6 +51,8 @@ pub struct StartRequest {
     /// Variables of the profile.
     pub env: Vec<(String, String)>,
     pub state_dir: PathBuf,
+    /// The Claude session it resumes: it starts once no closing terminal holds it.
+    pub session: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +65,8 @@ pub enum PtyError {
     Spawn(String),
     #[error("cannot set up the process job: {0}")]
     Job(#[source] std::io::Error),
+    #[error("the application is closing")]
+    Closing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,17 +123,43 @@ struct Session {
     flow: Flow,
     killed: AtomicBool,
     polled: Mutex<Polled>,
+    /// The shell has exited.
+    exited: Done,
+    /// The console programs of the terminal were ended.
+    end: Once,
     /// The process has exited and ConPTY is closed.
-    closed: Done,
+    closed: Arc<Done>,
 }
 
 impl Session {
-    /// Does not block: ends the shell only. The waiter thread then stops the rest of the
-    /// console programs and closes ConPTY.
-    fn kill(&self) {
-        self.killed.store(true, Ordering::SeqCst);
+    /// Does not block. Closes the console, which tells every program in it to leave, and ends
+    /// what is still there at `deadline`. Killing first would give them no chance:
+    /// Claude Code then counts a start that did not finish.
+    fn kill(self: &Arc<Self>, deadline: Instant) {
+        if self.killed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // The reader now drains and discards, which closing ConPTY may wait for.
         self.flow.close();
-        let _ = lock(&self.killer).kill();
+        lock(&self.input).take();
+        if let Some(master) = lock(&self.master).take() {
+            std::thread::spawn(move || drop(master));
+        }
+        let session = self.clone();
+        std::thread::spawn(move || {
+            session.exited.wait_until(deadline);
+            // The shell may leave before the programs it started have.
+            while !session.end.is_completed()
+                && Instant::now() < deadline
+                && !(session.exited.get() && session.job.busy(session.root_pid).is_empty())
+            {
+                std::thread::sleep(CLOSE_POLL);
+            }
+            session.end.call_once(|| {
+                let _ = lock(&session.killer).kill();
+                session.job.end_terminal(session.root_pid);
+            });
+        });
     }
 
     fn busy(&self) -> Vec<String> {
@@ -180,24 +215,64 @@ struct Slot {
     session: Option<Arc<Session>>,
     /// Size asked for while spawning.
     resized: Option<(u16, u16)>,
+    /// The Claude sessions that run in the terminal.
+    holds: Vec<String>,
+    /// Set once nothing of this start is left.
+    gone: Arc<Done>,
+}
+
+/// A terminal taken out of the table that may still be tearing down, or still spawning.
+struct Retired {
+    tab_id: String,
+    holds: Vec<String>,
+    gone: Arc<Done>,
 }
 
 #[derive(Default)]
 struct Table {
     tabs: HashMap<String, Slot>,
-    /// Killed sessions that may still be tearing down.
-    closing: Vec<Arc<Session>>,
+    closing: Vec<Retired>,
     tickets: u64,
+    /// The application is closing: nothing starts any more.
+    refusing: bool,
+    /// When the grace of the closing application ends; a late start has no longer one.
+    ending: Option<Instant>,
 }
 
 impl Table {
-    fn retire(&mut self, slot: Option<Slot>) {
-        self.closing.retain(|session| !session.closed.get());
-        if let Some(session) = slot.and_then(|slot| slot.session) {
-            session.kill();
-            self.closing.push(session);
-        }
+    fn deadline(&self) -> Instant {
+        self.ending.unwrap_or_else(|| Instant::now() + CLOSE_GRACE)
     }
+
+    fn retire(&mut self, tab_id: &str, slot: Option<Slot>) {
+        self.closing.retain(|retired| !retired.gone.get());
+        let Some(slot) = slot else {
+            return;
+        };
+        if let Some(session) = slot.session {
+            session.kill(self.deadline());
+        }
+        self.closing.push(Retired {
+            tab_id: tab_id.into(),
+            holds: slot.holds,
+            gone: slot.gone,
+        });
+    }
+
+    fn still_closing(&self, matches: impl Fn(&Retired) -> bool) -> Vec<Arc<Done>> {
+        self.closing
+            .iter()
+            .filter(|retired| !retired.gone.get() && matches(retired))
+            .map(|retired| retired.gone.clone())
+            .collect()
+    }
+}
+
+/// Whether all of them were gone in time.
+fn wait_all(closing: &[Arc<Done>]) -> bool {
+    let deadline = Instant::now() + KILL_ALL_TIMEOUT;
+    closing.iter().for_each(|gone| gone.wait_until(deadline));
+    closing.iter().all(|gone| gone.get())
 }
 
 type EnvSource = Box<dyn Fn() -> Sources + Send + Sync>;
@@ -238,6 +313,50 @@ impl PtyManager {
         vars
     }
 
+    /// Ends a terminal of the tab older than `generation` and waits until every earlier one
+    /// is gone, so that nothing they still do is taken for the new one's. Blocks; not for the
+    /// UI thread.
+    pub fn end_older(&self, tab_id: &str, generation: u64) {
+        let closing = {
+            let mut table = lock(&self.table);
+            if table
+                .tabs
+                .get(tab_id)
+                .is_some_and(|slot| slot.generation < generation)
+            {
+                let slot = table.tabs.remove(tab_id);
+                table.retire(tab_id, slot);
+            }
+            table.still_closing(|retired| retired.tab_id == tab_id)
+        };
+        wait_all(&closing);
+    }
+
+    /// Notes that the Claude session `id` runs in the tab's terminal.
+    pub fn hold(&self, tab_id: &str, id: &str) {
+        if let Some(slot) = lock(&self.table).tabs.get_mut(tab_id) {
+            slot.holds.push(id.into());
+        }
+    }
+
+    /// Waits for the closing terminals that hold the Claude session `id`. `false` when one
+    /// is still there. Blocks; not for the UI thread.
+    pub fn wait_for_session(&self, id: &str) -> bool {
+        let closing = lock(&self.table).still_closing(|retired| {
+            retired
+                .holds
+                .iter()
+                .any(|held| held.eq_ignore_ascii_case(id))
+        });
+        wait_all(&closing)
+    }
+
+    /// From here on [`start`](Self::start) fails with [`PtyError::Closing`]. A start that is
+    /// spawning goes on, and [`kill_all`](Self::kill_all) waits for it and ends it.
+    pub fn refuse_starts(&self) {
+        lock(&self.table).refusing = true;
+    }
+
     /// Starts the terminal of a tab, replacing an older generation. A request that is not newer
     /// than what the tab has is ignored.
     ///
@@ -253,8 +372,16 @@ impl PtyManager {
         sink: impl FnMut(Vec<u8>) + Send + 'static,
         on_exit: impl FnOnce(u32) + Send + 'static,
     ) -> Result<(), PtyError> {
+        self.end_older(&request.tab_id, request.generation);
+        if let Some(id) = &request.session {
+            self.wait_for_session(id);
+        }
+        let gone = Arc::new(Done::default());
         let ticket = {
             let mut table = lock(&self.table);
+            if table.refusing {
+                return Err(PtyError::Closing);
+            }
             let newest = table.tabs.get(&request.tab_id).map(|slot| slot.generation);
             if newest.is_some_and(|newest| newest >= request.generation) {
                 return Ok(());
@@ -266,13 +393,15 @@ impl PtyManager {
                 ticket,
                 session: None,
                 resized: None,
+                holds: request.session.iter().cloned().collect(),
+                gone: gone.clone(),
             };
             let old = table.tabs.insert(request.tab_id.clone(), slot);
-            table.retire(old);
+            table.retire(&request.tab_id, old);
             ticket
         };
 
-        let spawned = spawn(&request, &(self.env_source)());
+        let spawned = spawn(&request, &(self.env_source)(), gone.clone());
         let mut table = lock(&self.table);
         let slot = table
             .tabs
@@ -281,6 +410,7 @@ impl PtyManager {
         let spawned = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
+                gone.set();
                 if slot.is_some() {
                     table.tabs.remove(&request.tab_id);
                 }
@@ -296,8 +426,7 @@ impl PtyManager {
             }
             // Killed or replaced while spawning; the threads still run to tear it down.
             None => {
-                session.kill();
-                table.closing.push(session.clone());
+                session.kill(table.deadline());
                 None
             }
         };
@@ -405,28 +534,29 @@ impl PtyManager {
             .unwrap_or_default()
     }
 
-    /// Ends the tab's terminal: its shell and console programs. Returns without waiting for
-    /// the teardown.
+    /// Ends the tab's terminal: closes its console, then ends the shell and the console
+    /// programs that are still there after a grace of 2 seconds. Returns without waiting.
     pub fn kill(&self, tab_id: &str) {
         let mut table = lock(&self.table);
         let slot = table.tabs.remove(tab_id);
-        table.retire(slot);
+        table.retire(tab_id, slot);
     }
 
-    /// Ends every terminal and waits, at most 3 seconds in total, for them to close.
+    /// Ends every terminal, all at once, those still spawning included, and waits, at most
+    /// 3 seconds in total, for them to close.
     pub fn kill_all(&self) {
         let closing = {
             let mut table = lock(&self.table);
-            let slots: Vec<Slot> = table.tabs.drain().map(|(_, slot)| slot).collect();
-            for slot in slots {
-                table.retire(Some(slot));
+            if table.refusing {
+                table.ending = Some(table.deadline());
             }
-            table.closing.clone()
+            let slots: Vec<(String, Slot)> = table.tabs.drain().collect();
+            for (tab_id, slot) in slots {
+                table.retire(&tab_id, Some(slot));
+            }
+            table.still_closing(|_| true)
         };
-        let deadline = Instant::now() + KILL_ALL_TIMEOUT;
-        for session in closing {
-            session.closed.wait_until(deadline);
-        }
+        wait_all(&closing);
     }
 }
 
@@ -454,7 +584,11 @@ struct Spawned {
     input: Receiver<Vec<u8>>,
 }
 
-fn spawn(request: &StartRequest, sources: &Sources) -> Result<Spawned, PtyError> {
+fn spawn(
+    request: &StartRequest,
+    sources: &Sources,
+    closed: Arc<Done>,
+) -> Result<Spawned, PtyError> {
     // portable-pty would silently start in the home folder instead.
     if !request.cwd.is_dir() {
         return Err(PtyError::MissingCwd(request.cwd.clone()));
@@ -529,7 +663,9 @@ fn spawn(request: &StartRequest, sources: &Sources) -> Result<Spawned, PtyError>
         flow: Flow::default(),
         killed: AtomicBool::new(false),
         polled: Mutex::default(),
-        closed: Done::default(),
+        exited: Done::default(),
+        end: Once::new(),
+        closed,
     });
     Ok(Spawned {
         session,
@@ -605,9 +741,17 @@ impl Spawned {
 
         std::thread::spawn(move || {
             let status = child.wait();
+            session.exited.set();
             // The shell is gone: end the console programs it left behind, then flush and close
-            // ConPTY, which is what ends the reader.
-            session.job.end_terminal(session.root_pid);
+            // ConPTY, which is what ends the reader. A killed terminal is the closer's to end:
+            // its programs may still be leaving.
+            if session.killed() {
+                session.end.wait();
+            } else {
+                session
+                    .end
+                    .call_once(|| session.job.end_terminal(session.root_pid));
+            }
             session.flow.release();
             settle(&session);
             let _ = send_code.send(status.map_or(1, |status| status.exit_code()));

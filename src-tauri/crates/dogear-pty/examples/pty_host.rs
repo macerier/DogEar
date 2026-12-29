@@ -18,6 +18,7 @@ fn main() {
         command: Some("cmd /c ping -n 40 127.0.0.1 >nul".into()),
         env: Vec::new(),
         state_dir: std::env::temp_dir(),
+        session: None,
     };
     manager
         .start(

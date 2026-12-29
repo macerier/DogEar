@@ -23,6 +23,35 @@ What the app writes, all in `%APPDATA%\DogEar`:
 
 The files in `sessions\` hold no text of the conversation: no prompts, no answers, no commands, and nothing a tool was given or returned apart from the ID of a background command. The hook looks at how a prompt begins to tell a background task's report from a message of yours, and records only which of the two it was.
 
+### The mouse in Claude Code
+
+Claude Code has two interfaces, fullscreen and classic. The fullscreen one asks the terminal for the mouse. The classic one never does, so a click there cannot unfold a message, pick an option or move the cursor in your prompt, in DogEar or in any other terminal.
+
+There are two ways to switch:
+
+- Run `/tui fullscreen` in Claude Code, or `/tui default` to go back. This changes Claude Code's own setting, so it applies to every session on the computer, in any terminal.
+- Set "Interface" in a [Claude profile set up in the form](#claude-profiles-set-up-in-the-form). It applies only to the tabs of that profile and needs Claude Code 2.1.358 or newer.
+
+"Interface" works through the variable `CLAUDE_CODE_NO_FLICKER`, which DogEar sets for the tab when it starts Claude there: `1` for "Fullscreen", `0` for "Classic", nothing for "Claude's default". It stays set in the tab's shell after Claude exits. A variable of that name among the profile's own variables wins over the field, and `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` keeps Claude Code in classic even with "Fullscreen". A profile with its own command has no such field, but you can add `CLAUDE_CODE_NO_FLICKER` to its variables.
+
+Who gets the mouse over a Claude tab:
+
+| | Fullscreen | Classic |
+|---|---|---|
+| Click to unfold a message, pick an option or move the cursor | Claude Code | Does nothing |
+| Drag | Claude Code, which selects and copies by itself | DogEar selects text |
+| Shift+drag | DogEar selects text | DogEar selects text |
+| Right click | Claude Code | DogEar pastes with "Copy on select" on, and otherwise opens its menu |
+| Shift+right click | DogEar pastes or opens its menu | The same as a right click |
+| Wheel | Claude Code | Scrolls DogEar's scrollback |
+| Ctrl+wheel | DogEar zooms | DogEar zooms |
+| Ctrl+click on an underlined link or path | DogEar opens it | DogEar opens it |
+| The conversation in DogEar's scrollback, also after `/exit` | Not there | There |
+
+In fullscreen, Shift+wheel does nothing.
+
+The last row also matters for [saved terminal history](#saved-terminal-history). DogEar saves no text of the tabs of a Claude profile. For a `claude` you typed in a Shell tab, the saved text holds the conversation if it ran in classic. From fullscreen it holds only what the shell printed.
+
 ### The state of a session
 
 Each tab has a mark in the tree and in the tab bar, and hovering it says the same in words. These are the marks of Claude tabs; the last two can show on any tab:
@@ -100,6 +129,16 @@ A right click on a session, or the Menu key, opens a menu: open it, open it with
 DogEar shows the title, the date and the file of what it is about to delete, and asks first. The transcript goes to the Recycle Bin together with the other files that carry the session's ID in Claude's folder: subagent transcripts and saved tool results, copies of edited files, the task list, the session's environment, its debug log and unsent telemetry. If the Recycle Bin cannot take a file, it stays where it is. Prompt history, plans, shell snapshots and the project's memory are shared between sessions, so they are left alone.
 
 A session that is running, in a tab or in another terminal, cannot be deleted; for one in a tab, the menu offers to go there. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
+
+## Closing tabs
+
+When you close a tab, a group, a project or DogEar itself, the programs in the terminals concerned are told that their terminal is closing and have up to 2 seconds to leave. A console program that is still running after that is stopped, and programs with a window stay open. When you close DogEar, it asks its questions and saves first. Then the window disappears, and the process ends once the programs have left or the 2 seconds are over. If you start DogEar again in that moment, it opens after the old one has gone.
+
+The wait is there for Claude Code. It counts a fullscreen session that is killed in its first ten seconds or so as a failed start, and after two or three of those it turns fullscreen off for every session on the computer. Stopping it outright, as DogEar did up to 0.2.0, could do that when you closed DogEar right after your Claude tabs had come back. Given the moment to leave, Claude Code normally does not count the start. When several sessions leave at once, it sometimes loses one of these corrections and counts that start after all: in our tests with three new tabs, 9 times in 203 closes. After one counted start, the next session opens in the classic interface. Any later fullscreen session that stays open for about ten seconds clears the count.
+
+Because Claude Code now leaves by itself, your own `SessionEnd` hooks run when a tab or DogEar closes. A hook that takes longer than about 2 seconds is cut off.
+
+Claude Code gets no such moment if DogEar crashes, is ended from Task Manager or by an installer, or the computer loses power. A profile with "Interface" set to "Fullscreen" is not affected by the count of failed starts: its tabs start in fullscreen even after Claude Code has turned it off elsewhere. To turn it back on for the other sessions, run `/tui fullscreen` in Claude Code. An update of Claude Code also resets it.
 
 ## Files
 
@@ -222,6 +261,65 @@ A draft that belongs to no tab at startup, for instance after the list of tabs w
 
 For a file it does not open, the tab has a button that shows it in Explorer.
 
+## Dragging files
+
+### From Explorer
+
+Drag files or folders from Explorer onto DogEar. While you drag, DogEar labels the target under the pointer with what a release will do, or with why it cannot take these files.
+
+| Drop on | What happens |
+|---|---|
+| A running terminal | Their paths are inserted, without pressing Enter |
+| A terminal that has stopped or not started | Nothing |
+| The editor or the tab bar | Files open in tabs. Folders are not opened |
+| The project list | DogEar asks, then adds the folders as projects. The project on screen stays |
+| The file tree | The files and folders are [copied there](#copying-into-the-file-tree) |
+| A dialog, Settings, the Ctrl+P box or a menu | Nothing |
+
+The Sessions view covers the terminals and the editor and takes nothing, while the tab bar and the project list work as usual. Text and links dragged from another program are not accepted, although Windows Terminal accepts them.
+
+A network path is looked at only once you drop it.
+
+### Paths in a terminal you drop on
+
+A path is put in double quotes only when it contains a space, as Windows Terminal does, and several paths are separated by spaces. A name with a character your shell treats specially, such as `&`, is therefore inserted as it is, so read the line before you press Enter.
+
+In a tab that runs WSL, because the profile's command or the `shell` setting starts `wsl`, paths are written as `'/mnt/c/...'`, always in single quotes. Claude tabs are never treated this way.
+
+Paths from Explorer are written in full. A file or folder dragged from DogEar's own file tree or tab bar is written relative to the folder the tab started in, if it is inside that folder. After `cd` to another folder, such a path may not point to the file.
+
+In a Claude tab, an image (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`) is always written in full, because Claude Code attaches a pasted image as `[Image #N]` only by its full path.
+
+### Out of DogEar
+
+You can drag a file or folder from the file tree, or a file tab off the tab bar, into Explorer or another program. It is always a copy, and the original stays where it is. One item is dragged at a time, and Esc cancels. A file tab keeps being reordered until the pointer is about 40 pixels outside the tab bar, and only from there is it a dragged file.
+
+What goes is the file on disk, so unsaved changes are not part of it. When you drag the tab of a file that has them, a note says so. A file that was deleted from disk cannot be dragged.
+
+Inside DogEar, the same drag does this:
+
+| Drop on | What happens |
+|---|---|
+| A running terminal | The path is inserted, as described above |
+| The editor or the tab bar | A file from the tree opens. A tab brought back to the tab bar stays where it was |
+| The project list | DogEar asks, then adds a folder. A file is not accepted |
+| The file tree | Nothing. Dragging does not move files within a project |
+
+### Copying into the file tree
+
+Drop files or folders from Explorer on a folder of the tree to copy them into it. On a file, they go into its folder. On empty space, the heading or the collapsed section, they go into the project's folder. Rest on a closed folder to open it, and hold the pointer near the top or the bottom of the tree to scroll.
+
+If a name is already taken, DogEar asks before it writes anything: "Replace", "Skip those" or "Cancel". Folders with the same name are merged and nothing in them is removed. When folders are all that would meet, it asks "Copy" or "Cancel".
+
+- Only the files the question was about are replaced. A name that is taken in the meantime is left as it is and reported.
+- A replaced file is overwritten. It does not go to the Recycle Bin.
+- A read-only file is not replaced.
+- Links inside what you copy are left out.
+- A folder cannot be copied into itself, and a file does not replace a folder of the same name, or the reverse.
+- The originals are only read.
+
+A copy that takes a while shows "Copying to ..." with the number of files and a "Cancel" button. Cancelling keeps what was already copied. A note names what could not be copied and which links were left out. Only one copy runs at a time, and closing DogEar stops it.
+
 ## Saved terminal history
 
 After a restart, a Shell tab, or a tab of another profile that does not run Claude, shows the text it held before, then a line with the date that session ended, then the new program's output. Only the text comes back. Programs that were running are not started again. Claude tabs are not saved, because resuming shows the conversation.
@@ -254,7 +352,7 @@ No-break and other special spaces become plain ones. A selection of blanks only 
 
 With this option off, "Trim Claude's indentation when copying" still drops the shared indentation while Claude runs in a Claude tab. Spaces at the ends of lines are dropped in every tab, and a block selection is copied as it is.
 
-In its fullscreen interface Claude Code takes the mouse and copies by itself, so DogEar does not clean that text. Hold Shift while you drag to select with DogEar instead.
+In its fullscreen interface Claude Code takes the mouse and copies by itself, so DogEar does not clean that text. Hold Shift while you drag to select with DogEar instead. [The mouse in Claude Code](#the-mouse-in-claude-code) lists the other gestures.
 
 ## Settings
 
@@ -275,6 +373,7 @@ A profile that starts Claude Code can use a command of your own, as described un
 | Program | The program to start, `claude` if left empty |
 | Model | `--model`: an alias such as `opus` or `sonnet`, or a full name |
 | Permission mode | `--permission-mode`, with the modes your version knows |
+| Interface | `CLAUDE_CODE_NO_FLICKER` in the tab's environment: "Claude's default", "Fullscreen" or "Classic". See [The mouse in Claude Code](#the-mouse-in-claude-code) |
 | Added to the system prompt | Text of any length, added after Claude's own system prompt |
 | Extra settings (JSON) | `--settings`: used on top of your own Claude settings, for this profile only |
 | MCP servers | Your usual ones, only those in a file you choose, or none. The last two also leave out the claude.ai connectors |
@@ -285,13 +384,13 @@ A profile that starts Claude Code can use a command of your own, as described un
 
 For example, a "Reviewer" profile could use the `plan` permission mode, disallow `Write` and `Edit`, and add "Review the changes. Report problems, do not fix them." to the system prompt. A "Docs" profile could use a cheaper model and no MCP servers.
 
-The form shows the exact commands that will start and resume Claude, and the files they point to. The system prompt and the extra settings are written to files in `%APPDATA%\DogEar\profiles\`, so quotes, line breaks and `$` reach Claude as you typed them. Values of variables are hidden in the preview until you click "Show values".
+The form shows the exact commands that will start and resume Claude, the files they point to and the variable that "Interface" sets. The system prompt and the extra settings are written to files in `%APPDATA%\DogEar\profiles\`, so quotes, line breaks and `$` reach Claude as you typed them. Values of variables are hidden in the preview until you click "Show values".
 
 Every option is given again when a session is resumed. The system prompt is the exception on Claude's side: Claude Code keeps the one a conversation began with, so changed text applies to new conversations, and to existing ones only after they are compacted.
 
 DogEar adds its own plugin option and `--resume`, so extra arguments cannot contain `--resume`, `--continue`, `--session-id` and similar options, or one that has its own field. `--bare`, `--safe-mode` and `"disableAllHooks": true` are accepted with a warning: they turn off the hooks that DogEar uses to follow the session.
 
-Claude is never started with an option left out. If your version of Claude Code does not have one, or a value contains characters that the shell cannot pass on, the tab opens as a plain shell and says which field is the cause. The session is kept, and the tab resumes it once the profile is corrected. Git Bash and programs that are `.cmd` or `.ps1` launchers refuse more values than PowerShell or cmd do with an `.exe`.
+Claude is never started with an option left out. If your version of Claude Code does not have one, or a value contains characters that the shell cannot pass on, the tab opens as a plain shell and says which field is the cause. The session is kept, and the tab resumes it once the profile is corrected. "Interface" is the exception: with a Claude Code older than 2.1.358 the field is greyed out, and Claude starts without the variable. Git Bash and programs that are `.cmd` or `.ps1` launchers refuse more values than PowerShell or cmd do with an `.exe`.
 
 DogEar learns what your version of Claude Code has by asking the program itself, if its name starts with `claude` and it is an `.exe` or a `.cmd`. Fields it lacks are greyed out in the form. For any other program, all options are assumed to be there.
 
@@ -331,7 +430,7 @@ A version 1 file gets the Claude profile added when it is first read. Before a f
 
 Projects, groups and tabs are stored in `state.json` in the same folder; a file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
-Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
+Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. A Claude profile with "Interface" set adds `CLAUDE_CODE_NO_FLICKER`. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 
 The app was once called Organisator. If `%APPDATA%\Organisator` exists and `%APPDATA%\DogEar` does not, the first start copies the projects, tabs, settings and session records to the new folder and leaves the old one as it was.
 
@@ -360,7 +459,7 @@ An older version does not always understand what a newer one saved:
 - A `settings.json` in a newer format is read as far as possible and not changed.
 - In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`.
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings.
 
 ### Going back from 0.2.0
 
@@ -377,13 +476,16 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 
 ## Known limitations
 
-- Closing a tab stops the console programs started from it and leaves windowed applications open. If DogEar itself crashes or is killed, those windowed applications are closed too.
+- Closing a tab stops the console programs started from it, after up to 2 seconds, and leaves windowed applications open. If DogEar itself crashes or is killed, those windowed applications are closed too.
+- If DogEar crashes or is killed, or the computer loses power, Claude Code gets no chance to leave. A fullscreen session that had just started may then count as a failed start.
 - A console window opened from a tab, for example with `start cmd`, closes with the tab. So does a Java program with a window that was started with `java -jar`.
 - A browser started without a window by a script may keep running after its tab is closed.
 - A command that runs inside the shell itself, such as `Start-Sleep`, does not count as a running program, so closing the tab does not ask first.
 - If the WebView2 page crashes, the app reloads it and all terminals start again.
 - When the window gets narrower, a program that redraws a block of lines in place can leave repeated rows in the scrollback. The terminal rewraps the old lines into more rows, but the program moves up only as many lines as it printed, so the top of the old block stays.
-- Files copied in Explorer cannot be pasted into a terminal as paths.
+- Files copied in Explorer cannot be pasted into a terminal as paths. Drag them onto it instead.
+- Text and links dragged from another program are not accepted.
+- A dropped path is quoted only when it contains a space, so a name with `&` or another character your shell treats specially is not protected.
 - With "Ctrl+P opens files from terminals" on, programs in a terminal do not get Ctrl+P. Where a shell or Claude Code uses it for the previous command, press the Up arrow or turn the option off.
 - Relative paths in a terminal are read from the folder the tab started in, not from the folder the shell is in now.
 - A file in another encoding, such as Windows-1250, is read as Windows-1252, so some letters look wrong. Saving keeps the bytes of the text you did not change.

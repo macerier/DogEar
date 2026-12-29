@@ -16,6 +16,11 @@ const THRESHOLD = 5;
 const EDGE = 24;
 const STEP = 8;
 
+const running = new Set<() => void>();
+
+/** Ends what is being dragged, without a drop: something else now holds the mouse. */
+export const cancelDrags = () => [...running].forEach((cancel) => cancel());
+
 /**
  * Put on the container. `begin` says what a press on `target` would drag; presses on inputs and on
  * `data-nodrag` drag nothing.
@@ -67,6 +72,7 @@ export const draggable =
         window.removeEventListener("keydown", key, true);
         clearInterval(scrolling);
         abort = undefined;
+        running.delete(cancel);
         if (!session) return;
         document.body.classList.remove("dragging-item");
         // The release must not also count as a click on the item.
@@ -89,6 +95,7 @@ export const draggable =
         finish(false);
       }
       abort = cancel;
+      running.add(cancel);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);

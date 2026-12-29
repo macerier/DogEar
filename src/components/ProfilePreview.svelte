@@ -43,6 +43,9 @@
       </dd>
     {/each}
   </dl>
+  {#if preview?.variables?.length}
+    <p>Set for the tab: {#each preview.variables as variable}<code>{variable}</code>{/each}</p>
+  {/if}
   {#each general as problem}
     <p class={problem.warning ? "warning" : "error"}>{problem.message}</p>
   {/each}
