@@ -111,7 +111,7 @@ const FILES = {
 };
 
 if (mode === "claude") claude(rest);
-else if (mode === "npm") devServer();
+else if (mode === "npm") rest[0] === "test" ? testRun() : devServer();
 else await shoot();
 
 // --- the programs in the demo terminals ------------------------------------------------------
@@ -163,7 +163,8 @@ function claude(args) {
   });
 
   const { dim, green, blue, bold, added, removed } = paint();
-  const width = Math.min(process.stdout.columns - 2, 100);
+  const fit = () => Math.min(process.stdout.columns - 2, 100);
+  let width = fit();
   const tool = (name, what) => `${green("●")} ${bold(name)}(${what})`;
   const result = (text) => `  ${dim("⎿")}  ${text}`;
   const same = (number, text) => `     ${dim(String(number).padStart(3))}    ${text}`;
@@ -210,8 +211,79 @@ function claude(args) {
     "   2. Yes, and don't ask again for npm test commands in this project",
     `   3. No, and tell Claude what to do differently ${dim("(esc)")}`,
   ];
-  process.stdout.write(`\x1b[2J\x1b[H\x1b[?25l${screen.join("\r\n")}`);
+  const show = (lines) => process.stdout.write(`\x1b[2J\x1b[3J\x1b[H\x1b[?25l${lines.join("\r\n")}`);
+  show(screen);
+  // The panes picture has its own screens, asked for by a key once a pane has its final size.
+  const panes = {
+    p: () => [
+      `${dim(">")} A declined card leaves the page blank.`,
+      "  Show why, and keep what was typed.",
+      "",
+      tool("Read", "src/components/PaymentStep.tsx"),
+      result("Read 74 lines"),
+      "",
+      `${green("●")} The API sends a decline code, but the step`,
+      "  drops it. I can show a message by the card",
+      "  field and leave the form filled in.",
+      "",
+      blue("─".repeat(width)),
+      " Which message should a declined card show?",
+      "",
+      ` ${blue("❯ 1. The reason the bank gave")}`,
+      `      ${dim('"Your card has insufficient funds."')}`,
+      "   2. One general message",
+      `      ${dim('"The payment did not go through."')}`,
+      `   3. Type something else ${dim("(esc to cancel)")}`,
+    ],
+    r: () => [
+      `${dim(">")} Split the checkout into two steps:`,
+      "  shipping first, then payment.",
+      "",
+      `${green("●")} One form does both today. I'll give the`,
+      "  address fields a step of their own.",
+      "",
+      tool("Update", "src/App.tsx"),
+      result("Updated with 2 additions and 1 removal"),
+      minus(8, "<CheckoutForm cart={cart} />"),
+      plus(8, "<ShippingStep cart={cart} />"),
+      plus(9, "<PaymentStep cart={cart} />"),
+      "",
+      tool("Bash", "npx tsc --noEmit"),
+      result(dim("Running...")),
+      "",
+      `${blue("✻")} Checking the types… ${dim("(esc to interrupt)")}`,
+    ],
+  };
+  process.stdin.setRawMode(true);
+  process.stdin.on("data", (key) => {
+    width = fit();
+    if (panes[key]) show(panes[key]());
+  });
   setInterval(() => {}, 60_000);
+}
+
+function testRun() {
+  const { dim, green, bold } = paint();
+  const file = (name, count, ms) => ` ${green("✓")} ${name} ${dim(`(${count} tests)`)} ${dim(`${ms}ms`)}`;
+  const total = (label, text) => `${dim(label.padStart(11))}  ${text}`;
+  const passed = (count) => `${green(bold(`${count} passed`))} ${dim(`(${count})`)}`;
+  console.log(
+    [
+      "",
+      ` ${bold("RUN")}  ${dim("v4.1.0 C:/work/storefront")}`,
+      "",
+      file("src/lib/money.test.ts", 6, 9),
+      file("src/lib/validation.test.ts", 14, 21),
+      file("src/components/CartSummary.test.tsx", 5, 88),
+      file("src/components/ShippingStep.test.tsx", 7, 131),
+      file("src/components/PaymentStep.test.tsx", 4, 164),
+      "",
+      total("Test Files", passed(5)),
+      total("Tests", passed(36)),
+      total("Duration", "1.84s"),
+      "",
+    ].join("\n"),
+  );
 }
 
 function devServer() {
@@ -228,6 +300,7 @@ async function shoot() {
   // These remove the DOGEAR_* and CLAUDE* variables, which the programs above must keep.
   const app = await import("./e2e/lib/app.mjs");
   const { click, quit } = await import("./e2e/lib/claude.mjs");
+  const { hears } = await import("./e2e/lib/panes.mjs");
   const { check, gone, run, sleep, tree, until } = await import("./e2e/lib/harness.mjs");
 
   if (existsSync(WORK)) throw new Error(`${WORK} exists; the demo would be made and removed there`);
@@ -238,8 +311,7 @@ async function shoot() {
   process.on("exit", () => rmSync(WORK, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
 
   for (const [file, as] of [["claude", "claude"], ["my-claude", "claude"], ["npm", "npm"]]) {
-    const forward = as === "claude" ? " %*" : "";
-    writeFileSync(join(bin, `${file}.cmd`), `@"${process.execPath}" "${SELF}" ${as}${forward}\r\n`);
+    writeFileSync(join(bin, `${file}.cmd`), `@"${process.execPath}" "${SELF}" ${as} %*\r\n`);
   }
   const profile = (id, name, command, color) => ({ id, name, kind: "claude", command, color });
   const settings = {
@@ -314,6 +386,7 @@ async function shoot() {
 
     const projects = [];
     const tabs = [];
+    const titles = [];
     for (const [name, list, group] of demo) {
       for (const [file, text] of Object.entries(FILES[name])) {
         mkdirSync(dirname(join(WORK, name, file)), { recursive: true });
@@ -323,6 +396,7 @@ async function shoot() {
       projects.push(id);
       const ids = [];
       for (const [title, kind, ...status] of list) {
+        titles.push(title);
         const snapshot = await app.command(one, "tabCreate", id, kind, null);
         const tab = snapshot.projects.find((p) => p.id === id).activeTabId;
         await app.command(one, "tabRename", tab, title);
@@ -381,7 +455,7 @@ async function shoot() {
     await click(one, "Edit Claude (review)");
     await until("the preview", () => app.evaluate(one, `[...document.querySelectorAll(".preview pre")].some((pre) => pre.textContent.includes("--resume"))`));
     // As tall as the profiles need, so that the picture does not end inside a control.
-    const height = await app.evaluate(one, `Math.ceil(document.querySelector('[aria-labelledby="profiles-title"]').getBoundingClientRect().bottom) + 16`);
+    const height = await app.evaluate(one, `Math.ceil(document.querySelector('[aria-labelledby="profiles-title"]').getBoundingClientRect().bottom) + 8`);
     await viewport(1000, height);
     await app.evaluate(one, `(document.activeElement?.blur(), document.querySelector("dialog.settings .body").scrollTop = 0)`);
     await capture("screenshot-profiles.png");
@@ -411,6 +485,44 @@ async function shoot() {
     await app.press(one, "Escape", "Escape", 27);
     await app.evaluate(one, "document.activeElement?.blur()");
     await capture("screenshot-editor.png");
+
+    // A shell again, for `cmd`: the preview above needed the automatic one.
+    await app.evaluate(one, `__dogear.saveSettings({ ...__ui().settings, shell: "cmd" })`);
+    const fileTab = (await app.ui(one)).snapshot.projects.find((p) => p.id === projects[1]).activeTabId;
+    const [redesign, payment] = tabs.filter((_, i) => ["Checkout redesign", "Payment error states"].includes(titles[i])).map((t) => t.tab);
+    const tests = (await app.command(one, "tabCreate", projects[1], "shell", null)).projects.find((p) => p.id === projects[1]).activeTabId;
+    await app.command(one, "tabRename", tests, "Tests");
+    await app.running(one, [tests]);
+    for (const name of ["CartSummary", "PaymentStep", "ShippingStep"]) {
+      writeFileSync(join(WORK, "storefront", "src", "components", `${name}.test.tsx`), "export {};\n");
+    }
+
+    // Only the four tabs of the panes, so that no name is shortened in the bar.
+    await app.command(one, "tabClose", tabs[titles.indexOf("Dev server")].tab);
+    await app.command(one, "tabActivate", payment);
+    await app.command(one, "paneSplit", payment, "right", redesign);
+    await app.command(one, "paneSplit", payment, "down", tests);
+    await app.command(one, "paneSplit", redesign, "down", fileTab);
+    await app.command(one, "panesResize", { project: projects[1] }, [], [0.47, 0.53]);
+    await app.command(one, "tabActivate", tests);
+    await app.sees(one, />\s*$/, 30_000);
+    await app.type(one, "cls && npm test");
+    await hears(one, tests, /Duration/);
+    for (const [tab, key, last] of [[redesign, "r", /esc to interrupt/], [payment, "p", /esc to cancel/]]) {
+      await app.command(one, "tabActivate", tab);
+      await app.evaluate(one, "__dogear.focusTerminal(); new Promise((r) => setTimeout(r, 200))");
+      await one.page.send("Input.insertText", { text: key });
+      await hears(one, tab, last);
+    }
+    for (const [tab, name, minutes, more] of [[redesign, "working", 9, {}], [payment, "waiting", 4, asks]]) {
+      const status = { tabId: tab, state: name, attention: false, background: false, ...more };
+      await app.evaluate(one, `__dogear.applyStatus({ ...${JSON.stringify(status)}, since: Date.now() - ${minutes * 60_000 + 40_000} })`);
+    }
+    // The pane of the file is narrower than its lines.
+    await app.evaluate(one, `[...document.querySelectorAll(".pane footer button")].find((b) => b.textContent.includes("Wrap")).click()`);
+    await app.command(one, "tabActivate", payment);
+    await app.evaluate(one, "document.activeElement?.blur()");
+    await capture("screenshot-panes.png");
 
     const all = await tree(one.pid);
     await quit(one);

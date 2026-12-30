@@ -281,7 +281,8 @@ describe("quick open keys", () => {
   it("does not count a Ctrl+X of another terminal, or of a field", async () => {
     const { app, key, button } = await ready();
     key(ctrlX);
-    app.terminals!.visibleId = "other";
+    const other = { tabId: "other", view: { focus() {} } };
+    vi.spyOn(app.terminals!, "visibleIn").mockReturnValue(other as never);
     expect(key(ctrlP)).toEqual(open);
     app.closeQuickOpen();
     key(ctrlX, button);

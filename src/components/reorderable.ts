@@ -4,9 +4,9 @@ import { dropIndex } from "../lib/state/reorder";
 
 /** One drag of one item, from the first movement to the release. */
 export interface DragSession {
-  /** The pointer is at (x, y): shows where a release would put the item. */
-  over(x: number, y: number): void;
-  drop(x: number, y: number): void;
+  /** The pointer is at (x, y): shows where a release would put the item. The keys: held. */
+  over(x: number, y: number, ctrl: boolean, shift: boolean): void;
+  drop(x: number, y: number, shift: boolean): void;
   /** Called once, dropped or not. */
   end(): void;
 }
@@ -38,9 +38,15 @@ export const draggable =
       if (event.button !== 0 || target.closest("input, [data-nodrag]")) return;
       const start = begin(target, container);
       if (!start) return;
+      // Of the window the container is in now.
+      const page = container.ownerDocument;
+      const own = page.defaultView!;
       const origin = { x: event.clientX, y: event.clientY };
       let session: DragSession | null = null;
       let at = origin;
+      let ctrl = event.ctrlKey;
+      let shift = event.shiftKey;
+      let held = false;
       let scrolling: ReturnType<typeof setInterval> | undefined;
 
       function autoscroll() {
@@ -52,54 +58,74 @@ export const draggable =
         const [left, top] = [box.scrollLeft, box.scrollTop];
         if (box.scrollWidth > box.clientWidth) box.scrollLeft += step(at.x, r.left, r.right);
         if (box.scrollHeight > box.clientHeight) box.scrollTop += step(at.y, r.top, r.bottom);
-        if (box.scrollLeft !== left || box.scrollTop !== top) session?.over(at.x, at.y);
+        if (box.scrollLeft !== left || box.scrollTop !== top) over();
       }
 
+      const over = () => session?.over(at.x, at.y, ctrl, shift);
+
       function move(e: PointerEvent) {
+        // A button that is up without a release: the capture was taken from the window.
+        if (e.buttons & 1) held = true;
+        else if (held) return finish(false);
         at = { x: e.clientX, y: e.clientY };
+        ctrl = e.ctrlKey;
+        shift = e.shiftKey;
         if (!session) {
           if (Math.hypot(at.x - origin.x, at.y - origin.y) < THRESHOLD) return;
           session = start!();
-          document.body.classList.add("dragging-item");
+          page.body.classList.add("dragging-item");
           scrolling = setInterval(autoscroll, 30);
         }
-        session.over(at.x, at.y);
+        over();
       }
       function finish(dropped: boolean) {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
-        window.removeEventListener("keydown", key, true);
+        own.removeEventListener("pointermove", move);
+        own.removeEventListener("pointerup", up);
+        own.removeEventListener("pointercancel", cancel);
+        own.removeEventListener("keydown", key, true);
+        own.removeEventListener("keyup", released, true);
         clearInterval(scrolling);
         abort = undefined;
         running.delete(cancel);
         if (!session) return;
-        document.body.classList.remove("dragging-item");
+        page.body.classList.remove("dragging-item");
         // The release must not also count as a click on the item.
         const swallow = (click: Event) => click.stopPropagation();
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => window.removeEventListener("click", swallow, true));
-        if (dropped) session.drop(at.x, at.y);
+        own.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => own.removeEventListener("click", swallow, true));
+        if (dropped) session.drop(at.x, at.y, shift);
         session.end();
       }
       function up(e: PointerEvent) {
         at = { x: e.clientX, y: e.clientY };
+        shift = e.shiftKey;
         finish(true);
       }
       const cancel = () => finish(false);
       function key(e: KeyboardEvent) {
+        // Ctrl and Shift change what a drag does, also while the pointer rests.
+        if (session && (e.key === "Control" || e.key === "Shift")) return changed(e.key, true);
         if (!session || e.key !== "Escape") return;
         // Not also to the terminal, where Escape interrupts.
         e.preventDefault();
         e.stopPropagation();
         finish(false);
       }
+      function changed(name: string, down: boolean) {
+        if (name === "Control") ctrl = down;
+        else shift = down;
+        over();
+      }
+      function released(e: KeyboardEvent) {
+        if (session && (e.key === "Control" || e.key === "Shift")) changed(e.key, false);
+      }
       abort = cancel;
       running.add(cancel);
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
-      window.addEventListener("keydown", key, true);
+      own.addEventListener("pointermove", move);
+      own.addEventListener("pointerup", up);
+      own.addEventListener("pointercancel", cancel);
+      own.addEventListener("keydown", key, true);
+      own.addEventListener("keyup", released, true);
     }
 
     container.addEventListener("pointerdown", down);

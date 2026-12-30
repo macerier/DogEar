@@ -109,6 +109,45 @@ pub fn track(previous: Option<&WindowState>, seen: Observation) -> Option<Window
     (previous != Some(&next)).then_some(next)
 }
 
+/// Where the pointer lies in a window that a drag puts under it, from its outer corner, and
+/// what the frame and the title bar add to the inner size. Logical pixels.
+const HOLD: (i32, i32) = (80, 15);
+const FRAME: (i32, i32) = (16, 39);
+
+/// For a window let go at `point`: its outer position and inner size, with the point on its
+/// title bar and all of it in `area`, the work area of the monitor there. `inner` and `min` are
+/// logical pixels, everything else physical; `scale` is that of the monitor.
+pub fn drop_at(
+    point: (i32, i32),
+    inner: (f64, f64),
+    min: (f64, f64),
+    scale: f64,
+    area: Rect,
+) -> Rect {
+    let px = |logical: f64| (logical * scale).round() as i32;
+    let frame = (px(FRAME.0.into()), px(FRAME.1.into()));
+    let width = px(inner.0.max(min.0)).min(area.width - frame.0);
+    let height = px(inner.1.max(min.1)).min(area.height - frame.1);
+    let corner =
+        |at: i32, start: i32, length: i32, taken: i32| at.min(start + length - taken).max(start);
+    Rect {
+        x: corner(
+            point.0 - px(HOLD.0.into()),
+            area.x,
+            area.width,
+            width + frame.0,
+        ),
+        y: corner(
+            point.1 - px(HOLD.1.into()),
+            area.y,
+            area.height,
+            height + frame.1,
+        ),
+        width,
+        height,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +265,31 @@ mod tests {
             track(Some(&normal), seen(false, false, rect(10, 20, 900, 600))),
             None
         );
+    }
+
+    #[test]
+    fn a_window_let_go_lies_under_the_pointer_and_on_its_monitor() {
+        let min = (360.0, 240.0);
+        let area = rect(0, 0, 1920, 1040);
+        let at = |point, inner, scale, area| drop_at(point, inner, min, scale, area);
+        let size = (900.0, 600.0);
+        assert_eq!(at((500, 300), size, 1.0, area), rect(420, 285, 900, 600));
+        // At the edges it stays inside, frame included.
+        assert_eq!(at((5, 2), size, 1.0, area), rect(0, 0, 900, 600));
+        assert_eq!(
+            at((1915, 1035), size, 1.0, area),
+            rect(1920 - 916, 1040 - 639, 900, 600)
+        );
+        // A scaled monitor left of the main one: logical sizes, physical places.
+        let left = rect(-2560, 0, 2560, 1400);
+        assert_eq!(
+            at((-2000, 300), size, 1.5, left),
+            rect(-2120, 277, 1350, 900)
+        );
+        // Never smaller than a window may be, never larger than the monitor takes.
+        assert_eq!(at((500, 300), (100.0, 50.0), 1.0, area).width, 360);
+        assert_eq!(at((500, 300), (100.0, 50.0), 1.0, area).height, 240);
+        let small = rect(0, 0, 800, 600);
+        assert_eq!(at((400, 300), size, 1.0, small), rect(0, 0, 784, 561));
     }
 }

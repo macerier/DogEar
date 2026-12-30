@@ -2,6 +2,10 @@
 import type {
   BackgroundListed,
   TabBackground,
+  Minimised,
+  WindowTarget,
+  UnderPointer,
+  AreaId,
   CopyCheck,
   CopyReport,
   OnConflict,
@@ -24,6 +28,7 @@ import type {
   HookStatus,
   Notice,
   NoticeCleared,
+  OpenAt,
   PastSession,
   Panels,
   Profile,
@@ -42,6 +47,21 @@ import type {
 } from "../contract";
 import { isInside, parentOf, pathKey } from "../files/paths";
 import { GROUP_CHANGED } from "../contract";
+import type { Side } from "../panes/tree";
+import {
+  activate,
+  asSent,
+  closeWindow,
+  moveToMain,
+  moveInWindow,
+  moveToWindow,
+  onPanes,
+  removeTabs,
+  resizePanes,
+  setBounds,
+  showNew,
+  type Bounds,
+} from "./fakeWindows";
 
 export function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
   return {
@@ -73,6 +93,7 @@ export function makeProject(id: string, tabs: Tab[] = [], extra: Partial<Project
     groups: [],
     missing: false,
     lastClaudeProfileId: null,
+    panes: null,
     ...extra,
   };
 }
@@ -121,6 +142,7 @@ export function makeSettings(extra: Partial<Settings> = {}): Settings {
     saveTerminalHistory: true,
     idleAfterMinutes: 60,
     ctrlPOpensFiles: true,
+    openFilesBeside: true,
     profiles: [
       { ...profile, id: "shell", name: "Shell", kind: "command" },
       {
@@ -170,17 +192,6 @@ function tabIndex(project: Project, id: string): number {
 
 function requireGroup(project: Project, id: string | null): void {
   if (id && !project.groups.some((g) => g.id === id)) throw new Error("unknown group");
-}
-
-/** The next tab that stays takes over from a closed active one, else the one before. */
-function removeTabs(project: Project, ids: string[]): void {
-  const gone = (tab: Tab) => ids.includes(tab.id);
-  const active = project.tabs.findIndex((t) => t.id === project.activeTabId && gone(t));
-  const keptBefore = project.tabs.slice(0, Math.max(active, 0)).filter((t) => !gone(t)).length;
-  project.tabs = project.tabs.filter((t) => !gone(t));
-  if (active >= 0) {
-    project.activeTabId = project.tabs[Math.min(keptBefore, project.tabs.length - 1)]?.id ?? null;
-  }
 }
 
 /** The part of the backend's validation the interface can run into. */
@@ -307,6 +318,7 @@ export class FakeBackend implements Backend {
       activeProjectId: projects[0]?.id ?? null,
       projects,
       panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220 },
+      windows: [],
     };
   }
 
@@ -321,9 +333,15 @@ export class FakeBackend implements Backend {
 
   private async mutate(name: string, args: unknown[], change: (s: Snapshot) => void): Promise<Snapshot> {
     this.call(name, ...args);
-    change(this.snapshot);
+    const before = structuredClone(this.snapshot);
+    try {
+      change(this.snapshot);
+    } catch (error) {
+      this.snapshot = before;
+      throw error;
+    }
     this.snapshot.revision += 1;
-    return structuredClone(this.snapshot);
+    return asSent(this.snapshot);
   }
 
   private find(tabId: string) {
@@ -332,6 +350,12 @@ export class FakeBackend implements Backend {
       if (index >= 0) return { project, index, tab: project.tabs[index] };
     }
     throw new Error("unknown tab");
+  }
+
+  /** One that is open already: in its window, or with its project in the main one. */
+  private showOpen(s: Snapshot, id: string): void {
+    activate(s, id);
+    if (!s.windows.some((w) => w.tabs.includes(id))) s.activeProjectId = this.find(id).project.id;
   }
 
   private project(id: string): Project {
@@ -343,7 +367,7 @@ export class FakeBackend implements Backend {
   async appBootstrap(): Promise<Bootstrap> {
     this.call("appBootstrap");
     return structuredClone({
-      snapshot: this.snapshot,
+      snapshot: asSent(this.snapshot),
       settings: this.settings,
       windowsBuild: 26100,
       notices: this.notices,
@@ -387,6 +411,7 @@ export class FakeBackend implements Backend {
   }
   projectRemove(id: string) {
     return this.mutate("projectRemove", [id], (s) => {
+      removeTabs(s, this.project(id).tabs.map((t) => t.id));
       s.projects = s.projects.filter((p) => p.id !== id);
       if (s.activeProjectId === id) s.activeProjectId = s.projects[0]?.id ?? null;
     });
@@ -401,29 +426,93 @@ export class FakeBackend implements Backend {
       s.projects.splice(toIndex, 0, project);
     });
   }
-  tabCreate(projectId: string, profileId: string | null, groupId: string | null, cwd?: string) {
-    const args = [projectId, profileId, groupId, ...(cwd ? [cwd] : [])];
-    return this.mutate("tabCreate", args, () => {
+  tabCreate(projectId: string, profileId: string | null, groupId: string | null, cwd?: string, at?: OpenAt) {
+    const args = [projectId, profileId, groupId, ...(at ? [cwd, at] : cwd ? [cwd] : [])];
+    return this.mutate("tabCreate", args, (s) => {
       const project = this.project(projectId);
       requireGroup(project, groupId);
       const id = `t${++this.counter}-new`;
       const tab = makeTab(id, { profileId: profileId ?? this.settings.defaultProfileId, groupId });
       tab.cwd = cwd ?? project.path;
       project.tabs.splice(endOf(project, groupId), 0, tab);
-      project.activeTabId = id;
+      showNew(s, projectId, id, at);
     });
   }
   tabClose(id: string) {
-    return this.mutate("tabClose", [id], () => removeTabs(this.find(id).project, [id]));
+    return this.mutate("tabClose", [id], (s) => (this.find(id), removeTabs(s, [id])));
   }
   tabsClose(ids: string[]) {
     return this.mutate("tabsClose", [ids], (s) => {
       for (const id of ids) this.find(id);
-      for (const project of s.projects) removeTabs(project, ids);
+      removeTabs(s, ids);
     });
   }
   tabActivate(id: string) {
-    return this.mutate("tabActivate", [id], () => (this.find(id).project.activeTabId = id));
+    return this.mutate("tabActivate", [id], (s) => (this.find(id), activate(s, id)));
+  }
+  paneSplit(target: string, side: Side, tab: string) {
+    return this.mutate("paneSplit", [target, side, tab], (s) =>
+      onPanes(s, target, { type: "split", target, side, tab }),
+    );
+  }
+  panePlace(target: string, tab: string) {
+    return this.mutate("panePlace", [target, tab], (s) =>
+      onPanes(s, target, { type: "place", target, tab }),
+    );
+  }
+  paneClose(tab: string) {
+    return this.mutate("paneClose", [tab], (s) => onPanes(s, tab, { type: "closePane", tab }));
+  }
+  panesResize(area: AreaId, path: number[], sizes: number[]) {
+    return this.mutate("panesResize", [area, path, sizes], (s) => resizePanes(s, area, path, sizes));
+  }
+  tabToWindow(id: string, target: WindowTarget | null) {
+    const made = `w${++this.counter}-new`;
+    const beside = { new: { x: 48, y: 48, width: 900, height: 600, maximized: false } };
+    return this.mutate("tabToWindow", [id, target], (s) => moveToWindow(s, id, target ?? beside, made));
+  }
+  /** What `windowAt` answers; a test may make it late. */
+  under: (from: string | null, x: number, y: number) => UnderPointer | null | Promise<UnderPointer | null> =
+    () => null;
+  async windowAt(from: string | null, x: number, y: number) {
+    this.call("windowAt", from, x, y);
+    return this.under(from, x, y);
+  }
+  tabDropOutside(id: string, from: string | null, x: number, y: number, size: [number, number] | null) {
+    const [width, height] = size ?? [900, 600];
+    const bounds = { x, y, width, height, maximized: false };
+    const made = crypto.randomUUID();
+    return this.mutate("tabDropOutside", [id, from, x, y, size], (s) => {
+      // A window with nothing else moves instead.
+      if (s.windows.some((w) => w.tabs.length === 1 && w.tabs[0] === id)) return;
+      moveToWindow(s, id, { new: bounds }, made);
+    });
+  }
+  windowTabMove(id: string, beforeTabId: string | null) {
+    return this.mutate("windowTabMove", [id, beforeTabId], (s) => moveInWindow(s, id, beforeTabId));
+  }
+  async windowReady(id: string, focus: boolean): Promise<[number, number]> {
+    this.call("windowReady", id, focus);
+    return [1024, 768];
+  }
+  async windowDestroy(id: string) {
+    this.call("windowDestroy", id);
+  }
+  async windowFocus(id: string | null) {
+    this.call("windowFocus", id);
+  }
+  async windowTitle(id: string, title: string) {
+    this.call("windowTitle", id, title);
+  }
+  tabToMain(id: string) {
+    return this.mutate("tabToMain", [id], (s) => moveToMain(s, id));
+  }
+  windowClose(id: string) {
+    return this.mutate("windowClose", [id], (s) => closeWindow(s, id));
+  }
+  /** Done by the backend itself, when the user moves the window. */
+  windowBounds(id: string, bounds: Bounds) {
+    return this.mutate("windowBounds", [id, bounds], (s) => setBounds(s, id, bounds));
   }
   tabSeen(id: string, seen: Seen | null) {
     return this.mutate("tabSeen", [id, seen], () => (this.find(id).tab.seen = seen));
@@ -493,11 +582,11 @@ export class FakeBackend implements Backend {
     });
   }
   groupClose(id: string, tabIds: string[]) {
-    return this.mutate("groupClose", [id, tabIds], () => {
+    return this.mutate("groupClose", [id, tabIds], (s) => {
       const { project } = this.group(id);
       const members = project.tabs.filter((t) => t.groupId === id).map((t) => t.id);
       if ([...members].sort().join() !== [...tabIds].sort().join()) throw new Error(GROUP_CHANGED);
-      removeTabs(project, members);
+      removeTabs(s, members);
       project.groups = project.groups.filter((g) => g.id !== id);
     });
   }
@@ -571,14 +660,20 @@ export class FakeBackend implements Backend {
     this.call("updateCheck");
     return structuredClone(this.update);
   }
-  async closeAck() {
+  /** The answers to a question about closing, with the number each one names. */
+  closeAnswers: [string, number][] = [];
+  private closeRounds = 0;
+  async closeAck(round: number) {
     this.call("closeAck");
+    this.closeAnswers.push(["ack", round]);
   }
-  async closeConfirm() {
+  async closeConfirm(round: number) {
     this.call("closeConfirm");
+    this.closeAnswers.push(["confirm", round]);
   }
-  async closeCancel() {
+  async closeCancel(round: number) {
     this.call("closeCancel");
+    this.closeAnswers.push(["cancel", round]);
   }
   async onPtyExit(handler: (exit: PtyExit) => void) {
     this.exitHandlers.push(handler);
@@ -692,8 +787,7 @@ export class FakeBackend implements Backend {
       for (const project of s.projects) {
         const open = project.tabs.find((t) => t.claudeSessionId === sessionId);
         if (!open) continue;
-        project.activeTabId = open.id;
-        s.activeProjectId = project.id;
+        this.showOpen(s, open.id);
         return;
       }
       const project = this.project(projectId);
@@ -702,7 +796,7 @@ export class FakeBackend implements Backend {
       project.tabs.push(
         makeTab(id, { profileId, claudeSessionId: sessionId, sessionTitle: title, hadConversation: true }),
       );
-      project.activeTabId = id;
+      showNew(s, projectId, id);
       project.lastClaudeProfileId = profileId;
     });
   }
@@ -743,16 +837,19 @@ export class FakeBackend implements Backend {
   async windowBadge(waiting: number, asking: boolean) {
     this.call("windowBadge", waiting, asking);
   }
-  private minimisedHandlers: ((minimised: boolean) => void)[] = [];
-  private dragHandlers: ((drag: FileDrag) => void)[] = [];
+  private minimisedHandlers: ((change: Minimised) => void)[] = [];
+  private dragHandlers: { handler: (drag: FileDrag) => void; window?: string }[] = [];
   /** What `pathKinds` finds; a path that is not here does not exist. */
   kinds: Record<string, "dir" | "file"> = {};
-  async onFileDrag(handler: (drag: FileDrag) => void) {
-    this.dragHandlers.push(handler);
-    return () => {};
+  async onFileDrag(handler: (drag: FileDrag) => void, window?: string) {
+    const listening = { handler, window };
+    this.dragHandlers.push(listening);
+    return () => {
+      this.dragHandlers = this.dragHandlers.filter((h) => h !== listening);
+    };
   }
-  emitFileDrag(drag: FileDrag) {
-    for (const handler of this.dragHandlers) handler(drag);
+  emitFileDrag(drag: FileDrag, window?: string) {
+    for (const each of this.dragHandlers) if (each.window === window) each.handler(drag);
   }
   async pathKinds(paths: string[]) {
     this.calls.push(["pathKinds", paths]);
@@ -765,8 +862,8 @@ export class FakeBackend implements Backend {
   }
   /** Set to end the outward drag later, or with an error. */
   dragging: Promise<boolean> | null = null;
-  async dragOut(paths: string[]) {
-    this.call("dragOut", paths);
+  async dragOut(paths: string[], window: string | null) {
+    this.call("dragOut", paths, ...(window ? [window] : []));
     return this.dragging ?? false;
   }
   checked: CopyCheck = { conflicts: [], merged: [], refused: [], links: [], cancelled: false };
@@ -787,12 +884,12 @@ export class FakeBackend implements Backend {
     this.call("copyCancel");
   }
 
-  async onMinimised(handler: (minimised: boolean) => void) {
+  async onMinimised(handler: (change: Minimised) => void) {
     this.minimisedHandlers.push(handler);
     return () => {};
   }
-  emitMinimised(minimised: boolean) {
-    for (const handler of this.minimisedHandlers) handler(minimised);
+  emitMinimised(minimised: boolean, window: string | null = null) {
+    for (const handler of this.minimisedHandlers) handler({ window, minimised });
   }
   async onTabStatus(handler: (status: TabStatus) => void) {
     this.statusHandlers.push(handler);
@@ -825,26 +922,26 @@ export class FakeBackend implements Backend {
   emitExit(tabId: string, code: number, generation = this.pty(tabId)?.generation ?? 0) {
     for (const handler of this.exitHandlers) handler({ tabId, generation, code });
   }
-  emitClose(request: CloseRequested) {
-    for (const handler of this.closeHandlers) handler(request);
+  emitClose(request: Omit<CloseRequested, "round">) {
+    const round = ++this.closeRounds;
+    for (const handler of this.closeHandlers) handler({ round, ...request });
   }
 
-  fileTabOpen(projectId: string, path: string, groupId: string | null, tabId: string) {
-    return this.mutate("fileTabOpen", [projectId, path, groupId, tabId], (s) => {
+  fileTabOpen(projectId: string, path: string, groupId: string | null, tabId: string, at?: OpenAt) {
+    return this.mutate("fileTabOpen", [projectId, path, groupId, tabId, ...(at ? [at] : [])], (s) => {
       if (path.split(/[\\/]/).some((part) => /[. ]$/.test(part) && part !== "." && part !== "..")) {
         throw new Error("Windows drops a dot or a space at the end of a name.");
       }
       for (const project of s.projects) {
         const open = project.tabs.find((t) => t.file && pathKey(t.file.path) === pathKey(path));
         if (!open) continue;
-        project.activeTabId = open.id;
-        s.activeProjectId = project.id;
+        this.showOpen(s, open.id);
         return;
       }
       const project = this.project(projectId);
       requireGroup(project, groupId);
       project.tabs.splice(endOf(project, groupId), 0, makeFileTab(tabId, path, { groupId }));
-      project.activeTabId = tabId;
+      if (showNew(s, projectId, tabId, at)) s.activeProjectId = projectId;
     });
   }
   async fileTabView(tabId: string, line: number, column: number, topLine: number) {

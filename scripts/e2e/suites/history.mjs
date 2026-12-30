@@ -54,7 +54,8 @@ const viewport = (one) =>
 const box = async (one, width, height) => {
   await app.evaluate(
     one,
-    `(() => { const host = document.querySelector(".host"); Object.assign(host.style, { width: "${width || ""}" && "${width}px", height: "${height || ""}" && "${height}px", flex: "${width || height ? "none" : ""}" }); __dogear.terminals.refit(); })()`,
+    // The margins of 8 and 6 belong to the area.
+    `(() => { const area = document.querySelector(".area"); Object.assign(area.style, { width: "${width ? `${width + 8}px` : ""}", height: "${height ? `${height + 6}px` : ""}", flex: "${width || height ? "none" : ""}" }); })()`,
   );
   await sleep(500);
 };

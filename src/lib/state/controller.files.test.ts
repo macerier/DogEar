@@ -45,7 +45,7 @@ async function setup(backend = backendWith(), files = disk()) {
     files,
   );
   const editorFocus = vi.fn();
-  app.editorFocus = editorFocus;
+  app.main.editorFocus = editorFocus;
   await app.boot();
   await settle();
   const state = () => get(app.state);
@@ -294,7 +294,7 @@ describe("closing file tabs", () => {
     expect(all.state().dialog).toMatchObject({
       type: "closeGroup",
       mixed: true,
-      items: [{ processes: ["node.exe"] }],
+      kinds: [{ kind: "unsaved" }, { kind: "processes", rows: [{ detail: "node.exe" }] }],
       files: ["p1: one.ts", "p1: two.ts"],
     });
     await all.app.confirmDialog();
@@ -401,7 +401,7 @@ describe("closing the application", () => {
     expect(names(all.backend)).toEqual(["closeAck", "closeConfirm"]);
   });
 
-  it("is not held up by a draft of a file with nothing unsaved", async () => {
+  it("asks about a deleted file with nothing unsaved whose draft cannot be written", async () => {
     const all = await setup();
     await all.app.activateTab(A);
     await settle();
@@ -410,7 +410,9 @@ describe("closing the application", () => {
     await settle();
     all.backend.emitClose({ busy: [] });
     await settle();
-    expect(all.state().dialog).toBeNull();
+    expect(all.state().dialog).toMatchObject({ type: "closeApp", keep: "lost", gone: [expect.any(String)] });
+    await all.app.confirmDialog();
+    await settle();
     expect(names(all.backend)).toEqual(["closeAck", "closeConfirm"]);
   });
 
@@ -769,7 +771,9 @@ describe("the only copy of a deleted file", () => {
   ])("is listed by %s, and cancelling keeps it", async (type, close) => {
     const all = await gone();
     await close(all.app);
-    expect(all.state().dialog).toMatchObject({ type, gone: ["p1: one.ts"] });
+    const goneRows = { gone: ["p1: one.ts"] };
+    const goneKind = { kinds: [{ kind: "gone", rows: [{ label: "p1: one.ts" }] }] };
+    expect(all.state().dialog).toMatchObject({ type, ...(type === "closeGroup" ? goneKind : goneRows) });
     expect((all.state().dialog as { files?: string[] }).files).toBeUndefined();
     all.app.cancelDialog();
     expect(all.app.workspace.document(A)!.text()).toBe("1\n");
@@ -784,7 +788,8 @@ describe("the only copy of a deleted file", () => {
     const all = await gone();
     await edit(all, B);
     await all.app.closeGroup("g");
-    expect(all.state().dialog).toMatchObject({ files: ["p1: two.ts"], gone: ["p1: one.ts"] });
+    const kinds = [{ kind: "unsaved" }, { kind: "gone", rows: [{ label: "p1: one.ts" }] }];
+    expect(all.state().dialog).toMatchObject({ files: ["p1: two.ts"], kinds });
     await all.app.confirmDialog();
     await settle();
     expect(all.files.text(two)).toBe("edited\n");
@@ -798,7 +803,7 @@ describe("the only copy of a deleted file", () => {
     files.calls = [];
     const all = await setup(grouped(), first);
     await all.app.closeGroup("g");
-    expect(all.state().dialog).toMatchObject({ gone: ["p1: one.ts"] });
+    expect(all.state().dialog).toMatchObject({ kinds: [{ kind: "gone", rows: [{ label: "p1: one.ts" }] }] });
   });
 
   /** The disk after a run that left the draft of a deleted, unedited file. */

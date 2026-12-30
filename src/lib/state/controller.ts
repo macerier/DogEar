@@ -18,9 +18,11 @@ import type {
   FileTab,
   Notice as BackendNotice,
   NoticeCleared,
+  OpenAt,
   Profile,
   ProfilePreview,
   ProfilesImport,
+  Project,
   PtyExit,
   Seen,
   Settings,
@@ -40,11 +42,14 @@ import {
   type BackgroundQuestion,
   type Behind,
 } from "./background";
+import { canSplit, layout, neighbour, type Box } from "../panes/geometry";
+import type { Dragged as PaneDragged, PaneDrop } from "../panes/zones";
+import { isSplit, nodeAt, type PaneNode, type Side } from "../panes/tree";
 import { TerminalManager } from "../terminal/manager";
 import { readClipboard } from "../terminal/clipboard";
 import type { FileTarget } from "../terminal/filePaths";
 import type { Shortcut } from "../terminal/keys";
-import { offerFor, startsWsl, terminalPaths, type DragSource, type DropOffer, type ZoneKind } from "./fileDrop";
+import { claudeIn, offerFor, shellOf, startsWsl, terminalPaths, type DragSource, type DropOffer, type ZoneKind } from "./fileDrop";
 import type { CopyCheck, CopyFailure, CopyReport, OnConflict, PathKind } from "../contract";
 import { decidePaste, IMAGE_PASTE, preview, sanitizePaste, trimPaste } from "../terminal/paste";
 import type { Size, TerminalView, ViewEvents } from "../terminal/view";
@@ -52,8 +57,38 @@ import { FontZoom, type Zoom } from "../terminal/zoom";
 import { nextColor, nextGroupName, stepGroupMove, stepTabMove, visibleTabs, type Move } from "./groups";
 import { HookPanel } from "./hookPanel";
 import { describeNotice, PERSISTENT_NOTICES, whyNotStopped } from "./notices";
+import {
+  areaOf,
+  contentRects,
+  expectedRects,
+  fitsSplit,
+  keyOfPanes,
+  paneDropAt,
+  panesOnScreen,
+  rectsKey,
+  staysMaximised,
+  tabsInPanes,
+  tabsOnScreen,
+  type AreaSize,
+  type Dragged,
+  type Rects,
+} from "./paneArea";
+import {
+  ASK_ABOVE,
+  barOrder,
+  changedSince,
+  interrupts,
+  kindsOf,
+  otherTabs,
+  tabsAfter,
+  type Kind,
+  type Shown,
+} from "./closing";
+import { asked, goneTo, inPane, paneNow, PaneFocus, type Aim, type Asked } from "./paneFocus";
+import { paneBeside, PaneOrder } from "./paneOrder";
 import { HISTORY_SAVE_MS } from "../terminal/session";
 import { PastSessions } from "./pastSessions";
+import { focusOf } from "./keyboard";
 import { ChordWatch } from "./quickOpenKey";
 import type { TabRuntime } from "./runtime";
 import { hasSecrets, SHELL_ID } from "./profileForm";
@@ -72,8 +107,22 @@ import {
 import { SettingsForms } from "./settingsForms";
 import { activeProject, activeTab, isNewer, profileOf, tabTitles } from "./snapshot";
 import { clock } from "./clock";
-import { Look } from "./seen";
+import { Looks } from "./seen";
+import { Stage } from "./stage";
+import {
+  areaIdOf,
+  MAIN,
+  projectSurface,
+  surfaceOf,
+  surfacesOf,
+  surfaceWith,
+  windowOf,
+  type Surface,
+  windowSurface,
+  type SurfaceId,
+} from "./surface";
 import { conditions, countsOf, idleText, isDue } from "./status";
+import { WorkWindows, type WindowOpener } from "./workWindows";
 
 export const SIDEBAR_MIN = 160;
 export const SIDEBAR_MAX = 720;
@@ -82,6 +131,10 @@ export const FILES_MAX = 1200;
 /** How many files of a project the Ctrl+P box offers as recent. */
 const RECENT = 20;
 const PANELS_DEBOUNCE_MS = 300;
+/** Of the tab bar, which a window has above its panes. */
+const BAR_HEIGHT = 32;
+/** Longest the keyboard is held for a window that is on its way. */
+const HOLD_MS = 5000;
 /** A drag's own events may arrive this long after the backend said it was over. */
 const OWN_DRAG_MS = 1000;
 /** A copy shorter than this shows nothing. */
@@ -120,22 +173,41 @@ export type Dialog =
    * `keep`: the state is not saved, or could not be, so a text left unsaved may not come back;
    * "lost": its draft cannot be written, so it will not.
    */
-  | { type: "closeApp"; items: BusyItem[]; behind?: Behind; files?: string[]; keep?: "off" | "failed" | "lost" }
+  | {
+      type: "closeApp";
+      items: BusyItem[];
+      behind?: Behind;
+      files?: string[];
+      /** Deleted files whose text would not be there at the next start. */
+      gone?: string[];
+      keep?: "off" | "failed" | "lost";
+    }
   /** `changed`: asked again, since the group is not the one asked about. `mixed`: it holds files. */
   | {
       type: "closeGroup";
       name: string;
       tabs: number;
-      items: BusyItem[];
+      /** What needs attention, by kind; `files` says again that some are unsaved. */
+      kinds: Kind[];
       behind?: Behind;
       files?: string[];
-      /** Deleted files whose text is only in their tab. */
-      gone?: string[];
+      /** Some of the tabs are Claude sessions. */
+      claude?: boolean;
       mixed?: boolean;
       changed?: boolean;
     }
   /** `claude stop` runs for these many sessions; nothing is closed until it has. */
   | { type: "stopping"; count: number }
+  /** Several tabs of one project; `name` is that of the project when all of them close. */
+  | {
+      type: "closeTabs";
+      name?: string;
+      tabs: number;
+      kinds: Kind[];
+      behind?: Behind;
+      files?: string[];
+      claude?: boolean;
+    }
   /** `hours` when they were picked by their idle time rather than by hand. */
   | { type: "closeSessions"; hours: number | null; items: ListedSession[]; behind?: Behind }
   | { type: "paste"; lines: number; shown: string; hidden: number }
@@ -159,11 +231,45 @@ export type Dialog =
   | { type: "deletePath"; path: string; kind: "dir" | "file"; unsaved: number };
 
 /** The dialogs that can list unsaved files. */
-type DialogOfTabs = Extract<Dialog, { type: "closeTab" | "removeProject" | "closeApp" | "closeGroup" }>;
+type DialogOfTabs = Extract<
+  Dialog,
+  { type: "closeTab" | "removeProject" | "closeApp" | "closeGroup" | "closeTabs" }
+>;
+
+/** What `unlessBusy` found in the tabs it asks about. */
+/** The keyboard of a tab on its way to another window. */
+interface Carried {
+  tab: string;
+  /** The window it waits for, once the move itself has ended. */
+  to: string | null;
+  from: string;
+  dest: string | null;
+  /** The user has been out of the window it left. */
+  left: boolean;
+}
+
+interface Found {
+  /** Without the windows on background sessions. */
+  busy: BusyTab[];
+  gone: string[];
+  /** Their background sessions. */
+  listed: BackgroundListed[];
+}
+
+/** Of what runs in the tabs, what is worth a question; it may also add to it. */
+type Worth = (busy: BusyTab[], listed: BackgroundListed[]) => BusyTab[];
+
+/**
+ * Stops the background sessions the user chose to stop, of all the tabs or of `closing`. Resolves
+ * with the tabs whose session was stopped; null: nothing may close.
+ */
+type Stop = (closing?: string[]) => Promise<string[] | null>;
 
 /** A dialog that is shown or waits for its turn. */
 interface Question {
   dialog: Dialog;
+  /** The window it was asked for in. */
+  window?: string;
   /** `alternative` is the second way to accept, where the dialog has one. */
   confirm(alternative: boolean): void | Promise<void>;
   /** "Don't save", or "Close and keep for next time". */
@@ -172,6 +278,10 @@ interface Question {
   /** False once what it asks about is gone. */
   relevant(snapshot: Snapshot): boolean;
 }
+
+/** The tabs of the projects whose folder is gone. */
+const missingTabs = (snapshot: Snapshot | null): Set<string> =>
+  new Set(snapshot?.projects.filter((p) => p.missing).flatMap((p) => p.tabs.map((t) => t.id)));
 
 const hasTab = (snapshot: Snapshot, id: string) =>
   snapshot.projects.some((p) => p.tabs.some((t) => t.id === id));
@@ -202,8 +312,10 @@ export interface AppState {
   filesOpen: boolean;
   filesHeight: number;
   /** The Ctrl+P box, while it is open. */
-  quickOpen: { root: string; recent: string[] } | null;
+  quickOpen: { root: string; recent: string[]; window: string } | null;
   dialog: Dialog | null;
+  /** The window the dialog belongs to: where it was asked for. */
+  dialogIn: string;
   /** A copy into a tree that has lasted long enough to be shown. */
   copying: { name: string; files: number } | null;
   notices: Notice[];
@@ -226,15 +338,34 @@ export interface AppState {
   busy: Record<string, string[]>;
   /** The projects unfolded in the tree; only the page knows. */
   openProjects: Record<string, boolean>;
-  /** The window has the focus. */
-  focused: boolean;
+  /** By surface: the pane of the active tab fills the area for a while. */
+  maximised: Record<string, boolean>;
+  /** By window: it has the focus of the system. */
+  focused: Record<string, boolean>;
   /** Marked since the page loaded; null: marked unread. */
   seen: Record<string, Seen | null>;
   /** As shown, zoom included; for the editor. */
   fontSize: number;
 }
 
+/** What the menu of a tab can offer about panes. */
+export interface PaneOptions {
+  /** Why it cannot be split that way; null when it can. */
+  right: string | null;
+  down: string | null;
+  /** The tab is in a pane of a split area. */
+  split: boolean;
+  maximised: boolean;
+}
+
+/** The paths of every split of a tree, each as the child indexes from the root. */
+const splitPaths = (node: PaneNode, path: number[] = []): number[][] =>
+  isSplit(node) ? [path, ...node.children.flatMap((c, i) => splitPaths(c, [...path, i]))] : [];
+
 export interface Environment {
+  tabId: string;
+  /** The element its terminal is made in. */
+  host: HTMLElement;
   settings: Settings;
   windowsBuild: number;
   schemes: ColorScheme[];
@@ -268,6 +399,7 @@ export class AppController {
     filesHeight: 220,
     quickOpen: null,
     dialog: null,
+    dialogIn: MAIN,
     copying: null,
     notices: [],
     settingsOpen: false,
@@ -280,7 +412,8 @@ export class AppController {
     asked: {},
     busy: {},
     openProjects: {},
-    focused: false,
+    maximised: {},
+    focused: {},
     seen: {},
     fontSize: 14,
   });
@@ -298,13 +431,9 @@ export class AppController {
   readonly workspace: Workspace;
   /** The files of the active project. */
   readonly tree: FileTreeStore;
-  /** Set by whoever shows the editor. */
-  editorFocus: (() => void) | null = null;
   readonly chords = new ChordWatch();
   /** By project, the files last shown, the latest first. */
   private recent = new Map<string, string[]>();
-  /** The file tab on screen, as the tree and `recent` last heard of it. */
-  private shownFile = "";
   /** The folder the tree and the watcher are on. */
   private root: string | null = null;
   /** File tabs the workspace has. */
@@ -315,12 +444,44 @@ export class AppController {
   private opening = new Set<string>();
   /** Of those, the ones that turned out to be open already, with the tab that stays. */
   private merged = new Map<string, string>();
+  /** By the tab made for a file in a split project: the tab whose pane it took. */
+  private displaced = new Map<string, string>();
   /** The call to the watcher that has not been sent yet. */
   private watching: Promise<void> | null = null;
   private savingOff = false;
 
-  /** Projects displayed at least once; only their tabs run. */
-  private shown = new Set<string>();
+  /** The main window; it is there from the start. */
+  readonly main = new Stage(MAIN);
+  /** Every window the page holds, the main one first. */
+  private stages: Stage[] = [this.main];
+  /** The one that has, or last had, the focus of the system. */
+  private keyboard = this.main;
+  /** How a secondary window is opened; without it the tabs of windows are nowhere on screen. */
+  openWindow: WindowOpener | null = null;
+  /** Made for the first one. */
+  private windows: WorkWindows | null = null;
+  /** The main window is on screen, so the others may come. */
+  private windowsDue = false;
+  /**
+   * A tab on its way to another window: until it has the keyboard there, no other terminal has it.
+   * `to`: the window that is still to be opened.
+   */
+  private carried: Carried | null = null;
+  /** The panes last expected for tabs that are not on screen, as text. */
+  private expected = "{}";
+  /** The files in panes on screen. */
+  private filesOnScreen = new Set<string>();
+  private readonly focusing = new PaneFocus();
+  private readonly paneOrder = new PaneOrder();
+  /** A new terminal for a split is on its way. */
+  private splitting = false;
+  /** A tab or a group that the tab bar is asked to rename. */
+  readonly renameAsked = writable<string | null>(null);
+  /** The last snapshot as it came; the state may show the focus elsewhere. */
+  private received: Snapshot | null = null;
+
+  /** Surfaces displayed at least once; only their tabs run. */
+  private shown = new Set<SurfaceId>();
   /** Seeded from the clock so that a reloaded page never reuses a generation. */
   private generation = Math.floor(Date.now() / 1000);
   private noticeId = 0;
@@ -342,7 +503,7 @@ export class AppController {
   private polling = false;
   /** What the window was last told. */
   private badge = "";
-  private readonly look = new Look(() => this.patch({}));
+  private readonly looks = new Looks(() => this.patch({}));
 
   private readingImport = false;
 
@@ -366,35 +527,398 @@ export class AppController {
 
   /** A change and what the user sees of it at once, so that no count shows it unseen first. */
   private patch(change: Partial<AppState>): void {
-    let marked: [string, Seen] | undefined;
+    let marked: [string, Seen][] = [];
     this.state.update((s) => {
       const next = { ...s, ...change };
       marked = this.seenNow(next);
-      return marked ? { ...next, seen: { ...next.seen, [marked[0]]: marked[1] } } : next;
+      return marked.length ? { ...next, seen: { ...next.seen, ...Object.fromEntries(marked) } } : next;
     });
-    if (marked) void this.command(this.backend.tabSeen(...marked));
+    for (const mark of marked) void this.command(this.backend.tabSeen(...mark));
   }
 
-  /** The tab in front of the user, when what it waits with has just been seen. */
-  private seenNow(state: AppState): [string, Seen] | undefined {
-    const covered = !state.focused || state.sessionsOpen || state.settingsOpen;
-    const tab = covered ? undefined : activeTab(activeProject(state.snapshot));
-    this.look.at(tab?.id ?? null);
-    if (!tab || !state.settings) return undefined;
+  /** The tabs in front of the user, of which what they wait with has just been seen. */
+  private seenNow(state: AppState): [string, Seen][] {
+    const tabs = this.stages.flatMap((stage) => {
+      const covered = stage === this.main && (state.sessionsOpen || state.settingsOpen);
+      if (!state.focused[stage.window] || covered) return [];
+      const surface = stage.surface(state.snapshot);
+      const ids = tabsOnScreen(surface, state.maximised);
+      return surface?.tabs.filter((t) => ids.includes(t.id)) ?? [];
+    });
+    this.looks.at(tabs.map((t) => t.id));
+    const { settings } = state;
+    if (!tabs.length || !settings) return [];
     const now = Date.now();
-    const { indicator, since, seen } = conditions([tab], state.settings.profiles, state, now)[tab.id];
-    const waits = ["attention", "waiting", "idle"].includes(indicator);
-    if (!waits || seen || !this.look.sees(since)) return undefined;
-    return [tab.id, { sessionId: tab.claudeSessionId, at: Math.max(now, since ?? 0) }];
+    const all = conditions(tabs, settings.profiles, state, now);
+    return tabs.flatMap((tab): [string, Seen][] => {
+      const { indicator, since, seen } = all[tab.id];
+      const waits = ["attention", "waiting", "idle"].includes(indicator);
+      if (!waits || seen || !this.looks.sees(tab.id, since)) return [];
+      return [[tab.id, { sessionId: tab.claudeSessionId, at: Math.max(now, since ?? 0) }]];
+    });
   }
 
-  setFocused(focused: boolean): void {
-    if (focused !== this.current.focused) this.patch({ focused });
+  /** A window got or lost the focus of the system. */
+  setFocused(focused: boolean, stage = this.main): void {
+    if (this.wentTo(focused, stage)) {
+      this.keyboardTaken();
+      this.focusTerminal(stage);
+    }
+    if (focused && this.stages.length > 1) {
+      // What had the keyboard here was blurred while this window waited for a dialog in another.
+      const { page } = stage;
+      if (page && page.activeElement === page.body) this.focusTerminal(stage);
+    }
+    if (focused && stage !== this.keyboard) {
+      this.keyboard = stage;
+      this.terminals?.focusWindow(stage.window);
+      this.followFile(this.current.snapshot);
+    }
+    const before = this.current.focused;
+    if (focused !== !!before[stage.window]) this.patch({ focused: { ...before, [stage.window]: focused } });
+  }
+
+  // Windows
+
+  /**
+   * A secondary window whose panes are about to be shown. What is on its surface comes on screen
+   * once the stage has its host and `setArea` its size.
+   */
+  addStage(window: string): Stage {
+    const known = this.stages.find((s) => s.window === window);
+    if (known) return known;
+    const stage = new Stage(window);
+    this.stages = [...this.stages, stage];
+    return stage;
+  }
+
+  /**
+   * Before the window goes: its terminals are in the main one after this. Its tabs are nowhere on
+   * screen until a snapshot says otherwise.
+   */
+  removeStage(stage: Stage): void {
+    if (stage === this.main || !this.stages.includes(stage)) return;
+    this.stages = this.stages.filter((s) => s !== stage);
+    if (this.keyboard === stage) {
+      this.keyboard = this.main;
+      this.terminals?.focusWindow(MAIN);
+    }
+    const { [stage.window]: _, ...focused } = this.current.focused;
+    const { dialogIn, quickOpen } = this.current;
+    for (const question of this.questions) if (question.window === stage.window) question.window = MAIN;
+    this.patch({
+      focused,
+      ...(dialogIn === stage.window && { dialogIn: MAIN }),
+      ...(quickOpen?.window === stage.window && { quickOpen: null }),
+    });
+    this.place();
+  }
+
+  private followWindows(snapshot: Snapshot): void {
+    if (!this.openWindow || !this.windowsDue || (!this.windows && !snapshot.windows.length)) return;
+    this.windows ??= new WorkWindows(this.openWindow, (id, error) => void this.giveUpWindow(id, error));
+    this.windows.follow(snapshot.windows.map((w) => w.id));
+  }
+
+  private async giveUpWindow(id: string, error: unknown): Promise<void> {
+    console.error("Window not opened", error);
+    this.notify("A window could not be opened, so its tabs are back in the main one.");
+    const carried = this.awaits(id) ? this.carried : null;
+    if (carried) carried.to = null;
+    await this.command(this.backend.windowClose(id));
+    if (!carried || this.carried !== carried) return;
+    await this.activateTab(carried.tab);
+    this.land(carried);
+  }
+
+  // The keyboard of a tab that changes window
+
+  /** Whether the keyboard is on its way to that window. */
+  awaits(window: string): boolean {
+    return !!this.carried && this.windowOfTab(this.carried.tab) === window;
+  }
+
+  /** What that window shows is on screen. */
+  arrived(stage: Stage): void {
+    if (!this.awaits(stage.window)) return;
+    this.carried = null;
+    this.focusTerminal(stage);
+  }
+
+  /** The user has said where the keyboard is to be. */
+  keyboardTaken(): void {
+    this.carried = null;
+  }
+
+  /** What gets the keyboard by itself while a tab is on its way loses it again. */
+  keepOff(target: EventTarget | null): void {
+    const focus = this.carried && focusOf(target);
+    if (focus === "terminal" || focus === "editor") (target as HTMLElement).blur();
+  }
+
+  /**
+   * Whether the user has gone to a window while the keyboard was on its way: to one that is neither
+   * where the tab goes nor where it was, or back to that one after leaving it.
+   */
+  private wentTo(focused: boolean, stage: Stage): boolean {
+    const { carried } = this;
+    if (!carried) return false;
+    const source = stage.window === carried.from;
+    if (!focused) {
+      if (source) carried.left = true;
+      return false;
+    }
+    const now = this.windowOfTab(carried.tab);
+    const destination = carried.dest ?? (now === carried.from ? null : now);
+    return stage.window !== destination && (!source || carried.left);
+  }
+
+  /** `dest`: the window the tab goes to, when that is known before it has left. */
+  private async carry(tab: string, move: () => Promise<void>, dest: string | null = null): Promise<void> {
+    const carried: Carried = { tab, to: null, from: this.windowOfTab(tab), dest, left: false };
+    this.carried = carried;
+    // A window that never comes must not keep the keyboard.
+    setTimeout(() => {
+      if (this.carried !== carried) return;
+      this.carried = null;
+      this.focusTerminal();
+    }, HOLD_MS);
+    for (const page of this.pages()) this.keepOff(page.activeElement);
+    try {
+      await move();
+    } finally {
+      this.land(carried);
+    }
+  }
+
+  /** The move has ended: the keyboard goes to the tab, or waits for its window. */
+  private land(carried: Carried): void {
+    if (this.carried !== carried) return;
+    const window = this.windowOfTab(carried.tab);
+    const stage = this.stages.find((s) => s.window === window);
+    if (!stage && this.openWindow) return void (carried.to = window);
+    this.carried = null;
+    this.focusTerminal(stage ?? this.main);
+  }
+
+  private followCarried(tabs: ReadonlySet<string>): void {
+    const { carried } = this;
+    if (!carried) return;
+    if (!tabs.has(carried.tab)) {
+      this.carried = null;
+      this.focusTerminal();
+    } else if (carried.to !== null && this.windowOfTab(carried.tab) !== carried.to) this.land(carried);
+  }
+
+  /** To the front, unless the user is in it: something in it was asked for from another window. */
+  bringToFront(window: string = MAIN): void {
+    if (this.stages.length < 2 || window === this.keyboard.window) return;
+    // One that is still opening, or has just gone, needs no word.
+    void this.backend.windowFocus(window === MAIN ? null : window).catch(() => {});
+  }
+
+  /** True when a question waits in another window, which then comes to the front. */
+  goToDialog(stage: Stage): boolean {
+    const { dialog, dialogIn } = this.current;
+    if (!dialog || dialogIn === stage.window) return false;
+    this.bringToFront(dialogIn);
+    return true;
+  }
+
+  nameWindow(stage: Stage, title: string): void {
+    void this.backend.windowTitle(stage.window, `${title} - DogEar`).catch(() => {});
+  }
+
+  /** The program in it goes on, and the keyboard follows it. */
+  async moveToNewWindow(tabId: string): Promise<void> {
+    const change = () => this.command(this.backend.tabToWindow(tabId, null));
+    await this.carry(tabId, () => this.focusing.run(change, this.windowOfTab(tabId)));
+  }
+
+  async moveToMain(tabId: string): Promise<void> {
+    const move = async () => {
+      // First: with the window gone, Windows might bring another application to the front.
+      if (this.windowOfTab(tabId) !== MAIN) this.bringToFront();
+      await this.focusing.run(() => this.command(this.backend.tabToMain(tabId)), this.windowOfTab(tabId), MAIN);
+      await this.activateTab(tabId);
+    };
+    await this.carry(tabId, move, MAIN);
+  }
+
+  /** The tabs of the project that are in other windows; the first of them is shown. */
+  async bringTabsBack(projectId: string): Promise<void> {
+    const project = this.current.snapshot?.projects.find((p) => p.id === projectId);
+    const away = project?.tabs.filter((t) => this.windowOfTab(t.id) !== MAIN).map((t) => t.id) ?? [];
+    for (const id of away.reverse()) {
+      await this.focusing.run(() => this.command(this.backend.tabToMain(id)), this.windowOfTab(id), MAIN);
+    }
+    this.focusTerminal(this.main);
+  }
+
+  // Drags between windows and out of them
+
+  /** The documents of the windows on screen. */
+  pages(): Document[] {
+    return this.stages.flatMap((stage) => stage.page ?? []);
+  }
+
+  /**
+   * The window of the application under (x, y), a point of `from` that may lie outside it, and
+   * the point as that window has it; null over nothing of ours. `unknown`: it could not be told,
+   * or that window is still opening.
+   */
+  async windowAt(
+    from: Stage,
+    x: number,
+    y: number,
+  ): Promise<{ stage: Stage; x: number; y: number } | "unknown" | null> {
+    // With the main one alone there is nothing to ask about.
+    const own = from.page?.defaultView;
+    if (!own || (this.stages.length < 2 && !this.current.snapshot?.windows.length)) return null;
+    const source = from === this.main ? null : from.window;
+    const scaled = (value: number) => Math.round(value * own.devicePixelRatio);
+    const found = await this.backend.windowAt(source, scaled(x), scaled(y)).catch(() => "unknown" as const);
+    if (found === "unknown" || !found) return found;
+    const stage = this.stages.find((s) => s.window === (found.window ?? MAIN));
+    const scale = stage?.page?.defaultView?.devicePixelRatio;
+    return stage && scale ? { stage, x: found.x / scale, y: found.y / scale } : "unknown";
+  }
+
+  /** Whether the tab is all that its secondary window holds. */
+  aloneInWindow(tabId: string): boolean {
+    const windows = this.current.snapshot?.windows ?? [];
+    return windows.some((w) => w.tabs.length === 1 && w.tabs[0] === tabId);
+  }
+
+  /** A tab that was let go over nothing of ours, at (x, y) of the window `from`. */
+  async dropOutside(tabId: string, from: Stage, x: number, y: number): Promise<void> {
+    const own = from.page?.defaultView;
+    if (!own) return;
+    const scaled = (value: number) => Math.round(value * own.devicePixelRatio);
+    // The new window keeps the size the tab has, with its bar above.
+    const pane = this.stageOfTab(tabId);
+    const box = pane && get(pane.rects)[tabId];
+    const size: [number, number] | null = box ? [box.width, box.height + BAR_HEIGHT] : null;
+    const alone = this.aloneInWindow(tabId);
+    const window = this.windowOfTab(tabId);
+    const source = from === this.main ? null : from.window;
+    const drop = () => this.command(this.backend.tabDropOutside(tabId, source, scaled(x), scaled(y), size));
+    // A window of one tab only moves: the keyboard is where it was.
+    if (!alone) return this.carry(tabId, () => this.focusing.run(drop, window));
+    await this.focusing.run(drop, window);
+    this.bringToFront(window);
+    this.focusTerminal(this.stageOfTab(tabId));
+  }
+
+  /**
+   * What a release at `at`, a point of the panes of `stage`, does with a tab that comes from
+   * another window, and the zone that shows it; null where it does nothing.
+   */
+  awayDrop(at: { x: number; y: number }, dragged: PaneDragged, stage: Stage): { rect: Box; run(): void } | null {
+    const { dialog, sessionsOpen, settingsOpen, snapshot } = this.current;
+    if (dialog || (stage === this.main && (sessionsOpen || settingsOpen))) return null;
+    const { tab } = dragged;
+    const surface = this.surfaceIn(stage);
+    const here = !!surface?.tabs.some((t) => t.id === tab);
+    const project = this.projectOfTab(tab);
+    if (!here && stage === this.main && (project?.id !== snapshot?.activeProjectId || !activeTab(surface))) {
+      // To its own project, which comes up, and to no other.
+      if (this.windowOfTab(tab) === MAIN || !stage.size) return null;
+      return { rect: { x: 0, y: 0, ...stage.size }, run: () => void this.moveToMain(tab) };
+    }
+    const drop = this.dropPlace(at, dragged, stage, tab);
+    if (!drop) return null;
+    return {
+      rect: drop.rect,
+      run: () =>
+        void this.carry(tab, () => {
+          this.bringToFront(stage.window);
+          return drop.op.type === "split"
+            ? this.splitPane(drop.target, drop.op.side, tab)
+            : this.placeTab(drop.target, tab);
+        }, stage.window),
+    };
+  }
+
+  /**
+   * A tab from another window let go on the bar of `stage`: in a secondary window before that
+   * tab; in the main one where `move` says, if its project is the one on screen.
+   */
+  async dropOnBar(tabId: string, stage: Stage, before: string | null, move?: Move): Promise<void> {
+    if (stage === this.main) {
+      if (this.windowOfTab(tabId) !== MAIN) await this.moveToMain(tabId);
+      if (move) await this.move(move);
+      return;
+    }
+    await this.moveToWindow(tabId, stage.window);
+    await this.moveInWindow(tabId, before);
+  }
+
+  /** To a secondary window that is there. The program goes on, and the keyboard follows it. */
+  async moveToWindow(tabId: string, window: string): Promise<void> {
+    const from = this.windowOfTab(tabId);
+    if (from === window) {
+      this.bringToFront(window);
+      return this.focusTerminal(this.stages.find((s) => s.window === window));
+    }
+    const change = () => this.command(this.backend.tabToWindow(tabId, { window }));
+    await this.carry(tabId, () => {
+      this.bringToFront(window);
+      return this.focusing.run(change, from, window);
+    }, window);
+  }
+
+  /** The window an element, a document or an event target is in; the main one if in none. */
+  stageOf(target: EventTarget | null): Stage {
+    return this.stages.find((s) => s.holds(target)) ?? this.main;
+  }
+
+  /** The window that shows the surface, or would; undefined while that window is not there. */
+  private stageFor(id: SurfaceId): Stage | undefined {
+    const window = windowOf(id);
+    return this.stages.find((s) => s.window === window);
+  }
+
+  private stageOfTab(tabId: string): Stage | undefined {
+    const surface = this.surfaceWith(tabId);
+    return surface && this.stageFor(surface.id);
+  }
+
+  private surfaceIn(stage: Stage): Surface | undefined {
+    return stage.surface(this.current.snapshot);
+  }
+
+  private surfaceWith(tabId: string): Surface | undefined {
+    return surfaceWith(this.current.snapshot, tabId);
+  }
+
+  /** The window with that tab on its surface, and the surface, if that is on screen. */
+  private staged(tabId: string): { stage: Stage; surface: Surface } | null {
+    for (const stage of this.stages) {
+      const surface = this.surfaceIn(stage);
+      if (surface?.tabs.some((t) => t.id === tabId)) return { stage, surface };
+    }
+    return null;
+  }
+
+  private activeIn(stage: Stage): Tab | undefined {
+    return activeTab(this.surfaceIn(stage));
+  }
+
+  /** The window whose panes can show the tab; the main one for what is no tab. */
+  windowOfTab(tabId: string): string {
+    const surface = this.surfaceWith(tabId);
+    return surface ? windowOf(surface.id) : MAIN;
+  }
+
+  /** The Sessions view lies over the panes of the main window only. */
+  private uncover(stage: Stage | undefined): void {
+    if (stage === this.main) this.hideSessions();
   }
 
   /** Counted again, and left so until the user has been away from the tab and is back. */
   async markUnread(tabId: string): Promise<void> {
-    this.look.unread(tabId);
+    this.looks.unread(tabId);
     this.patch({ seen: { ...this.current.seen, [tabId]: null } });
     await this.command(this.backend.tabSeen(tabId, null));
   }
@@ -415,14 +939,19 @@ export class AppController {
       await this.backend.onTabStatus((status) => this.applyStatus(status));
       await this.backend.onTabBackground((event) => this.onBackground(event));
       // For the styles: what moves stands still.
-      await this.backend.onMinimised((minimised) => document.documentElement.toggleAttribute("data-minimised", minimised));
+      await this.backend.onMinimised(({ window, minimised }) => {
+        const page = window ? this.stages.find((s) => s.window === window)?.page : document;
+        page?.documentElement.toggleAttribute("data-minimised", minimised);
+      });
       await this.backend.onHistoryFlush(() => void this.flushHistory());
       await this.workspace.start();
       const { snapshot, settings, windowsBuild, notices, statuses, builtinSchemes } =
         await this.backend.appBootstrap();
       const current = () => this.current.settings!;
       const shown = () => this.fontZoom.over(current());
-      const environment = (tabId: string): Environment => ({
+      const environment = (tabId: string, window: string): Environment => ({
+        tabId,
+        host: (this.stages.find((s) => s.window === window) ?? this.main).host!,
         // Read at every use: settings can be saved while the page is open.
         get settings() {
           return shown();
@@ -431,23 +960,24 @@ export class AppController {
         schemes: builtinSchemes,
         claudeTab: () => this.isClaudeTab(tabId),
         openUrl: (url) => void this.guard(this.backend.openUrl(url)),
-        copy: (text) =>
-          void navigator.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`)),
+        copy: (text) => this.copyText(text),
         pasteClipboard: () => void this.pasteClipboard(tabId),
         zoom: (zoom) => this.zoom(zoom),
         resolvePaths: (candidates) => this.resolvePaths(tabId, candidates),
-        openPath: (target) => this.openPath(target),
+        openPath: (target) => this.openPath(tabId, target),
       });
       this.terminals = new TerminalManager(
         this.backend,
-        (tabId, events, size) => this.createView(tabId, events, size, environment(tabId)),
+        (tabId, events, size, window) => this.createView(tabId, events, size, environment(tabId, window)),
         {
           restart: (tabId) => void this.start(tabId),
           paste: (tabId, text, hasImage) => this.onPaste(tabId, text, hasImage),
           error: (message) => this.notify(message),
         },
         settings.webglLimit,
+        (window) => this.stages.find((s) => s.window === window)?.host ?? null,
       );
+      this.terminals.focusWindow(this.keyboard.window);
       // An event that overtook the answer is the newer word.
       const known = Object.fromEntries(statuses.map((s) => [s.tabId, s]));
       this.patch({
@@ -479,13 +1009,15 @@ export class AppController {
       if (coming) await sized;
       this.holdStarts = false;
       this.startDue();
+      this.windowsDue = true;
+      if (this.current.snapshot) this.followWindows(this.current.snapshot);
     });
   }
 
   /** The area of the terminals changed its size. */
-  resized(): void {
-    this.terminals?.refit();
-    this.onResized?.();
+  resized(stage = this.main): void {
+    this.terminals?.refit(stage.window);
+    if (stage === this.main) this.onResized?.();
   }
 
   /** Resolves once the size has changed and is quiet again, or after a while. */
@@ -615,18 +1147,28 @@ export class AppController {
       if (isNewer(this.early, snapshot)) this.early = snapshot;
       return;
     }
-    if (!isNewer(this.current.snapshot, snapshot)) return;
+    if (!isNewer(this.received, snapshot)) return;
+    this.focusing.follow(this.received, snapshot);
+    this.received = snapshot;
+    this.render(this.focusing.over(snapshot));
+  }
+
+  /** `pressed`: the user pressed in a pane there, and that press moves the keyboard by itself. */
+  private render(snapshot: Snapshot, pressed: Stage | null = null): void {
+    if (!this.terminals) return;
     const previous = this.current.snapshot;
     const active = snapshot.activeProjectId;
     if (active && previous?.activeProjectId !== active) this.setProjectOpen(active, true);
+    this.paneOrder.follow(previous, snapshot);
     this.syncFiles(snapshot, previous);
-    this.patch({ snapshot });
+    this.patch({ snapshot, maximised: this.stillMaximised(previous, snapshot) });
     this.past.setProject(snapshot.activeProjectId);
     if (this.panelsTimer === undefined) {
       const { sidebarWidth, filesHeight } = snapshot.panels;
       this.patch({ sidebarWidth, filesHeight });
     }
-    if (previous?.activeProjectId !== active) this.patch({ quickOpen: null });
+    const inMain = (this.current.quickOpen?.window ?? MAIN) === MAIN;
+    if (previous?.activeProjectId !== active && inMain) this.patch({ quickOpen: null });
 
     const tabs = new Set(snapshot.projects.flatMap((p) => p.tabs.map((t) => t.id)));
     const notices = this.current.notices.filter((n) => !n.tabId || tabs.has(n.tabId));
@@ -659,43 +1201,518 @@ export class AppController {
     this.dropStaleQuestions(snapshot);
 
     const project = activeProject(snapshot);
-    if (project && !project.missing) this.shown.add(project.id);
-    const tab = activeTab(project);
-    const displayable = tab && !tab.file && (!project!.missing || this.terminals.get(tab.id));
-    const before = this.terminals.visibleId;
-    if (displayable) this.terminals.ensure(tab.id);
-    // The visible terminal goes first: the hidden ones start with its size.
-    this.terminals.show(displayable ? tab.id : null);
-    const file = tab?.file ? tab.id : null;
-    const switched = get(this.workspace.state).active !== file;
-    if (switched) this.workspace.activate(file);
-    if (before !== this.terminals.visibleId || (file && switched)) this.focusTerminal();
-    const shownFile = tab?.file ? `${tab.id} ${tab.file.path}` : "";
-    if (shownFile !== this.shownFile) {
-      this.shownFile = shownFile;
-      if (tab?.file) {
-        this.tree.follow(tab.file.path);
-        this.noteRecent(project!.id, tab.file.path);
-      }
-    }
+    if (project && !project.missing) this.shown.add(projectSurface(project.id));
+    const terminals = this.terminals;
+    const visible = () => this.stages.map((s) => terminals.visibleIn(s.window)?.tabId);
+    const before = visible();
+    // The terminals on screen go first: nothing may start with a size it will not have.
+    this.place();
+    const after = visible();
+    const activated = this.followFile(snapshot);
+    this.stages.forEach((stage, i) => {
+      const surface = stage.surface(snapshot);
+      const tab = activeTab(surface);
+      const moved = activeTab(stage.surface(previous))?.id !== tab?.id;
+      const newFile = !!tab?.file && (stage === this.keyboard ? activated : moved);
+      if (moved && pressed !== stage && surface?.panes) this.leavePanesBut(stage, tab?.id);
+      if (pressed !== stage && (before[i] !== after[i] || newFile)) this.focusTerminal(stage);
+      const shownFile = tab?.file ? `${tab.id} ${tab.file.path}` : "";
+      if (shownFile === stage.shownFile) return;
+      stage.shownFile = shownFile;
+      if (!tab?.file) return;
+      if (stage === this.main) this.tree.follow(tab.file.path);
+      this.noteRecent(this.projectOfTab(tab.id)!.id, tab.file.path);
+    });
 
     this.startDue();
+    this.followWindows(snapshot);
+    this.followCarried(tabs);
+  }
+
+  /** The active file of the workspace is that of the window with the keyboard; true when it changed. */
+  private followFile(snapshot: Snapshot | null): boolean {
+    const tab = activeTab(this.keyboard.surface(snapshot));
+    const file = tab?.file ? tab.id : null;
+    if (get(this.workspace.state).active === file) return false;
+    this.workspace.activate(file);
+    return true;
+  }
+
+  // Panes
+
+  private stillMaximised(previous: Snapshot | null, next: Snapshot): Record<string, boolean> {
+    const { maximised } = this.current;
+    if (!Object.keys(maximised).length) return maximised;
+    const [was, now] = [surfacesOf(previous), surfacesOf(next)];
+    const kept = Object.keys(maximised).filter((id) => {
+      const [before, after] = [was, now].map((all) => all.find((s) => s.id === id));
+      return before && after && staysMaximised(before, after);
+    });
+    return kept.length === Object.keys(maximised).length
+      ? maximised
+      : Object.fromEntries(kept.map((id) => [id, true]));
+  }
+
+  /** The windows that show something; a secondary one is ready once it has a host and a size. */
+  private ready(): Stage[] {
+    return this.stages.filter((s) => s === this.main || (s.host && s.size));
+  }
+
+  /** Puts what is on every surface on screen into its panes. */
+  private place(): void {
+    const { terminals } = this;
+    if (!terminals) return;
+    const { snapshot, maximised } = this.current;
+    const missing = missingTabs(snapshot);
+    const views = this.ready().map((stage) => {
+      const surface = stage.surface(snapshot);
+      const onScreen = tabsOnScreen(surface, maximised);
+      const tabs = surface?.tabs.filter((t) => onScreen.includes(t.id)) ?? [];
+      return { stage, surface, tabs, active: activeTab(surface)?.id ?? null };
+    });
+    const secondary = views.filter(({ stage }) => stage !== this.main);
+    const homes = secondary.flatMap(({ stage, surface }) => surface?.tabs.map((t) => [t.id, stage.window] as const) ?? []);
+    for (const { surface } of secondary) if (surface) this.shown.add(surface.id);
+    terminals.assign(new Map(homes));
+    const tabs = views.flatMap((v) => v.tabs);
+    for (const { id, file } of tabs) if (!file && !missing.has(id)) terminals.ensure(id);
+    this.showFiles(tabs.flatMap((t) => (t.file ? [t.id] : [])));
+
+    terminals.showAll(
+      views.map(({ stage, surface, active }) => {
+        const { window, size } = stage;
+        // Not measured yet: one pane fills the host whatever its size.
+        if (!size) return { window, rects: null, focused: active && terminals.get(active) ? active : null };
+        const { dragged } = stage;
+        const under = dragged && surfaceOf(snapshot, dragged.surface);
+        if (dragged && (!under || keyOfPanes(under.panes) !== dragged.key)) stage.dragged = null;
+        const panes = surface ? panesOnScreen(surface, stage.dragged) : null;
+        const full = !!surface && !!maximised[surface.id];
+        const key = surface ? rectsKey(surface, panes, full, size) : "";
+        if (key !== stage.placed) {
+          stage.placed = key;
+          stage.rects.set(surface ? contentRects(surface, panes, full, size) : {});
+        }
+        return { window, rects: panes ? stage.besideQuestions() : get(stage.rects), focused: active };
+      }),
+    );
+
+    const onScreen = tabs.map((t) => t.id);
+    const gone = new Set<SurfaceId>(snapshot?.projects.filter((p) => p.missing).map((p) => projectSurface(p.id)));
+    const running = surfacesOf(snapshot).filter((s) => this.shown.has(s.id) && !gone.has(s.id));
+    const expected: Rects = {};
+    for (const { stage } of views) {
+      const { window, size, dragged } = stage;
+      const here = running.filter((s) => windowOf(s.id) === window);
+      if (size) Object.assign(expected, expectedRects(here, onScreen, (s) => panesOnScreen(s, dragged), size));
+    }
+    const text = JSON.stringify(expected);
+    if (text === this.expected) return;
+    this.expected = text;
+    terminals.expect(expected);
+  }
+
+  /** A file that comes on screen is read or looked at again, focused or not. */
+  private showFiles(ids: string[]): void {
+    // The one with the keyboard is activated.
+    const active = this.activeIn(this.keyboard)?.id;
+    for (const id of ids) if (id !== active && !this.filesOnScreen.has(id)) this.workspace.show(id);
+    this.filesOnScreen = new Set(ids);
+  }
+
+  /** The size of the area of the terminals. One without a size, as in a hidden window, says nothing. */
+  setArea({ width, height }: AreaSize, stage = this.main): void {
+    const { size, window } = stage;
+    if (width > 0 && height > 0 && (size?.width !== width || size.height !== height)) {
+      stage.size = { width, height };
+      this.place();
+      // What is on screen was fitted by being placed; with nothing there, the hidden ones are sized here.
+      if (!this.terminals?.visibleIds(window).length) this.terminals?.refit(window);
+      if (stage === this.main) this.onResized?.();
+      // The first size of a secondary window brings its tabs on screen.
+      else if (!size) this.startDue();
+      return;
+    }
+    this.resized(stage);
+  }
+
+  /** The question at the top of the pane of `tab` has that height; 0 without one. */
+  setAsking(tab: string, height: number, stage: Stage): void {
+    if ((stage.asking.get(tab) ?? 0) === height) return;
+    if (height) stage.asking.set(tab, height);
+    else stage.asking.delete(tab);
+    this.place();
+  }
+
+  /** The user pressed in the pane of `tab`, or the keyboard went there. */
+  focusPane(tab: string): void {
+    const { stage, surface } = this.staged(tab) ?? {};
+    // Also while a hidden tab is on its way into this pane: the press is meant for that one.
+    if (!stage || !surface?.panes || activeTab(surface)?.id === tab || !tabsInPanes(surface).includes(tab)) return;
+    const aim = this.aim(stage, surface.id, tab, true);
+    void this.focusing.run(async () => {
+      if (inPane(this.received!, aim)) await this.command(this.backend.tabActivate(aim.tab));
+      this.settle(aim);
+    }, stage.window);
+  }
+
+  private aim(stage: Stage, surface: SurfaceId, tab: string, pressed: boolean): Aim {
+    const aim = this.focusing.aim(surface, tab, pressed);
+    this.render(this.focusing.over(this.received!), pressed ? stage : null);
+    if (!pressed) this.focusTerminal(stage);
+    return aim;
+  }
+
+  /** The command of the aim has ended. When it changed nothing, the focus goes back. */
+  private settle(aim: Aim): void {
+    this.focusing.release(aim);
+    const next = this.focusing.over(this.received!);
+    const activeIn = (s: Snapshot | null) => surfaceOf(s, aim.surface)?.activeTabId;
+    if (activeIn(next) !== activeIn(this.current.snapshot)) this.render(next);
+  }
+
+  // A tab that is asked for goes to the pane the user was in, however late the answer is, and
+  // takes the keyboard only if the user is still there.
+
+  /** Sends what makes a tab, with that pane; it may be another, or gone, by the time of the answer. */
+  private async sendToPane(wanted: Asked, send: (at?: OpenAt) => Promise<Snapshot>): Promise<Snapshot | undefined> {
+    let pane = paneNow(wanted, this.current.snapshot);
+    for (;;) {
+      try {
+        return await send(pane === null ? undefined : { pane });
+      } catch (error) {
+        await this.focusing.idle();
+        const next = paneNow(wanted, this.current.snapshot);
+        // A refusal for another reason.
+        if (next === pane) return void this.notify(String(error));
+        pane = next;
+      }
+    }
+  }
+
+  /** Applies the answer that brought the new tab; false when the user has gone elsewhere. */
+  private async takeNewTab(wanted: Asked, snapshot: Snapshot): Promise<boolean> {
+    const user = goneTo(wanted, this.current.snapshot);
+    const window = windowOf(wanted.surface);
+    const aim = user ? this.focusing.aim(wanted.surface, user, true) : null;
+    this.apply(snapshot);
+    if (aim) await this.focusing.run(() => this.stayOn(aim), window);
+    return !user && (window !== MAIN || this.current.snapshot!.activeProjectId === wanted.from);
+  }
+
+  /** Tells the backend that the user is still on the tab of `aim`; only as a task of the queue. */
+  private async stayOn(aim: Aim): Promise<void> {
+    const active = surfaceOf(this.received, aim.surface)?.activeTabId;
+    if (inPane(this.received!, aim) && active !== aim.tab) await this.command(this.backend.tabActivate(aim.tab));
+    this.settle(aim);
+  }
+
+  /** In turn with the focus, for what is quick: the backend's active pane is then the one asked from. */
+  private inTurn(send: () => Promise<Snapshot>, stage = this.main): Promise<Snapshot | undefined> {
+    return this.focusing.run(() => this.guard(send()), stage.window);
+  }
+
+  /** Whether the user is on another tab there than the one `snapshot` brought to the front. */
+  private movedFrom(snapshot: Snapshot, stage = this.main): boolean {
+    return activeTab(stage.surface(snapshot))?.id !== this.activeIn(stage)?.id;
+  }
+
+  /**
+   * The tab `made` for a file goes, another tab having that file. The pane it took gets back the
+   * `earlier` tab. `onIt`: the keyboard is meant to be on the file.
+   */
+  private async giveWay(snapshot: Snapshot, made: string, earlier: string, kept: string, onIt: boolean) {
+    const surface = surfaceWith(snapshot, made)!;
+    const shown = tabsInPanes(surface);
+    const has = (id: string) => surface.tabs.some((t) => t.id === id);
+    const stage = this.stageFor(surface.id);
+    const user = onIt || !stage ? null : this.activeIn(stage)?.id;
+    const aim = user && user !== made ? this.focusing.aim(surface.id, user, true) : null;
+    // Where the keyboard stays elsewhere, a file in no pane still comes to the one asked for.
+    const put = aim && has(kept) && !shown.includes(kept) ? kept : earlier;
+    await this.focusing.run(async () => {
+      if (shown.includes(made) && !shown.includes(put) && has(put)) {
+        await this.command(this.backend.panePlace(made, put));
+      }
+      await this.command(this.backend.tabClose(made));
+      if (aim) await this.stayOn(aim);
+    }, windowOf(surface.id));
+    if (onIt) await this.activateTab(kept);
+  }
+
+  /** Whether the pane of `target` has room for `tab` on that side; `target` itself: it is split. */
+  canSplit(target: string, side: Side, tab = target): boolean {
+    return this.roomIn(this.staged(target)?.surface, target, side, tab);
+  }
+
+  /** `tab` may be one that does not exist yet. */
+  private roomIn(surface: Surface | undefined, target: string, side: Side, tab: string): boolean {
+    const stage = surface && this.stageFor(surface.id);
+    if (!surface || !stage?.size) return false;
+    const { tabs, active } = areaOf(surface);
+    const panes = panesOnScreen(surface, stage.dragged);
+    const area = { tabs: tabs.includes(tab) ? tabs : [...tabs, tab], active, panes };
+    return canSplit(area, { x: 0, y: 0, ...stage.size }, target, side, tab);
+  }
+
+  /**
+   * What "Split right" and "Split down" on a tab do. A hidden one goes beside the focused pane.
+   * One in a pane stays, and the next hidden tab comes beside it, or a new terminal.
+   */
+  private splitPlan(tabId: string, side: "right" | "down") {
+    const project = this.projectOfTab(tabId);
+    const surface = this.surfaceWith(tabId);
+    if (!project || !surface || !this.stageFor(surface.id)) return null;
+    const { tabs, active } = areaOf(surface);
+    if (active === null || !tabs.includes(active)) return null;
+    const shown = tabsInPanes(surface);
+    const small = "Not enough room: a pane would get too small";
+    const run = (target: string, to: Side, tab: string) => ({
+      surface,
+      refused: this.roomIn(surface, target, to, tab) ? null : small,
+      run: () => this.splitPane(target, to, tab),
+    });
+    if (!shown.includes(tabId)) return run(active, side, tabId);
+    // `split` of a tab with itself moves it to that side: the other one, so that it stays.
+    if (tabs.some((id) => !shown.includes(id))) return run(tabId, side === "right" ? "left" : "up", tabId);
+    const room = this.roomIn(surface, tabId, side, "new");
+    return {
+      surface,
+      refused: project.missing ? "The folder of this project was not found" : room ? null : small,
+      run: async () => {
+        if (this.splitting) return;
+        this.splitting = true;
+        try {
+          await this.newTab(null, null, project.id, undefined, { split: { target: tabId, side } });
+        } finally {
+          this.splitting = false;
+        }
+      },
+    };
+  }
+
+  /** Null for a tab that no pane can show. */
+  paneOptions(tabId: string): PaneOptions | null {
+    const right = this.splitPlan(tabId, "right");
+    const down = this.splitPlan(tabId, "down");
+    if (!right || !down) return null;
+    const { surface } = right;
+    return {
+      right: right.refused,
+      down: down.refused,
+      split: !!surface.panes && tabsInPanes(surface).includes(tabId),
+      maximised: !!this.current.maximised[surface.id],
+    };
+  }
+
+  /** The pane items may be chosen on a tab of another project, which then comes up first. */
+  private async bringUp(tabId: string): Promise<void> {
+    const project = this.projectOfTab(tabId);
+    if (this.windowOfTab(tabId) !== MAIN) return;
+    if (project && project.id !== this.current.snapshot?.activeProjectId) await this.activateProject(project.id);
+  }
+
+  async splitFrom(tabId: string, side: "right" | "down"): Promise<void> {
+    await this.bringUp(tabId);
+    const plan = this.splitPlan(tabId, side);
+    if (plan && !plan.refused) await plan.run();
+  }
+
+  async maximiseFrom(tabId: string): Promise<void> {
+    await this.bringUp(tabId);
+    this.toggleMaximised(tabId);
+  }
+
+  async closePaneFrom(tabId: string): Promise<void> {
+    await this.bringUp(tabId);
+    await this.closePane(tabId);
+  }
+
+  /** Every split of the area gets equal shares. */
+  async evenPanes(stage = this.keyboard): Promise<void> {
+    await this.changePanes(stage.window, async () => {
+      const id = this.surfaceIn(stage)?.id;
+      const of = () => id && surfaceOf(this.current.snapshot, id);
+      const panes = (of() || undefined)?.panes;
+      if (!id || !panes) return;
+      for (const path of splitPaths(panes)) {
+        const now = (of() || undefined)?.panes;
+        const node = now && nodeAt(now, path);
+        if (!node || !isSplit(node)) continue;
+        const sizes = node.children.map(() => 1 / node.children.length);
+        if (node.sizes.every((size, i) => Math.abs(size - sizes[i]) < 1e-9)) continue;
+        await this.command(this.backend.panesResize(areaIdOf(id), path, sizes));
+      }
+    });
+  }
+
+  /** The panes of a surface, where they are on screen or would be. */
+  private paneRects(surface: Surface) {
+    const { size, dragged } = this.stageFor(surface.id) ?? this.main;
+    const box = { x: 0, y: 0, ...(size ?? { width: 1, height: 1 }) };
+    return layout(panesOnScreen(surface, dragged), activeTab(surface)?.id ?? null, box).panes;
+  }
+
+  private nextPane(side: Side, stage: Stage): string | null {
+    const surface = this.surfaceIn(stage);
+    const tab = activeTab(surface);
+    return surface?.panes && tab ? neighbour(this.paneRects(surface), tab.id, side) : null;
+  }
+
+  /** Shows `tab` beside `target`, if there is room. */
+  async splitPane(target: string, side: Side, tab = target): Promise<void> {
+    await this.changePanes(this.windowOfTab(target), async () => {
+      if (this.canSplit(target, side, tab)) await this.command(this.backend.paneSplit(target, side, tab));
+    }, tab);
+  }
+
+  /** Shows `tab` in the pane of `target`; two tabs on screen change places. */
+  async placeTab(target: string, tab: string): Promise<void> {
+    await this.changePanes(this.windowOfTab(target), () => this.command(this.backend.panePlace(target, tab)), tab);
+  }
+
+  /** `joining`: a tab of another window, which counts as one of this surface. */
+  private dropPlace(
+    at: { x: number; y: number },
+    dragged: PaneDragged,
+    stage: Stage,
+    joining?: string,
+  ): PaneDrop | null {
+    const { maximised, sessionsOpen } = this.current;
+    const surface = this.surfaceIn(stage);
+    if (!surface || !stage.size || (sessionsOpen && stage === this.main)) return null;
+    const area = { ...areaOf(surface), panes: panesOnScreen(surface, stage.dragged) };
+    if (joining && !area.tabs.includes(joining)) area.tabs = [...area.tabs, joining];
+    return paneDropAt(area, !!maximised[surface.id], stage.size, at, dragged);
+  }
+
+  /** What a drag that ends on the panes of that window needs. */
+  panesOf(stage: Stage) {
+    type Point = { x: number; y: number };
+    return {
+      hoverPane: (at: Point | null, dragged?: PaneDragged) => this.hoverPane(at, dragged, stage),
+      paneSizeAt: (at: Point) => this.paneSizeAt(at, stage),
+      dropOnPane: (at: Point, dragged: PaneDragged) => this.dropOnPane(at, dragged, stage),
+      focusTerminal: () => this.focusTerminal(stage),
+    };
+  }
+
+  /** The size of the pane at `at`, a point of the area; null between panes. */
+  paneSizeAt({ x, y }: { x: number; y: number }, stage = this.main): AreaSize | null {
+    const surface = this.surfaceIn(stage);
+    if (!stage.size) return null;
+    const full = !surface?.panes || !!this.current.maximised[surface.id];
+    if (full) return stage.size;
+    const inside = ({ box }: { box: Box }) =>
+      x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+    return this.paneRects(surface).find(inside)?.box ?? null;
+  }
+
+  /** Shows where a release at `at`, a point of the area, would put what is dragged. */
+  hoverPane(at: { x: number; y: number } | null, dragged?: PaneDragged, stage = this.main): void {
+    const drop =
+      at && dragged && (this.comesHome(dragged, stage) ? this.awayDrop(at, dragged, stage) : this.dropPlace(at, dragged, stage));
+    stage.paneDrop.set(drop?.rect || null);
+  }
+
+  /** A tab of another window, dragged from the bar or the tree of the main one onto its panes. */
+  private comesHome({ tab }: PaneDragged, stage: Stage): boolean {
+    return stage === this.main && this.windowOfTab(tab) !== MAIN;
+  }
+
+  /** The keyboard goes to the pane of what was dropped. */
+  dropOnPane(at: { x: number; y: number }, dragged: PaneDragged, stage = this.main): void {
+    if (this.comesHome(dragged, stage)) {
+      const home = this.awayDrop(at, dragged, stage);
+      return home ? home.run() : this.focusTerminal(stage);
+    }
+    const drop = this.dropPlace(at, dragged, stage);
+    if (drop?.op.type === "split") void this.splitPane(drop.target, drop.op.side, dragged.tab);
+    else if (drop) void this.placeTab(drop.target, dragged.tab);
+    else this.focusTerminal(stage);
+  }
+
+  /** The tab stays open. */
+  async closePane(tab: string): Promise<void> {
+    await this.changePanes(this.windowOfTab(tab), () => this.command(this.backend.paneClose(tab)));
+  }
+
+  /** In turn with the focus, which these commands move too, also in the window `tab` comes from. */
+  private async changePanes(window: string, change: () => Promise<void>, tab?: string): Promise<void> {
+    if (window === MAIN) this.hideSessions();
+    await this.focusing.run(change, window, ...(tab === undefined ? [] : [this.windowOfTab(tab)]));
+    this.focusTerminal(this.stages.find((s) => s.window === window));
+  }
+
+  /** The pane of `tab` fills the area, or all of them are shown again. */
+  toggleMaximised(tab = this.activeIn(this.keyboard)?.id): void {
+    const { stage, surface } = (tab && this.staged(tab)) || {};
+    if (!surface?.panes || !tab || !tabsInPanes(surface).includes(tab)) return;
+    const on = !this.current.maximised[surface.id];
+    if (on) this.focusPane(tab);
+    const { [surface.id]: _, ...others } = this.current.maximised;
+    this.patch({ maximised: on ? { ...others, [surface.id]: true } : others });
+    this.place();
+    this.focusTerminal(stage);
+  }
+
+  /** A separator starts to move, or is let go. */
+  setResizing(on: boolean, stage = this.main): void {
+    const surface = this.surfaceIn(stage);
+    stage.dragging = on && surface ? keyOfPanes(surface.panes) : null;
+    if (on) this.terminals?.beginResize(stage.window);
+    else this.terminals?.endResize(stage.window);
+  }
+
+  /** The sizes while a separator is dragged; not stored. */
+  dragPanes(path: number[], sizes: number[], stage = this.main): void {
+    this.drag(path, sizes, stage);
+  }
+
+  private drag(path: number[], sizes: number[], stage: Stage): Dragged | null {
+    const surface = this.surfaceIn(stage);
+    if (!surface || !fitsSplit(surface.panes, path, sizes)) return null;
+    const key = keyOfPanes(surface.panes);
+    // The tree changed, or another project came up, under the pointer.
+    if (stage.dragging !== null && stage.dragging !== key) return null;
+    const dragged = { surface: surface.id, key, path, sizes };
+    stage.dragged = dragged;
+    this.place();
+    return dragged;
+  }
+
+  /** Stores the sizes of a split; false when that failed, and the old ones are back. */
+  async resizePanes(path: number[], sizes: number[], stage = this.main): Promise<boolean> {
+    const surface = this.surfaceIn(stage)?.id;
+    const dragged = this.drag(path, sizes, stage);
+    if (!dragged || !surface) return false;
+    const snapshot = await this.guard(this.backend.panesResize(areaIdOf(surface), path, sizes));
+    if (snapshot) this.apply(snapshot);
+    // The new tree has replaced them, unless there is none.
+    if (stage.dragged === dragged) {
+      stage.dragged = null;
+      this.place();
+    }
+    return !!snapshot;
   }
 
   /**
    * Starts the terminals of the projects shown so far that have none. While the size of the
-   * window is yet to come, only the one on screen.
+   * window is yet to come, only those on screen.
    */
   private startDue(): void {
     const { snapshot } = this.current;
     if (!snapshot || !this.terminals) return;
-    const { visibleId } = this.terminals;
-    const due = snapshot.projects
-      .filter((p) => this.shown.has(p.id) && !p.missing)
-      .flatMap((p) => p.tabs)
-      .filter((t) => !t.file && !this.current.runtime[t.id] && (!this.holdStarts || t.id === visibleId));
-    // With a file in front no terminal has been fitted to the window as it is now.
-    if (due.length) this.terminals.measure(due[0].id);
+    const onScreen = this.terminals.visibleIds();
+    const missing = missingTabs(snapshot);
+    const due = surfacesOf(snapshot)
+      .filter((s) => this.shown.has(s.id))
+      .flatMap((s) => s.tabs)
+      .filter((t) => !t.file && !missing.has(t.id) && !this.current.runtime[t.id])
+      .filter((t) => !this.holdStarts || onScreen.includes(t.id));
+    // With a file in front no terminal of that window has been fitted to it as it is now.
+    const first = new Map([...due].reverse().map((t) => [this.windowOfTab(t.id), t.id]));
+    for (const id of first.values()) this.terminals.measure(id);
     for (const { id } of due) void this.start(id);
   }
 
@@ -803,13 +1820,14 @@ export class AppController {
    * Stops the sessions the user chose to stop, before their consoles close. False when one did
    * not stop, which was said, or when the user gave up waiting: then nothing is to be closed.
    */
-  private async stopChosen(behind: Behind | undefined, closing?: string[]): Promise<boolean> {
+  private async stopChosen(behind: Behind | undefined, window: string, closing?: string[]): Promise<boolean> {
     if (!behind?.stop) return true;
     const items = behind.items.filter((i) => !closing || i.tabIds.some((id) => closing.includes(id)));
     if (!items.length) return true;
     let given = false;
     const progress: Question = {
       dialog: { type: "stopping", count: items.length },
+      window: this.windowFor(window),
       confirm: () => {},
       cancel: () => void (given = true),
       relevant: () => true,
@@ -825,7 +1843,8 @@ export class AppController {
 
   private async pollBusy(): Promise<void> {
     const { snapshot, settings, runtime, busy } = this.current;
-    if (this.polling || !snapshot || !settings || document.visibilityState === "hidden") return;
+    if (this.polling || !snapshot || !settings) return;
+    if (this.stages.every((s) => s.page?.visibilityState === "hidden")) return;
     const ids = snapshot.projects
       .flatMap((p) => p.tabs)
       .filter((t) => !t.file && profileOf(settings.profiles, t.profileId)?.kind !== "claude")
@@ -917,6 +1936,7 @@ export class AppController {
     for (const id of this.files) {
       if (ids.has(id) || this.opening.has(id)) continue;
       this.files.delete(id);
+      this.displaced.delete(id);
       void this.workspace.discard(id).catch((e) => console.error("Draft not deleted", e));
     }
     for (const { id, file } of tabs) {
@@ -988,38 +2008,75 @@ export class AppController {
     );
   }
 
-  /** In the tab that has the file, or in a new one of the active project. */
-  async openFile(path: string, at: { line?: number; column?: number } = {}): Promise<void> {
+  /** The project whose files and new tabs a window means: that of the tab it shows. */
+  private projectIn(stage: Stage): Project | undefined {
+    if (stage === this.main) return activeProject(this.current.snapshot);
+    const tab = this.activeIn(stage);
+    return tab && this.projectOfTab(tab.id);
+  }
+
+  /**
+   * In the tab that has the file, or in a new one of the project of that window, shown `where` it
+   * says.
+   */
+  async openFile(
+    path: string,
+    at: { line?: number; column?: number } = {},
+    where?: OpenAt,
+    stage = this.keyboard,
+  ): Promise<void> {
     const known = this.workspace.find(path);
     if (known) {
       this.workspace.open(path, at);
       return this.activateTab(known);
     }
-    const project = activeProject(this.current.snapshot);
-    if (!project) return;
-    this.hideSessions();
+    const project = this.projectIn(stage);
+    const surface = this.surfaceIn(stage)?.id;
+    if (!project || !surface) return;
+    this.uncover(stage);
     const id = crypto.randomUUID();
+    const wanted = where ? null : asked(this.current.snapshot, surface);
+    let earlier = where && typeof where === "object" && "pane" in where ? where.pane : undefined;
+    let moved = false;
     this.opening.add(id);
     try {
       this.workspace.open(path, { tabId: id, ...at });
-      const snapshot = await this.guard(this.backend.fileTabOpen(project.id, path, null, id));
+      const whole: [OpenAt?] = stage === this.main ? [] : [{ window: stage.window }];
+      const place = where ? [where] : whole;
+      const send = () => this.backend.fileTabOpen(project.id, path, null, id, ...place);
+      let snapshot: Snapshot | undefined;
+      if (wanted) {
+        snapshot = await this.inTurn(() => {
+          earlier = surfaceOf(this.received, surface)?.activeTabId ?? undefined;
+          return send();
+        }, stage);
+      } else {
+        if (this.focusing.busy) await this.focusing.idle();
+        snapshot = await this.guard(send());
+      }
       const kept = this.merged.get(id);
       if (kept !== undefined) {
-        if (snapshot && hasTab(snapshot, id)) await this.command(this.backend.tabClose(id));
+        moved = !!wanted && !!goneTo(wanted, this.current.snapshot);
+        if (snapshot && hasTab(snapshot, id)) {
+          if (earlier) return await this.giveWay(snapshot, id, earlier, kept, !moved);
+          await this.command(this.backend.tabClose(id));
+        }
         return await this.activateTab(kept);
       }
       if (snapshot) this.apply(snapshot);
+      moved = !!wanted && !!snapshot && this.movedFrom(snapshot, stage);
       const made = this.current.snapshot?.projects.some((p) => p.tabs.some((t) => t.id === id));
+      if (made && earlier) this.displaced.set(id, earlier);
       if (made) return;
       this.files.delete(id);
       await this.workspace.discard(id);
       // Another tab had it after all.
-      const other = snapshot && activeTab(activeProject(snapshot));
+      const other = snapshot && activeTab(stage.surface(snapshot));
       if (other?.file && pathKey(other.file.path) === pathKey(path)) this.workspace.open(other.file.path, at);
     } finally {
       this.opening.delete(id);
       this.merged.delete(id);
-      this.focusTerminal();
+      if (!moved) this.focusTerminal(stage);
     }
   }
 
@@ -1027,8 +2084,13 @@ export class AppController {
   private async replaced(tabId: string, kept: string): Promise<void> {
     // Its tab may not be made yet: `openFile` sees to it.
     if (this.opening.has(tabId)) return void this.merged.set(tabId, kept);
-    const { snapshot } = this.current;
-    if (activeTab(activeProject(snapshot))?.id === tabId) await this.activateTab(kept);
+    const snapshot = this.current.snapshot!;
+    const on = this.staged(tabId);
+    const onIt = !!on && activeTab(on.surface)?.id === tabId;
+    const earlier = this.displaced.get(tabId);
+    this.displaced.delete(tabId);
+    if (earlier && hasTab(snapshot, tabId)) return this.giveWay(snapshot, tabId, earlier, kept, onIt);
+    if (onIt) await this.activateTab(kept);
     await this.command(this.backend.tabClose(tabId));
   }
 
@@ -1055,7 +2117,7 @@ export class AppController {
 
   /** Before the tree sends something to the Recycle Bin. */
   async confirmDelete(path: string, kind: "dir" | "file"): Promise<boolean> {
-    const origin = document.activeElement as HTMLElement | null;
+    const origin = this.main.page?.activeElement as HTMLElement | null | undefined;
     if (this.reading.size) await Promise.all(this.reading.values());
     const unsaved = this.workspace
       .dirtyFiles()
@@ -1079,20 +2141,28 @@ export class AppController {
   }
 
   /** False when there is nothing to open it on. */
-  openQuickOpen(): boolean {
-    const { snapshot, dialog, settingsOpen, quickOpen } = this.current;
-    const project = activeProject(snapshot);
-    if (quickOpen) return true;
-    if (!project || project.missing || dialog || settingsOpen) return false;
-    this.patch({ quickOpen: { root: project.path, recent: this.recent.get(project.id) ?? [] } });
+  openQuickOpen(stage = this.keyboard): boolean {
+    const { dialog, settingsOpen, quickOpen } = this.current;
+    const project = this.projectIn(stage);
+    if (quickOpen?.window === stage.window) return true;
+    if (!project || project.missing || dialog || (settingsOpen && stage === this.main)) return false;
+    if (quickOpen) {
+      // The backend keeps one list: that of the other window ends first.
+      this.patch({ quickOpen: null });
+      void tick().then(() => this.openQuickOpen(stage));
+      return true;
+    }
+    const recent = this.recent.get(project.id) ?? [];
+    this.patch({ quickOpen: { root: project.path, recent, window: stage.window } });
     return true;
   }
 
   closeQuickOpen(): void {
+    const stage = this.stages.find((s) => s.window === this.current.quickOpen?.window) ?? this.main;
     this.patch({ quickOpen: null });
     // What had the focus before the box may be gone, or never had it.
     setTimeout(() => {
-      if (typeof document !== "undefined" && document.activeElement === document.body) this.focusContent();
+      if (stage.page && stage.page.activeElement === stage.page.body) this.focusContent(stage);
     });
   }
 
@@ -1106,9 +2176,36 @@ export class AppController {
     return this.filesBackend.pathsResolve(tab.cwd, candidates);
   }
 
-  private openPath({ path, kind, line, column }: FileTarget): void {
-    if (kind === "file") void this.openFile(path, { line: line ?? undefined, column: column ?? undefined });
+  private openPath(clicked: string, { path, kind, line, column }: FileTarget): void {
+    const at = { line: line ?? undefined, column: column ?? undefined };
+    if (kind === "file") void this.openFromTerminal(clicked, path, at);
     else void this.revealFolder(path);
+  }
+
+  /** `clicked` is the tab of the terminal with the link. */
+  private async openFromTerminal(clicked: string, path: string, at: { line?: number; column?: number }) {
+    // The press that came with the click may still be moving the focus.
+    if (this.focusing.busy) await this.focusing.idle();
+    const { stage, surface } = this.staged(clicked) ?? {};
+    const shown = tabsInPanes(surface);
+    if (!surface || shown.length < 2 || !shown.includes(clicked)) return this.openFile(path, at, undefined, stage);
+    if (!this.current.settings?.openFilesBeside) return this.openFile(path, at, { pane: clicked }, stage);
+    const known = this.workspace.find(path);
+    // Shown where it is, also in a tab of another project or window.
+    if (known && (shown.includes(known) || !surface.tabs.some((t) => t.id === known))) {
+      return this.openFile(path, at, undefined, stage);
+    }
+    const isFile = (id: string) => surface.tabs.some((t) => t.id === id && t.file);
+    const target = paneBeside(this.paneRects(surface), clicked, isFile, this.paneOrder.of(surface.id))!;
+    // Beside, so both are to be seen.
+    if (this.current.maximised[surface.id]) {
+      const { [surface.id]: _, ...others } = this.current.maximised;
+      this.patch({ maximised: others });
+      this.place();
+    }
+    if (!known) return this.openFile(path, at, { pane: target }, stage);
+    this.workspace.open(path, at);
+    await this.placeTab(target, known);
   }
 
   /** In the tree when it is of the active project, otherwise in Explorer. */
@@ -1185,12 +2282,13 @@ export class AppController {
   }
 
   /** Drags files out of the window, as copies; resolves when that drag is over. */
-  async dragOut(paths: string[], from: "tree" | "tab"): Promise<void> {
+  async dragOut(paths: string[], from: "tree" | "tab", stage = this.main): Promise<void> {
     if (this.own && this.own.ended === null) return;
     const own = { keys: dragKeys(paths), from, ended: null as number | null };
     this.own = own;
     try {
-      await this.backend.dragOut(paths);
+      this.leaving = this.backend.dragOut(paths, stage === this.main ? null : stage.window);
+      await this.leaving;
     } catch (error) {
       this.notify(`Cannot drag: ${error}`);
     } finally {
@@ -1198,8 +2296,14 @@ export class AppController {
     }
   }
 
-  /** A tab dragged off the tab bar: true when its file left, false when it cannot. */
-  dragTabOut(tabId: string): boolean | null {
+  private leaving: Promise<unknown> = Promise.resolve();
+  /** Resolves when the file that is being dragged out has landed or was given up. */
+  fileDragged(): Promise<unknown> {
+    return this.leaving;
+  }
+
+  /** A tab dragged off the bar of `stage`: true when its file left, false when it cannot. */
+  dragTabOut(tabId: string, stage = this.main): boolean | null {
     const tab = this.allTabs().find((t) => t.id === tabId);
     if (!tab?.file) return null;
     const document = this.workspace.document(tabId);
@@ -1211,12 +2315,12 @@ export class AppController {
     if (document?.dirty) {
       this.notify(`${nameOf(path)} has unsaved changes: what is dragged is the file on disk.`);
     }
-    void this.dragOut([path], "tab");
+    void this.dragOut([path], "tab", stage);
     return true;
   }
 
-  onFileDrag(handler: (drag: FileDrag) => void) {
-    return this.backend.onFileDrag(handler);
+  onFileDrag(handler: (drag: FileDrag) => void, stage = this.main) {
+    return this.backend.onFileDrag(handler, stage === this.main ? undefined : stage.window);
   }
 
   async localKinds(paths: string[]): Promise<PathKind[] | null> {
@@ -1227,14 +2331,24 @@ export class AppController {
     zone: ZoneKind,
     count: number,
     menuOpen: boolean,
-    drag: { own?: DragSource; kinds?: PathKind[] | null; folder?: string | null } = {},
+    drag: {
+      own?: DragSource;
+      kinds?: PathKind[] | null;
+      folder?: string | null;
+      /** The pane under the pointer, of an area split in panes, and whether on its header. */
+      pane?: { tab: string; header: boolean };
+      /** The window they are over; the main one unless told. */
+      stage?: Stage;
+    } = {},
   ): DropOffer | null {
-    const { snapshot, dialog, settingsOpen, quickOpen, sessionsOpen, runtime } = this.current;
-    const project = activeProject(snapshot);
-    const tab = activeTab(project);
+    const { dialog, settingsOpen, quickOpen, sessionsOpen, runtime } = this.current;
+    const { pane, stage = this.main } = drag;
+    const project = this.projectIn(stage);
+    const surface = this.surfaceIn(stage);
+    const tab = pane ? surface?.tabs.find((t) => t.id === pane.tab) : activeTab(surface);
     const active = !tab
       ? null
-      : tab.file
+      : tab.file || pane?.header
         ? { id: tab.id, kind: "file" as const }
         : {
             id: tab.id,
@@ -1242,8 +2356,8 @@ export class AppController {
             running: runtime[tab.id]?.status === "running" && !this.terminals?.get(tab.id)?.stopped,
           };
     const context = {
-      blocked: menuOpen || !!dialog || settingsOpen || !!quickOpen,
-      contentCovered: sessionsOpen,
+      blocked: menuOpen || !!dialog || (settingsOpen && stage === this.main) || quickOpen?.window === stage.window,
+      contentCovered: sessionsOpen && stage === this.main,
       hasProject: !!project,
       active,
       own: drag.own ?? null,
@@ -1251,11 +2365,17 @@ export class AppController {
       folder: project && !project.missing ? (drag.folder ?? null) : null,
       copying: this.copyRunning,
     };
-    return offerFor(zone, context, count);
+    const offer = offerFor(zone, context, count);
+    return pane && offer?.action === "open" ? { ...offer, pane: pane.tab } : offer;
   }
 
   /** Does what the offer said; resolves with why nothing was done, if so. */
-  async dropFiles(offer: DropOffer, paths: string[], own: DragSource = null): Promise<string | null> {
+  async dropFiles(
+    offer: DropOffer,
+    paths: string[],
+    own: DragSource = null,
+    stage = this.main,
+  ): Promise<string | null> {
     if (offer.action === "insert") {
       this.insertPaths(offer.tabId, paths, own);
       return null;
@@ -1269,7 +2389,9 @@ export class AppController {
     const of = (kind: "dir" | "file") => paths.filter((_, i) => kinds[i] === kind);
     if (offer.action === "open") {
       const files = of("file");
-      for (const path of files) await this.openFile(path);
+      // They open in the focused pane, so the one dropped on takes the focus first.
+      if (files.length && offer.pane) this.focusPane(offer.pane);
+      for (const path of files) await this.openFile(path, {}, undefined, stage);
       return files.length ? null : "Only files can be opened";
     }
     if (offer.action === "addProject") {
@@ -1287,9 +2409,15 @@ export class AppController {
     if (!tab || !settings) return;
     const profile = profileOf(settings.profiles, tab.profileId);
     const wsl = profile?.kind !== "claude" && (startsWsl(profile?.command) || startsWsl(settings.shell));
-    const style = { wsl, from: own ? tab.cwd : null, wholeImages: this.isClaudeTab(tabId) };
+    const claudeTab = profile?.kind === "claude";
+    const shell = shellOf(claudeTab ? null : profile?.command, settings.shell);
+    const claude = claudeIn(claudeTab, this.current.statuses[tabId]?.state, this.current.busy[tabId]);
+    const style = { wsl, from: own ? tab.cwd : null, shell, claude, wholeImages: claude !== "no" };
     this.onPaste(tabId, terminalPaths(paths, style), false);
-    this.focusTerminal();
+    // Dragged here from another window of ours: the keyboard comes along.
+    if (own) this.bringToFront(this.windowOfTab(tabId));
+    this.focusPane(tabId);
+    this.focusTerminal(this.stageOfTab(tabId));
   }
 
   private async copyIntoTree(dir: string, sources: string[]): Promise<void> {
@@ -1405,8 +2533,9 @@ export class AppController {
 
   async activateProject(id: string): Promise<void> {
     this.hideSessions();
-    await this.command(this.backend.projectActivate(id));
-    this.focusTerminal();
+    this.bringToFront();
+    await this.focusing.run(() => this.command(this.backend.projectActivate(id)));
+    this.focusTerminal(this.main);
   }
 
   setProjectOpen(id: string, open: boolean): void {
@@ -1432,7 +2561,8 @@ export class AppController {
       () => this.current.snapshot?.projects.find((p) => p.id === id)?.tabs.map((t) => t.id) ?? [],
       (items) => ({ type: "removeProject", items }),
       (snapshot) => snapshot.projects.some((p) => p.id === id),
-      async () => {
+      async (stop) => {
+        if (!(await stop())) return;
         await this.command(this.backend.projectRemove(id));
         this.focusTerminal();
       },
@@ -1455,29 +2585,65 @@ export class AppController {
     groupId: string | null = null,
     projectId = groupId ? this.projectOfGroup(groupId)?.id : this.current.snapshot?.activeProjectId,
     cwd?: string,
+    at?: OpenAt,
   ): Promise<void> {
     const project = this.current.snapshot?.projects.find((p) => p.id === projectId);
     if (!project || project.missing) return;
-    this.hideSessions();
-    const folder: [string?] = cwd ? [cwd] : [];
-    await this.command(this.backend.tabCreate(project.id, profileId, groupId, ...folder));
-    if (this.current.snapshot?.activeProjectId !== project.id) {
-      await this.command(this.backend.projectActivate(project.id));
+    // Beside or in the place of a tab, or only in a window: then in the pane that has the focus there.
+    const beside = typeof at === "object" && !("window" in at) ? ("pane" in at ? at.pane : at.split.target) : null;
+    const window = typeof at === "object" && "window" in at ? at.window : beside ? this.windowOfTab(beside) : MAIN;
+    const surface = window === MAIN ? projectSurface(project.id) : windowSurface(window);
+    const wanted = beside || at === "active" ? null : asked(this.current.snapshot, surface);
+    if (window === MAIN) this.hideSessions();
+    if (this.focusing.busy) await this.focusing.idle();
+    const create = (where = at) => {
+      const more: [string?, OpenAt?] = where ? [cwd, where] : cwd ? [cwd] : [];
+      return this.backend.tabCreate(project.id, profileId, groupId, ...more);
+    };
+    if (wanted) {
+      const snapshot = await this.sendToPane(wanted, create);
+      if (!snapshot || !(await this.takeNewTab(wanted, snapshot))) return;
+    } else await this.command(create());
+    if (window === MAIN && this.current.snapshot?.activeProjectId !== project.id) {
+      await this.focusing.run(() => this.command(this.backend.projectActivate(project.id)));
     }
-    this.focusTerminal();
+    this.focusTerminal(this.stageFor(surface));
+  }
+
+  /** On the surface of that window, in the project it means. */
+  async newTabIn(stage: Stage, profileId: string | null = null): Promise<void> {
+    if (stage === this.main) return this.newTab(profileId);
+    const project = this.projectIn(stage);
+    if (project) await this.newTab(profileId, null, project.id, undefined, { window: stage.window });
   }
 
   async activateTab(id: string): Promise<void> {
-    this.hideSessions();
+    if (this.carried?.tab !== id) this.keyboardTaken();
+    const window = this.windowOfTab(id);
+    if (window === MAIN) this.hideSessions();
     // Activating again asks again for a draft that could not be read.
     if (this.files.has(id)) this.workspace.activate(id);
-    await this.command(this.backend.tabActivate(id));
-    // In this order another project comes up with the tab already chosen.
-    const owner = this.projectOfTab(id);
-    if (owner && owner.id !== this.current.snapshot!.activeProjectId) {
-      await this.command(this.backend.projectActivate(owner.id));
-    }
-    this.focusTerminal();
+    const { stage, surface } = this.staged(id) ?? {};
+    // In a pane already: the focus is there at once.
+    const there = !!surface?.panes && activeTab(surface)?.id !== id && tabsInPanes(surface).includes(id);
+    const aim = there ? this.aim(stage!, surface.id, id, false) : null;
+    await this.focusing.run(async () => {
+      await this.command(this.backend.tabActivate(id));
+      if (aim) this.settle(aim);
+      // In this order another project comes up with the tab already chosen.
+      const owner = this.projectOfTab(id);
+      if (window === MAIN && owner && owner.id !== this.current.snapshot!.activeProjectId) {
+        await this.command(this.backend.projectActivate(owner.id));
+      }
+    }, window);
+    this.bringToFront(this.windowOfTab(id));
+    this.focusTerminal(this.stageOfTab(id));
+  }
+
+  /** From a pane header, which has no field of its own: the tab bar takes the name. */
+  async askRename(id: string): Promise<void> {
+    if (this.projectOfTab(id)) await this.activateTab(id);
+    this.renameAsked.set(id);
   }
 
   async renameTab(id: string, title: string): Promise<void> {
@@ -1490,8 +2656,30 @@ export class AppController {
     await this.command(this.backend.tabMove(move.id, move.groupId, move.beforeTabId));
   }
 
-  /** One step left or right, or up or down in the tree. */
-  async stepTab(id: string, by: -1 | 1): Promise<void> {
+  /** Null where there is no step; the bar of a secondary window has an order of its own. */
+  private stepInWindow(id: string, by: -1 | 1, stage: Stage): { before: string | null } | null {
+    const tabs = this.surfaceIn(stage)?.tabs.map((t) => t.id) ?? [];
+    const at = tabs.indexOf(id);
+    if (at < 0 || at + by < 0 || at + by >= tabs.length) return null;
+    return { before: tabs[by < 0 ? at - 1 : at + 2] ?? null };
+  }
+
+  canStepTab(id: string, by: -1 | 1, stage = this.main): boolean {
+    const project = this.projectOfTab(id);
+    return !!(stage === this.main ? project && stepTabMove(project, id, by) : this.stepInWindow(id, by, stage));
+  }
+
+  async moveInWindow(id: string, beforeTabId: string | null): Promise<void> {
+    await this.command(this.backend.windowTabMove(id, beforeTabId));
+  }
+
+  /** One step left or right in the bar of that window, or up or down in the tree. */
+  async stepTab(id: string, by: -1 | 1, stage = this.main): Promise<void> {
+    if (stage !== this.main) {
+      const step = this.stepInWindow(id, by, stage);
+      if (step) await this.moveInWindow(id, step.before);
+      return;
+    }
     const project = this.projectOfTab(id);
     const move = project && stepTabMove(project, id, by);
     if (move) await this.move(move);
@@ -1542,21 +2730,35 @@ export class AppController {
   }
 
   /** `again` asks even when nothing runs: the group changed after the user was asked. */
-  private async askToCloseGroup(id: string, again: boolean): Promise<void> {
+  private async askToCloseGroup(id: string, again: boolean, window = this.askedIn): Promise<void> {
     const project = this.projectOfGroup(id);
     const group = project?.groups.find((g) => g.id === id);
     if (!project || !group) return;
     const tabs = project.tabs.filter((t) => t.groupId === id).map((t) => t.id);
     const mixed = project.tabs.some((t) => t.groupId === id && t.file);
-    const question = (items: BusyItem[]): Dialog => ({
-      ...{ type: "closeGroup", name: group.name, tabs: tabs.length, items },
-      ...(mixed && { mixed }),
-      ...(again && { changed: true }),
-    });
+    let asked: Shown | undefined;
+    const question = (_: BusyItem[], found?: Found): Dialog => {
+      if (found) asked = this.shownFor(tabs, found);
+      return {
+        ...{ type: "closeGroup", name: group.name, tabs: tabs.length, kinds: asked?.kinds ?? [] },
+        ...(tabs.some((t) => this.isClaudeTab(t)) && { claude: true }),
+        ...(mixed && { mixed }),
+        ...(again && { changed: true }),
+      };
+    };
     const stands: Question["relevant"] = (snapshot) =>
       snapshot.projects.some((p) => p.groups.some((g) => g.id === id));
+    const needs = async (ids: string[]) => !!asked && !!(await this.cameToNeed(ids, asked)).length;
     let changed = false;
-    const close = async () => {
+    const close = async (stop: Stop) => {
+      // As when its members change: nothing in it closes unasked.
+      if (await needs(tabs)) return this.askToCloseGroup(id, true, window);
+      const stopped = await stop();
+      if (!stopped) return;
+      // A stop takes seconds.
+      if (stopped.length && (await needs(tabs.filter((t) => !stopped.includes(t))))) {
+        return this.askToCloseGroup(id, true, window);
+      }
       try {
         this.apply(await this.backend.groupClose(id, tabs));
         this.focusTerminal();
@@ -1564,12 +2766,113 @@ export class AppController {
         if (!String(error).includes(GROUP_CHANGED)) this.notify(String(error));
         else changed = true;
         // Confirmed in the dialog, nothing else is under way to ask from.
-        if (changed && !this.closing.has(id)) await this.askToCloseGroup(id, true);
+        if (changed && !this.closing.has(id)) await this.askToCloseGroup(id, true, window);
       }
     };
-    await this.unlessBusy(id, () => tabs, question, stands, close, undefined, again);
+    const always = again || tabs.length > ASK_ABOVE;
+    const worth = this.withSessionsAtWork(() => tabs);
+    await this.unlessBusy(id, () => tabs, question, stands, close, worth, always, window, again);
     // Closed without a question, and refused: that call is over now.
-    if (changed && !this.current.dialog) await this.askToCloseGroup(id, true);
+    if (changed) await this.askToCloseGroup(id, true, window);
+  }
+
+  /** Every tab of a project, which need not be on screen; the project stays. */
+  async closeProjectTabs(projectId: string): Promise<void> {
+    const project = this.current.snapshot?.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    await this.askToCloseTabs(`all:${projectId}`, project.tabs.map((t) => t.id), project.name);
+  }
+
+  /** In order, what the bar of that window lists: the main one has all the tabs of the project. */
+  tabsInBar(tabId: string, stage = this.main): string[] {
+    if (stage !== this.main) return this.surfaceIn(stage)?.tabs.map((t) => t.id) ?? [];
+    const project = this.projectOfTab(tabId);
+    return project ? barOrder(project) : [];
+  }
+
+  async closeOtherTabs(tabId: string, stage = this.main): Promise<void> {
+    await this.askToCloseTabs(`others:${tabId}`, otherTabs(this.tabsInBar(tabId, stage), tabId));
+  }
+
+  /** Those right of the tab in the bar, below it in the tree. */
+  async closeTabsAfter(tabId: string, stage = this.main): Promise<void> {
+    await this.askToCloseTabs(`after:${tabId}`, tabsAfter(this.tabsInBar(tabId, stage), tabId));
+  }
+
+  /** One question for all of `ids`; only those close, whatever is opened meanwhile. */
+  private async askToCloseTabs(key: string, ids: string[], name?: string): Promise<void> {
+    if (!ids.length) return;
+    const there = () => ids.filter((id) => hasTab(this.current.snapshot!, id));
+    let asked: Shown | undefined;
+    const question = (_: BusyItem[], found?: Found): Dialog => {
+      const tabs = there();
+      if (found) asked = this.shownFor(tabs, found);
+      return {
+        ...{ type: "closeTabs", tabs: tabs.length, kinds: asked?.kinds ?? [] },
+        ...(name !== undefined && { name }),
+        ...(tabs.some((id) => this.isClaudeTab(id)) && { claude: true }),
+      };
+    };
+    const close = async (stop: Stop) => {
+      const left = asked ? await this.cameToNeed(there(), asked) : [];
+      const goes = (id: string) => !left.includes(id);
+      const stopped = await stop(there().filter(goes));
+      if (!stopped) return;
+      // A stop takes seconds. What is left of the stopped sessions is no news.
+      const rest = there().filter((id) => goes(id) && !stopped.includes(id));
+      if (asked && stopped.length) left.push(...(await this.cameToNeed(rest, asked)));
+      const going = there().filter(goes);
+      // Named before the others are gone, which may change the titles.
+      const names = this.labels(left.filter((id) => there().includes(id)));
+      if (going.length) await this.command(this.backend.tabsClose(going));
+      if (names.length) this.notify(`Left open, changed while you were asked: ${names.join(", ")}.`);
+      this.focusTerminal();
+    };
+    const stands: Question["relevant"] = (snapshot) => ids.some((id) => hasTab(snapshot, id));
+    const worth = this.withSessionsAtWork(there);
+    await this.unlessBusy(key, there, question, stands, close, worth, ids.length > ASK_ABOVE);
+  }
+
+  /**
+   * For the closing of several tabs: a session that works or asks is worth the question, whether
+   * or not a process was found in it.
+   */
+  private withSessionsAtWork(tabIds: () => string[]): Worth {
+    return (busy, listed) => {
+      const rows = new Map(this.sessions().map((r) => [r.id, r]));
+      const told = new Set([...busy, ...listed].map((b) => b.tabId));
+      const unfound = tabIds().filter((id) => interrupts(rows.get(id)) && !told.has(id));
+      return [...busy, ...unfound.map((tabId) => ({ tabId, processes: ["claude"] }))];
+    };
+  }
+
+  private shownFor(tabIds: string[], { busy, gone, listed }: Found): Shown {
+    const sessions = new Map(this.sessions().map((r) => [r.id, r]));
+    const unsaved = this.dirtyOf(tabIds);
+    const label = (id: string) => this.label(id);
+    const behind = new Set(listed.map((l) => l.tabId));
+    return { sessions, behind, kinds: kindsOf({ tabIds, sessions, behind, busy, unsaved, gone, label }) };
+  }
+
+  private async cameToNeed(tabIds: string[], asked: Shown): Promise<string[]> {
+    const found = await this.lookInto(tabIds);
+    const gone = await this.workspace.deletedOnly(tabIds);
+    return changedSince(tabIds, asked, this.shownFor(tabIds, { ...found, gone }), Date.now());
+  }
+
+  /**
+   * What runs in those tabs, and their background sessions, which closing does not stop. Where the
+   * first cannot be told, ask rather than kill something.
+   */
+  private async lookInto(
+    tabIds: string[],
+    worthAsking: Worth = (busy) => busy,
+  ): Promise<{ busy: BusyTab[]; listed: BackgroundListed[] }> {
+    const live = tabIds.filter((id) => this.isLive(id));
+    const found = live.length ? await this.guard(this.backend.ptyBusy(live)) : [];
+    const listed = await this.behindOf(tabIds);
+    const unknown = () => live.map((tabId) => ({ tabId, processes: ["unknown process"] }));
+    return { busy: found ? worthAsking(withoutClients(found, listed), listed) : unknown(), listed };
   }
 
   async closeTab(id: string): Promise<void> {
@@ -1578,7 +2881,8 @@ export class AppController {
       () => [id],
       (items) => ({ type: "closeTab", items }),
       (snapshot) => hasTab(snapshot, id),
-      async () => {
+      async (stop) => {
+        if (!(await stop())) return;
         await this.command(this.backend.tabClose(id));
         // The button that was clicked or focused is gone with the tab.
         this.focusTerminal();
@@ -1591,6 +2895,7 @@ export class AppController {
   showSessions(filter: SessionsFilter = "all"): void {
     const { settingsOpen, dialog, sessionsOpen } = this.current;
     if (settingsOpen || dialog || sessionsOpen) return;
+    this.bringToFront();
     this.patch({ sessionsOpen: true, sessionsFilter: filter, sessionsNote: "" });
   }
 
@@ -1615,10 +2920,12 @@ export class AppController {
   hideSessions(): void {
     if (!this.current.sessionsOpen) return;
     this.patch({ sessionsOpen: false });
-    this.focusTerminal();
+    this.focusTerminal(this.main);
   }
 
   toggleSessions(): void {
+    // Open, but behind the window of the keyboard: to it.
+    if (this.current.sessionsOpen && this.keyboard !== this.main) return this.bringToFront();
     if (this.current.sessionsOpen) this.hideSessions();
     else this.showSessions();
   }
@@ -1646,11 +2953,15 @@ export class AppController {
       () => [id],
       (items) => ({ type: "closeTab", items }),
       (snapshot) => hasTab(snapshot, id),
-      async () => void (await this.command(this.backend.tabClose(id))),
-      (busy) => {
+      async (stop) => {
+        if (await stop()) await this.command(this.backend.tabClose(id));
+      },
+      (busy, listed) => {
         const row = this.sessions().find((r) => r.id === id);
         if (!row) return busy;
         if (kindOf(row.indicator) !== "rests") {
+          // In the background it goes on: only what else runs is stopped.
+          if (listed.length) return busy;
           return busy.length ? busy : [{ tabId: id, processes: ["claude"] }];
         }
         return isWaiting(row.indicator) ? busy.filter((b) => runsACommand(b.processes)) : busy;
@@ -1668,8 +2979,14 @@ export class AppController {
     await this.askToCloseSessions(idle.map((r) => r.id), hours);
   }
 
-  private async askToCloseSessions(ids: string[], hours: number | null): Promise<void> {
-    if (!ids.length || this.current.dialog || this.closing.has("sessions")) return;
+  /** `again` waits its turn behind another question instead of being dropped. */
+  private async askToCloseSessions(
+    ids: string[],
+    hours: number | null,
+    window = this.askedIn,
+    again = false,
+  ): Promise<void> {
+    if (!ids.length || (this.current.dialog && !again) || this.closing.has("sessions")) return;
     this.closing.add("sessions");
     try {
       this.patch({ sessionsNote: "" });
@@ -1695,8 +3012,9 @@ export class AppController {
       const listed = this.behindDialog(behind);
       this.ask({
         dialog: { type: "closeSessions", hours, items, ...(listed && { behind: listed }) },
-        confirm: () => this.closeListed(items, hours, listed),
+        confirm: () => this.closeListed(items, hours, window, listed),
         relevant: (snapshot) => items.some((i) => hasTab(snapshot, i.id)),
+        window,
       });
     } finally {
       this.closing.delete("sessions");
@@ -1704,7 +3022,12 @@ export class AppController {
   }
 
   /** The sessions went on while the dialog was open: only what still qualifies is closed. */
-  private async closeListed(items: ListedSession[], hours: number | null, behind?: Behind): Promise<void> {
+  private async closeListed(
+    items: ListedSession[],
+    hours: number | null,
+    window: string,
+    behind?: Behind,
+  ): Promise<void> {
     const rows = new Map(this.sessions().map((r) => [r.id, r]));
     const now = Date.now();
     const close: string[] = [];
@@ -1715,7 +3038,7 @@ export class AppController {
       if (stillQualifies(row, asked, hours, now)) close.push(row.id);
       else left.push(row);
     }
-    if (!(await this.stopChosen(behind, close))) return;
+    if (!(await this.stopChosen(behind, window, close))) return;
     // A stop takes seconds: what began to work or ask meanwhile is asked about again.
     const began: string[] = [];
     if (behind?.stop) {
@@ -1728,7 +3051,7 @@ export class AppController {
       }
     }
     if (close.length) await this.command(this.backend.tabsClose(close));
-    if (began.length) await this.askToCloseSessions(began, null);
+    if (began.length) await this.askToCloseSessions(began, null, window, true);
     if (!left.length) return;
     const names = left.map((r) => `${r.name} in ${r.project} (${r.label})`).join(", ");
     const notStopped = behind?.stop && behind.items.some((i) => !i.tabIds.some((id) => close.includes(id)));
@@ -1746,26 +3069,22 @@ export class AppController {
   private async unlessBusy(
     key: string,
     tabIds: () => string[],
-    dialog: (items: BusyItem[]) => Dialog,
+    dialog: (items: BusyItem[], found?: Found) => Dialog,
     relevant: Question["relevant"],
-    action: () => Promise<void>,
-    /** Of what runs, what is worth a question; it may also add to it. */
-    worthAsking: (busy: BusyTab[]) => BusyTab[] = (busy) => busy,
+    /** Closes, after `stop`. */
+    action: (stop: Stop) => Promise<void>,
+    worthAsking?: Worth,
     /** Ask even when nothing is busy. */
     always = false,
+    window = this.askedIn,
+    /** Asked again, which waits its turn behind another question instead of being dropped. */
+    again = false,
   ): Promise<void> {
-    if (this.current.dialog || this.closing.has(key) || this.saving.has(key)) return;
+    if ((this.current.dialog && !again) || this.closing.has(key) || this.saving.has(key)) return;
     this.closing.add(key);
     try {
-      const live = tabIds().filter((id) => this.isLive(id));
-      let busy: BusyTab[] = [];
-      if (live.length) {
-        const found = await this.guard(this.backend.ptyBusy(live));
-        // If the question cannot be answered, ask the user rather than kill something.
-        busy = found ? worthAsking(found) : live.map((tabId) => ({ tabId, processes: ["unknown process"] }));
-      }
-      const listed = await this.behindOf(tabIds());
-      busy = withoutClients(busy, listed);
+      if (this.focusing.busy) await this.focusing.idle();
+      const { busy, listed } = await this.lookInto(tabIds(), worthAsking);
       // A restored tab counts once its draft has been asked for.
       await Promise.all(tabIds().map((id) => this.reading.get(id)));
       // One tab closed by itself already says that its file is gone.
@@ -1775,14 +3094,20 @@ export class AppController {
       if (!relevant(this.current.snapshot!)) return;
       const unsaved = this.dirtyOf(tabIds());
       const behind = this.behindDialog(listed);
-      const question = () => ({
-        ...(dialog(this.describe(busy)) as DialogOfTabs),
-        ...(gone.length && { gone: this.labels(gone) }),
-        ...(behind && { behind }),
-      });
-      const act = async () => {
-        if (await this.stopChosen(behind)) await action();
+      const question = () => {
+        const made = dialog(this.describe(busy), { busy, gone, listed }) as DialogOfTabs;
+        return {
+          ...made,
+          // A list of kinds has them already.
+          ...(!("kinds" in made) && gone.length && { gone: this.labels(gone) }),
+          ...(behind && { behind }),
+        };
       };
+      const act = () =>
+        action(async (closing) => {
+          if (!(await this.stopChosen(behind, window, closing))) return null;
+          return behind?.stop ? behind.items.flatMap((i) => i.tabIds) : [];
+        });
       if (unsaved.length) {
         const news = async () =>
           this.dirtyOf(tabIds()).length > 0 ||
@@ -1791,14 +3116,15 @@ export class AppController {
           dialog: { ...question(), files: this.labels(unsaved) },
           confirm: () =>
             this.saveThen(key, unsaved, news, act, () =>
-              this.unlessBusy(key, tabIds, dialog, relevant, action, worthAsking, always),
+              this.unlessBusy(key, tabIds, dialog, relevant, action, worthAsking, always, window, true),
             ),
           discard: act,
           relevant,
+          window,
         });
       } else if (busy.length || gone.length || always || (behind && worthAQuestion(behind.items))) {
-        this.ask({ dialog: question(), confirm: act, relevant });
-      } else await action();
+        this.ask({ dialog: question(), confirm: act, relevant, window });
+      } else await act();
     } finally {
       this.closing.delete(key);
     }
@@ -1818,39 +3144,66 @@ export class AppController {
     return project && `${project.name}: ${tabTitles(project, settings!.profiles)[tabId]}`;
   }
 
-  private async onCloseRequested({ busy, behind = [] }: CloseRequested): Promise<void> {
-    this.closeRound++;
-    void this.guard(this.backend.closeAck());
-    await this.askToClose(busy, false, behind);
+  private async onCloseRequested({ round, busy, behind = [] }: CloseRequested): Promise<void> {
+    this.closeRound = round;
+    void this.guard(this.backend.closeAck(round));
+    await this.askToClose(round, busy, false, behind);
   }
 
-  /** `behind`: the background sessions, when whoever asks to close has looked already. */
-  private async askToClose(busy: BusyTab[], lost = false, behindNow?: BackgroundListed[]): Promise<void> {
-    const round = this.closeRound;
+  /**
+   * `round` is that of the request: once a later one has come, nothing here closes or asks, as that
+   * one has a question or a closing of its own. `busy` is the list as it came. `behindNow`: the
+   * background sessions, when whoever asks to close has looked already.
+   */
+  private async askToClose(
+    round: number,
+    busy: BusyTab[],
+    lost = false,
+    behindNow?: BackgroundListed[],
+  ): Promise<void> {
+    const stale = () => round !== this.closeRound;
     if (this.reading.size) await Promise.all(this.reading.values());
     const all = this.allTabs().map((t) => t.id);
     // A text is kept for next time only as far as the state is kept with it.
     let keep: "off" | "failed" | "lost" | undefined;
-    if (this.dirtyOf(all).length) {
+    // The text of a deleted file is lost as well, and only its draft would have kept it.
+    // Without a file the question is there at once.
+    const late = new Set<string>();
+    const gone = this.allTabs().some((t) => t.file) ? await this.workspace.deletedOnly(all, late) : [];
+    let goneLost: string[] = [];
+    if (this.dirtyOf(all).length || gone.length) {
       keep = await this.persisted();
-      if (keep !== "off" && (lost || this.dirtyOf(await this.unwritten()).length)) keep = "lost";
+      const failed = keep === "off" ? [] : await this.unwritten(gone);
+      // Of a file that did not answer nothing is certain: it is named.
+      goneLost = keep ? gone : gone.filter((id) => failed.includes(id) || late.has(id));
+      if (keep !== "off" && (lost || goneLost.some((id) => failed.includes(id)) || this.dirtyOf(failed).length)) {
+        keep = "lost";
+      }
     }
     const listed = behindNow ?? (await this.behindOf(all));
-    busy = withoutClients(busy, listed);
+    if (stale()) return;
+    const running = withoutClients(busy, listed);
     const behind = this.behindDialog(listed);
     const unsaved = this.dirtyOf(all);
-    if (!busy.length && !unsaved.length && !(behind && worthAQuestion(behind.items))) return this.finishClose(busy);
+    const nothing = !running.length && !unsaved.length && !goneLost.length;
+    if (nothing && !(behind && worthAQuestion(behind.items))) return this.finishClose(round, busy);
     // A later request has a dialog of its own, which a cancel would leave without effect.
     const cancel = () => {
-      if (round === this.closeRound) void this.guard(this.backend.closeCancel());
+      if (!stale()) void this.guard(this.backend.closeCancel(round));
     };
     const stopped = async (then: () => Promise<void>) => {
-      if (await this.stopChosen(behind)) await then();
-      else cancel();
+      if (stale()) return;
+      if (!(await this.stopChosen(behind, MAIN))) cancel();
+      else if (!stale()) await then();
     };
     // Once told that the text is lost, nothing may keep the window open.
-    const close = () => stopped(() => this.finishClose(busy, keep === "off" || keep === "lost"));
-    const dialog: Dialog = { type: "closeApp", items: this.describe(busy), ...(behind && { behind }) };
+    const close = () => stopped(() => this.finishClose(round, busy, goneLost, keep === "off" || keep === "lost"));
+    const dialog: Dialog = {
+      type: "closeApp",
+      items: this.describe(running),
+      ...(behind && { behind }),
+      ...(goneLost.length && { gone: this.labels(goneLost), ...(keep && { keep }) }),
+    };
     this.ask({
       dialog: unsaved.length
         ? { ...dialog, files: this.labels(unsaved), ...(keep && { keep }) }
@@ -1858,8 +3211,8 @@ export class AppController {
       confirm: unsaved.length
         ? () => {
             const news = () => this.dirtyOf(all).length > 0;
-            const then = () => stopped(() => this.finishClose(busy));
-            return this.saveThen("app", unsaved, news, then, () => this.askToClose(busy), cancel);
+            const then = () => stopped(() => this.finishClose(round, busy, goneLost));
+            return this.saveThen("app", unsaved, news, then, () => this.askToClose(round, busy), cancel);
           }
         : close,
       ...(unsaved.length && {
@@ -1867,14 +3220,17 @@ export class AppController {
           if (!keep) {
             await this.saveViews();
             // Offered as kept, and it cannot be: asked again, with that said.
-            if (await this.persisted()) return this.askToClose(busy);
+            if (await this.persisted()) return this.askToClose(round, busy);
           }
           await close();
         },
       }),
       cancel,
       relevant: () => true,
+      window: MAIN,
     });
+    // It may be minimised, or under the others.
+    void this.backend.windowFocus(null).catch(() => {});
   }
 
   /** Why the state cannot be counted on to be there at the next start; undefined when it is written. */
@@ -1888,28 +3244,59 @@ export class AppController {
     }
   }
 
-  /** The tabs whose draft cannot be written, or is not within a while. */
-  private async unwritten(): Promise<string[]> {
+  /** The tabs whose draft cannot be written, or is not within a while; `gone` then counts too. */
+  private async unwritten(gone: string[]): Promise<string[]> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<string[]>((done) => {
-      timer = setTimeout(() => done(this.workspace.dirtyFiles().map((f) => f.tabId)), DRAFT_WAIT_MS);
+      const late = () => done([...this.workspace.dirtyFiles().map((f) => f.tabId), ...gone]);
+      timer = setTimeout(late, DRAFT_WAIT_MS);
     });
     const failed = await Promise.race([this.workspace.flush(), late]);
     clearTimeout(timer);
     return failed;
   }
 
-  /** Closes once every unsaved text is in its draft, or the user has been told it is lost. */
-  private async finishClose(busy: BusyTab[], lose = false): Promise<void> {
+  /**
+   * Closes once every unsaved text is in its draft, or the user has been told it is lost. `told`:
+   * the deleted files the question has named as such.
+   */
+  private async finishClose(round: number, busy: BusyTab[], told: string[] = [], lose = false): Promise<void> {
     await this.saveViews();
-    if (!lose && this.dirtyOf(await this.unwritten()).length) return this.askToClose(busy, true);
-    await this.guard(this.backend.closeConfirm());
+    let lost = false;
+    let silent = false;
+    if (!lose) {
+      const late = new Set<string>();
+      const gone = await this.workspace.deletedOnly(this.allTabs().map((t) => t.id), late);
+      silent = [...late].some((id) => !told.includes(id));
+      const failed = await this.unwritten(gone);
+      // One deleted while the question was open has not been named.
+      const untold = gone.filter((id) => !told.includes(id) && (this.savingOff || failed.includes(id)));
+      lost = this.dirtyOf(failed).length > 0 || untold.length > 0;
+    }
+    if (round !== this.closeRound) return;
+    if (lost || silent) return this.askToClose(round, busy, lost);
+    await this.guard(this.backend.closeConfirm(round));
   }
 
   // Dialogs
 
+  /**
+   * The window with the focus, where the user asks for something; a question that comes by itself
+   * goes to the main one when none has it. Noted before anything is waited for.
+   */
+  private get askedIn(): string {
+    const { window } = this.keyboard;
+    return this.current.focused[window] ? window : MAIN;
+  }
+
+  /** The main one, when that window has gone meanwhile. */
+  private windowFor(window: string): string {
+    return this.stages.some((s) => s.window === window) ? window : MAIN;
+  }
+
   /** Questions wait their turn, except that closing the application goes first. */
   private ask(question: Question): void {
+    question.window = this.windowFor(question.window ?? this.askedIn);
     if (question.dialog.type === "closeApp") {
       const others = this.questions.filter((q) => q.dialog.type !== "closeApp");
       this.questions = [question, ...others];
@@ -1918,8 +3305,8 @@ export class AppController {
   }
 
   private showQuestion(): void {
-    const dialog = this.questions[0]?.dialog ?? null;
-    if (dialog !== this.current.dialog) this.patch({ dialog, ...(dialog && { quickOpen: null }) });
+    const { dialog = null, window: dialogIn = MAIN } = this.questions[0] ?? {};
+    if (dialog !== this.current.dialog) this.patch({ dialog, dialogIn, ...(dialog && { quickOpen: null }) });
   }
 
   private dropStaleQuestions(snapshot: Snapshot): void {
@@ -1959,33 +3346,58 @@ export class AppController {
   }
 
   cancelDialog(): void {
-    this.answer()?.cancel?.();
+    const question = this.answer();
+    question?.cancel?.();
+    // The one it went ahead of may wait in a window under the main one.
+    if (question?.dialog.type === "closeApp" && this.current.dialog) this.bringToFront(this.current.dialogIn);
   }
 
   /** Deferred, so that the page has finished removing whatever had the focus. */
-  focusTerminal(): void {
+  focusTerminal(stage = this.keyboard): void {
     setTimeout(() => {
-      const page = typeof document === "undefined" ? null : document;
-      // An open menu keeps the keyboard until it is closed.
-      if (page?.querySelector("[role='menu']")) return;
-      const { dialog, settingsOpen, sessionsOpen, snapshot, quickOpen } = this.current;
-      const active = page?.activeElement;
-      // A field of the editor is left behind when a terminal comes up.
-      const file = !!activeTab(activeProject(snapshot))?.file;
-      const typing = !!active?.matches("input, select") && (file || !active.closest(".editing"));
-      if (!typing && !dialog && !settingsOpen && !sessionsOpen && !quickOpen) this.focusContent();
+      if (this.contentMayFocus(stage)) this.focusContent(stage);
     });
   }
 
+  /** Whether nothing that keeps the keyboard is in the way of the terminal or the editor. */
+  private contentMayFocus(stage: Stage): boolean {
+    const { page } = stage;
+    // An open menu keeps the keyboard until it is closed.
+    if (page?.querySelector("[role='menu']")) return false;
+    const { dialog, settingsOpen, sessionsOpen, quickOpen } = this.current;
+    const active = page?.activeElement;
+    const surface = this.surfaceIn(stage);
+    const tab = activeTab(surface);
+    // A field of an editor is left behind when a terminal or another pane comes up.
+    const editor = active?.closest<HTMLElement>(".editing");
+    const left = editor && (!tab?.file || (surface?.panes && editor.dataset.tab !== tab.id));
+    const typing = !!active?.matches("input, select") && !left;
+    const covered = stage === this.main && (settingsOpen || sessionsOpen);
+    return !this.carried && !typing && !dialog && !covered && quickOpen?.window !== stage.window;
+  }
+
   /** The editor of a file tab, otherwise the terminal. */
-  focusContent(): void {
-    if (activeTab(activeProject(this.current.snapshot))?.file) this.editorFocus?.();
-    else this.terminals?.focusVisible();
+  focusContent(stage = this.keyboard): void {
+    if (this.activeIn(stage)?.file) stage.editorFocus?.();
+    else this.terminals?.focusVisible(stage.window);
+  }
+
+  /** What is out of sight loses the keyboard by itself; in another pane it would go on getting it. */
+  private leavePanesBut(stage: Stage, tabId: string | undefined): void {
+    const { page } = stage;
+    const focused = page?.activeElement as HTMLElement | null | undefined;
+    const pane = focused?.closest<HTMLElement>("[data-tab]");
+    if (!pane || pane.dataset.tab === tabId) return;
+    // Given in this task where it can be, so that no key is typed into nothing.
+    if (this.contentMayFocus(stage)) this.focusContent(stage);
+    // What cannot take it yet gets it later, from `focusTerminal`.
+    if (page!.activeElement === focused) focused!.blur();
   }
 
   // Settings and Claude sessions
 
   openSettings(at: AppState["settingsAt"] = null): void {
+    this.bringToFront();
     this.patch({ settingsOpen: true, settingsAt: at, quickOpen: null });
   }
 
@@ -2121,13 +3533,23 @@ export class AppController {
     // A second click before the answer would ask for a second tab.
     if (this.openingSession) return;
     this.openingSession = true;
+    const split = !!asked(this.current.snapshot, projectSurface(projectId));
     this.hideSessions();
+    const send = () => this.backend.sessionOpen(projectId, profileId, sessionId);
+    let moved = false;
     try {
-      await this.command(this.backend.sessionOpen(projectId, profileId, sessionId));
+      if (split) {
+        const snapshot = await this.inTurn(send);
+        if (snapshot) this.apply(snapshot);
+        moved = !!snapshot && this.movedFrom(snapshot);
+      } else {
+        if (this.focusing.busy) await this.focusing.idle();
+        await this.command(send());
+      }
     } finally {
       this.openingSession = false;
     }
-    this.focusTerminal();
+    if (!moved) this.focusTerminal();
   }
 
   // Past sessions
@@ -2171,8 +3593,14 @@ export class AppController {
     this.past.focusRow(Math.min(row, get(this.past.state).sessions.length - 1));
   }
 
+  /** Of the window with the keyboard: only that one may use it. */
+  private get clipboard(): Clipboard {
+    const own = this.keyboard === this.main ? null : this.keyboard.page?.defaultView;
+    return (own ?? globalThis).navigator.clipboard;
+  }
+
   copyText(text: string): void {
-    void navigator.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`));
+    void this.clipboard.writeText(text).catch((e) => this.notify(`Could not copy: ${e}`));
   }
 
   async revealSession(id: string): Promise<void> {
@@ -2188,11 +3616,12 @@ export class AppController {
   }
 
   private async pasteClipboard(tabId: string): Promise<void> {
-    const found = await this.guard(readClipboard(navigator.clipboard));
-    if (found) this.onPaste(tabId, found.text, found.hasImage);
+    const window = this.askedIn;
+    const found = await this.guard(readClipboard(this.clipboard));
+    if (found) this.onPaste(tabId, found.text, found.hasImage, window);
   }
 
-  private onPaste(tabId: string, raw: string, hasImage: boolean): void {
+  private onPaste(tabId: string, raw: string, hasImage: boolean, window = this.askedIn): void {
     const session = this.terminals?.get(tabId);
     const { snapshot, settings, dialog } = this.current;
     const tab = snapshot?.projects.flatMap((p) => p.tabs).find((t) => t.id === tabId);
@@ -2211,6 +3640,7 @@ export class AppController {
           if (session.generation === generation) session.paste(text);
         },
         relevant: (next) => hasTab(next, tabId),
+        window,
       });
     }
   }
@@ -2238,24 +3668,37 @@ export class AppController {
 
   // Shortcuts that change what is shown
 
-  async run(shortcut: Shortcut): Promise<void> {
-    const { snapshot, sessionsOpen } = this.current;
-    const project = activeProject(snapshot);
+  /** On the surface of the window where the keys were pressed. */
+  async run(shortcut: Shortcut, stage = this.keyboard): Promise<void> {
+    const { snapshot } = this.current;
+    const project = this.projectIn(stage);
+    const surface = this.surfaceIn(stage);
     // Behind the Sessions view there is no tab the user means to close.
-    const tab = shortcut.type === "closeTab" && sessionsOpen ? undefined : activeTab(project);
+    const covered = this.current.sessionsOpen && stage === this.main;
+    const tab = shortcut.type === "closeTab" && covered ? undefined : activeTab(surface);
     if (shortcut.type === "zoom") this.zoom(shortcut.zoom);
-    else if (shortcut.type === "newTab") await this.newTab();
+    else if (shortcut.type === "newTab") await this.newTabIn(stage);
     else if (shortcut.type === "closeTab" && tab) await this.closeTab(tab.id);
-    else if (shortcut.type === "stepTab" && project && tab) {
+    else if (shortcut.type === "stepTab" && project && surface && tab) {
       // Through what the bar shows: the hidden tabs of a collapsed group are passed over.
-      const shown = visibleTabs(project, tab.id);
+      const here = stage === this.main ? visibleTabs(project, tab.id) : surface.tabs;
+      const shown = here.filter((t) => surface.tabs.some((own) => own.id === t.id));
       const count = shown.length;
-      const next = shown[(shown.indexOf(tab) + shortcut.by + count) % count];
+      const next = shown[(shown.findIndex((t) => t.id === tab.id) + shortcut.by + count) % count];
       await this.activateTab(next.id);
     } else if (shortcut.type === "project") {
       const target = snapshot?.projects[shortcut.index];
       if (target) await this.activateProject(target.id);
-    }
+    } else if (shortcut.type === "splitPane" && tab) await this.splitFrom(tab.id, shortcut.side);
+    else if (shortcut.type === "focusPane") {
+      const next = this.nextPane(shortcut.side, stage);
+      if (next) await this.activateTab(next);
+    } else if (shortcut.type === "movePane" && tab) {
+      const next = this.nextPane(shortcut.side, stage);
+      if (next) await this.placeTab(next, tab.id);
+    } else if (shortcut.type === "maximisePane") this.toggleMaximised(tab?.id);
+    else if (shortcut.type === "closePane" && tab) await this.closePane(tab.id);
+    else if (shortcut.type === "evenPanes") await this.evenPanes(stage);
   }
 
   resizeSidebar(width: number): void {

@@ -70,6 +70,8 @@ const LARGE_DRAFT = 1024 * 1024;
 const LARGE_SLOWER = 5;
 /** A failed draft write is tried again after twice as long each time, up to this many debounces. */
 const BACKOFF_MOST = 16;
+/** How long closing waits for the disk to say whether a file is gone. */
+const LOOK_WAIT_MS = 1500;
 
 export interface WorkspaceOptions {
   debounce?: number;
@@ -354,6 +356,12 @@ export function createWorkspace(backend: FilesBackend, options: WorkspaceOptions
 
     activate,
 
+    /** A tab that comes on screen without being the active one. */
+    show(tabId: string) {
+      const entry = entries.get(tabId);
+      if (entry) show(entry);
+    },
+
     /** For whoever shows a tab: reads its file when that has not happened. */
     load(tabId: string) {
       const entry = entries.get(tabId);
@@ -405,18 +413,32 @@ export function createWorkspace(backend: FilesBackend, options: WorkspaceOptions
     dirtyFiles: () =>
       [...entries.values()].filter((e) => e.doc.dirty).map((e) => ({ tabId: e.id, path: e.doc.path })),
 
-    /** Of these tabs, those of a deleted file whose text is nowhere else and was not edited. */
-    async deletedOnly(tabIds: string[]): Promise<string[]> {
+    /**
+     * Of these tabs, those of a deleted file whose text is nowhere else and was not edited. With
+     * `unanswered`, a look is waited for only a while: what has not answered counts too, and is
+     * noted there.
+     */
+    async deletedOnly(tabIds: string[], unanswered?: Set<string>): Promise<string[]> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeUp = unanswered && new Promise<false>((done) => (timer = setTimeout(() => done(false), LOOK_WAIT_MS)));
       const found = await Promise.all(
         tabIds.map(async (id) => {
           const entry = entries.get(id);
           if (!entry) return [];
-          await entry.reading;
-          // Only the disk says whether the file of a tab not shown yet is still gone.
-          if (entry.doc.status === "loading" && entry.doc.keeps) await load(entry);
-          return entry.doc.deleted && !entry.doc.dirty ? [id] : [];
+          const look = async () => {
+            await entry.reading;
+            // Only the disk says whether the file of a tab not shown yet is still gone.
+            if (entry.doc.status === "loading" && entry.doc.keeps) await load(entry);
+            return true;
+          };
+          const answered = await (timeUp ? Promise.race([look(), timeUp]) : look());
+          if (entry.doc.dirty) return [];
+          if (answered) return entry.doc.deleted ? [id] : [];
+          unanswered!.add(id);
+          return [id];
         }),
       );
+      clearTimeout(timer);
       return found.flat();
     },
 

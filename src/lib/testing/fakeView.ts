@@ -1,10 +1,13 @@
 // A terminal without a screen, for tests of everything above xterm.
 import type { Settings } from "../contract";
+import type { Box } from "../panes/geometry";
 import type { Size, TerminalView, ViewEvents } from "../terminal/view";
 
 export class FakeView implements TerminalView {
   cols: number;
   rows: number;
+  /** The box it was placed in; without one, `fitsTo` is what a fit gives. */
+  placed: Box | null = null;
   /** Size the container would give this terminal at the next fit. */
   fitsTo = { cols: 120, rows: 40 };
   written: string[] = [];
@@ -21,6 +24,8 @@ export class FakeView implements TerminalView {
   scrollback = 5000;
   configured: Settings[] = [];
   loseContext: (() => void) | null = null;
+  /** The context is gone, and nobody was told yet. */
+  contextLost = false;
 
   constructor(
     readonly events: ViewEvents,
@@ -51,9 +56,21 @@ export class FakeView implements TerminalView {
   hide(): void {
     this.visible = false;
   }
+  place(box: Box | null): void {
+    this.placed = box;
+  }
+  /** The hosts it was moved to. */
+  hosts: HTMLElement[] = [];
+  moveTo(host: HTMLElement): void {
+    this.hosts.push(host);
+  }
+  /** A placed terminal has cells of 10 by 20. */
   fit(): void {
     this.fits += 1;
-    const { cols, rows } = this.fitsTo;
+    const box = this.placed;
+    const { cols, rows } = box
+      ? { cols: Math.floor(box.width / 10), rows: Math.floor(box.height / 20) }
+      : this.fitsTo;
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols;
     this.rows = rows;
@@ -101,12 +118,13 @@ export class FakeView implements TerminalView {
   }
   attachWebgl(onLoss: () => void) {
     this.webgl = true;
+    this.contextLost = false;
     this.webglAttached += 1;
     this.loseContext = () => {
       this.webgl = false;
       onLoss();
     };
-    return { dispose: () => (this.webgl = false) };
+    return { dispose: () => (this.webgl = false), lost: () => this.contextLost };
   }
   dispose(): void {
     this.disposed = true;

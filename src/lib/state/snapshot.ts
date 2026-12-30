@@ -10,8 +10,10 @@ export function activeProject(snapshot: Snapshot | null): Project | undefined {
   return snapshot?.projects.find((p) => p.id === snapshot.activeProjectId);
 }
 
-export function activeTab(project: Project | undefined): Tab | undefined {
-  return project?.tabs.find((t) => t.id === project.activeTabId) ?? project?.tabs[0];
+/** None when all the tabs are in other windows; an unknown id counts as the first tab. */
+export function activeTab(shown: Pick<Project, "tabs" | "activeTabId"> | undefined): Tab | undefined {
+  if (shown?.activeTabId === null) return undefined;
+  return shown?.tabs.find((t) => t.id === shown.activeTabId) ?? shown?.tabs[0];
 }
 
 /** An unknown profile behaves as Shell; the stored id is left alone. */
@@ -37,6 +39,12 @@ export function sharedSessions(snapshot: Snapshot | null, profiles: Profile[]): 
 export function twinText(snapshot: Snapshot, profiles: Profile[], holder: string | undefined): string | null {
   const owner = snapshot.projects.find((p) => p.tabs.some((t) => t.id === holder));
   return owner ? `Same Claude session as ${owner.name}, tab "${tabTitles(owner, profiles)[holder!]}"` : null;
+}
+
+/** The titles of tabs that may be of several projects; each project numbers its own. */
+export function titlesOf(snapshot: Snapshot | null, tabs: Tab[], profiles: Profile[]): Record<string, string> {
+  const owners = snapshot?.projects.filter((p) => p.tabs.some((t) => tabs.some((of) => of.id === t.id))) ?? [];
+  return Object.assign({}, ...owners.map((p) => tabTitles(p, profiles)));
 }
 
 export function tabTitles(project: Project, profiles: Profile[]): Record<string, string> {

@@ -39,20 +39,53 @@ class Cdp {
   }
 }
 
-async function connect(port) {
+const isMain = (target) => target.url.includes("tauri.localhost");
+
+async function connect(port, wanted = isMain) {
   const target = await until("the debugging port", async () => {
     const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    return list.find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
+    return list.find((t) => t.type === "page" && wanted(t));
   });
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const cdp = await opened(target.webSocketDebuggerUrl);
+  await cdp.send("Runtime.enable");
+  await cdp.send("Log.enable");
+  return cdp;
+}
+
+/**
+ * A secondary window, by its id in the state: it takes the place of the application in whatever
+ * looks at a page or sends input to it.
+ */
+export async function windowOf(one, id) {
+  const page = await connect(one.port, (t) => t.url === `about:blank#${id}`);
+  const there = { ...one, page, id };
+  await until("the window to be drawn", () => evaluate(there, "!!document.querySelector('[data-pane-area]')"));
+  await evaluate(there, "void Object.assign(window, { __dogear: opener.__dogear, __ui: opener.__ui })");
+  return there;
+}
+
+/** After its page was lost: to the new one. */
+export async function reconnect(one) {
+  one.page = await connect(one.port);
+  await ready(one);
+}
+
+/** The process that draws the pages of the application, asked of its own browser. */
+export async function rendererOf(one) {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${one.port}/json/version`)).json();
+  const browser = await opened(webSocketDebuggerUrl);
+  const { processInfo } = await browser.send("SystemInfo.getProcessInfo");
+  browser.socket.close();
+  return processInfo.filter((p) => p.type === "renderer").map((p) => p.id);
+}
+
+async function opened(url) {
+  const socket = new WebSocket(url);
   await new Promise((done, fail) => {
     socket.addEventListener("open", done);
     socket.addEventListener("error", () => fail(new Error("cannot connect to the page")));
   });
-  const cdp = new Cdp(socket);
-  await cdp.send("Runtime.enable");
-  await cdp.send("Log.enable");
-  return cdp;
+  return new Cdp(socket);
 }
 
 /** Starts the e2e build and waits for its first state. */
@@ -121,12 +154,15 @@ export const running = (app, ids) =>
 export const windowFocus = (app, focused) =>
   evaluate(app, `void window.dispatchEvent(new Event("${focused ? "focus" : "blur"}"))`);
 
-/** The text of the terminal on screen, scrollback included. */
+/** The terminal with the focus. With panes, several are on screen. */
+const focused = `document.querySelector('.host > div.terminal[data-tab="' + window.__dogear.terminals?.visibleId + '"]')`;
+
+/** The text of the focused terminal, scrollback included. */
 export const screen = (app) =>
   evaluate(
     app,
     `(() => {
-      const element = [...document.querySelectorAll(".host > div.terminal")].find((e) => e.style.display !== "none");
+      const element = ${focused};
       if (!element) return "";
       const buffer = element.__terminal.buffer.active;
       return Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i).translateToString(true)).join("\\n");
@@ -164,11 +200,9 @@ export const paste = (app, text) =>
     })()`,
   );
 
-const visible = `[...document.querySelectorAll(".host > div.terminal")].find((e) => e.style.display !== "none")`;
-
-/** Evaluates `body` with `element` and `terminal` of the terminal on screen. */
+/** Evaluates `body` with `element` and `terminal` of the focused terminal. */
 export const onTerminal = (app, body) =>
-  evaluate(app, `(() => { const element = ${visible}; const terminal = element.__terminal; ${body} })()`);
+  evaluate(app, `(() => { const element = ${focused}; const terminal = element.__terminal; ${body} })()`);
 
 /** The buffer of the terminal on screen as the lines that were written: wrapped rows are joined. */
 export const logicalLines = (app) =>

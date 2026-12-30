@@ -10,7 +10,7 @@ import { FakeView } from "../lib/testing/fakeView";
 import Dialogs from "./Dialogs.svelte";
 import Sidebar from "./Sidebar.svelte";
 import TabBar from "./TabBar.svelte";
-import TerminalArea from "./TerminalArea.svelte";
+import MainArea from "./MainArea.svelte";
 import { FakeFiles } from "../lib/testing/fakeFiles";
 
 const flush = async () => {
@@ -63,7 +63,7 @@ async function shown() {
   await app.boot();
   onKey = (event) => handleKey(event, app, () => {});
   window.addEventListener("keydown", onKey, true);
-  for (const Component of [Sidebar, TerminalArea, Dialogs]) {
+  for (const Component of [Sidebar, MainArea, Dialogs]) {
     mounted.push(mount(Component as typeof Sidebar, { target: document.body, props: { app } }));
   }
   await flush();
@@ -293,7 +293,7 @@ describe("the list", () => {
     const backend = new FakeBackend([makeProject("web", [makeTab("sh")])]);
     const app = new AppController(backend, (_, events, size) => new FakeView(events, size), new FakeFiles());
     await app.boot();
-    mounted.push(mount(TerminalArea, { target: document.body, props: { app } }));
+    mounted.push(mount(MainArea, { target: document.body, props: { app } }));
     app.showSessions();
     await flush();
     expect(view()!.textContent).toContain("No Claude sessions");

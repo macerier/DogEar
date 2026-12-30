@@ -2,8 +2,11 @@
 // worked out in `lib/state/drop`; here the rows are measured and the place is shown.
 import type { Attachment } from "svelte/attachments";
 import type { Project } from "../lib/contract";
+import { dragPlace, type Place } from "../lib/panes/dragPlace";
+import type { Dragged } from "../lib/panes/zones";
 import { dropAt, type Drop, type DropRow, type Mark, type RowRef } from "../lib/state/drop";
 import type { Move } from "../lib/state/groups";
+import { paneAreaBox, windowSize, type PaneTarget } from "./paneDrag";
 import { cancelDrags, draggable } from "./reorderable";
 
 export interface RowDrag {
@@ -12,10 +15,12 @@ export interface RowDrag {
   projects(): Project[];
   move(move: Move): void;
   /**
-   * A tab dragged out of the container: true when it left as a file, which ends this drag; false
-   * when it may not; null for what only moves inside.
+   * A tab that leaves as a file: true when it did, which ends this drag; false when it may not;
+   * null for a tab that is no file.
    */
   outward?(tabId: string): boolean | null;
+  /** A tab may also be dropped on the panes; it then leaves as a file only out of the window. */
+  panes?: PaneTarget;
 }
 
 /** Where the line of the tree begins, by how deep the item will lie. As indented in `Tree`. */
@@ -60,22 +65,38 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
       const source = refOf(item);
       const moving = carried(elements(), item, options.projects());
       for (const element of moving) element.classList.add("dragging");
-      const line = document.body.appendChild(document.createElement("div"));
+      const page = container.ownerDocument;
+      const line = page.body.appendChild(page.createElement("div"));
       line.className = `drop-line ${options.axis}`;
       line.hidden = true;
       let into: HTMLElement | null = null;
 
-      function outside(x: number, y: number): boolean {
-        const bounds = container.getBoundingClientRect();
-        const slack = SLACK[options.axis];
-        return (
-          x < bounds.left - slack || x > bounds.right + slack ||
-          y < bounds.top - slack || y > bounds.bottom + slack
-        );
+      const tab: Dragged | null = source.kind === "tab" ? { kind: "tab", tab: source.id } : null;
+      let mayLeave = !!tab && !!options.outward;
+      /** A file that may not leave as one goes nowhere out of the window, but with Shift. */
+      let refused = false;
+      const across = tab ? options.panes?.across?.(tab) : undefined;
+
+      function place(x: number, y: number, ctrl: boolean, shift: boolean): Place {
+        const panes = tab && options.panes ? paneAreaBox(page) : undefined;
+        const size = panes && options.panes!.paneSizeAt({ x: x - panes.left, y: y - panes.top });
+        const ground = {
+          list: { box: container.getBoundingClientRect(), slack: SLACK[options.axis] },
+          panes,
+          pane: size ? size[vertical ? "width" : "height"] : undefined,
+          window: windowSize(page),
+        };
+        const at = dragPlace({ x, y }, ground, !tab ? "rows" : mayLeave ? "file" : "tab", ctrl, shift);
+        return at === "outside" && refused && !shift ? "nowhere" : at;
+      }
+
+      /** The point of the area at (x, y), when the panes are what is under it. */
+      function onPanes(x: number, y: number, at: Place) {
+        const box = at === "panes" ? paneAreaBox(page) : null;
+        return box && { x: x - box.left, y: y - box.top };
       }
 
       function find(x: number, y: number): Drop | null {
-        if (outside(x, y)) return null;
         const rows = elements().map((element): DropRow => {
           const r = element.getBoundingClientRect();
           const indent = element.querySelector("[data-indent]")?.getBoundingClientRect().left;
@@ -123,29 +144,38 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
         }
       }
 
-      let stays = source.kind !== "tab";
-      /** Whether the pointer at (x, y) took the tab out, as a file: only where no drop is left. */
-      function left(x: number, y: number): boolean {
-        if (stays || !options.outward || !outside(x, y)) return false;
-        const gone = options.outward(source.id);
-        // Once refused, it is said once.
-        stays = gone !== true;
-        return !!gone;
-      }
-
       return {
-        over(x, y) {
-          if (left(x, y)) return cancelDrags();
-          show(find(x, y)?.mark);
+        over(x, y, ctrl, shift) {
+          let at = place(x, y, ctrl, shift);
+          if (at === "file") {
+            const gone = options.outward!(source.id);
+            if (gone) {
+              options.panes?.fileLeft?.(page, { x, y });
+              return cancelDrags();
+            }
+            // Once refused, it is said once.
+            mayLeave = false;
+            refused = gone === false;
+            at = place(x, y, ctrl, shift);
+          }
+          show(at === "list" ? find(x, y)?.mark : undefined);
+          if (tab) options.panes?.hoverPane(onPanes(x, y, at), tab);
+          across?.over(at === "outside" ? { x, y } : null);
         },
-        drop(x, y) {
-          const found = find(x, y);
+        drop(x, y, shift) {
+          const at = place(x, y, false, shift);
+          if (at === "outside") across?.drop({ x, y });
+          const found = at === "list" ? find(x, y) : null;
           if (found) options.move(found.move);
+          const point = onPanes(x, y, at);
+          if (point) options.panes!.dropOnPane(point, tab!);
         },
         end() {
           for (const element of moving) element.classList.remove("dragging");
           show(undefined);
           line.remove();
+          across?.end();
+          options.panes?.hoverPane(null);
         },
       };
     };

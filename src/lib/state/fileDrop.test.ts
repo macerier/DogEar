@@ -104,9 +104,9 @@ describe("the targets of a drop", () => {
 });
 
 describe("paths in a terminal", () => {
-  it("quotes only a path with a space, and joins with one space", () => {
+  it("quotes a path where needed, and joins with one space", () => {
     expect(terminalPaths(["C:\\a\\b.png"], plain)).toBe("C:\\a\\b.png");
-    expect(terminalPaths(["C:\\a b\\c.png", "D:\\it's&(1).txt"], plain)).toBe(`"C:\\a b\\c.png" D:\\it's&(1).txt`);
+    expect(terminalPaths(["C:\\a b\\c.png", "D:\\it's&(1).txt"], plain)).toBe(`"C:\\a b\\c.png" "D:\\it's&(1).txt"`);
   });
 
   it("translates for WSL as Windows Terminal does", () => {

@@ -129,7 +129,7 @@ describe("closing a group", () => {
     const { app, state } = await setup(backend);
     await app.closeGroup("g");
     expect(state().dialog).toMatchObject({ type: "closeGroup", name: "Task", tabs: 2 });
-    expect((state().dialog as { items: unknown[] }).items).toHaveLength(2);
+    expect(state().dialog).toMatchObject({ kinds: [{ kind: "processes", rows: [{ id: "b" }, { id: "c" }] }] });
     expect(names(backend)).not.toContain("groupClose");
     await app.confirmDialog();
     expect(state().snapshot!.projects[0].tabs.map((t) => t.id)).toEqual(["a", "d"]);

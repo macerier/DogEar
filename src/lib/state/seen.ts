@@ -51,3 +51,33 @@ export class Look {
     return this.dwelt || (since !== null && since >= this.since);
   }
 }
+
+/** Every tab in a pane, each looked at since it came on screen; the focus plays no part. */
+export class Looks {
+  private looks = new Map<string, Look>();
+
+  constructor(private dwell: () => void) {}
+
+  /** All the tabs in front of the user now; none while the window is away or covered. */
+  at(tabIds: readonly string[]): void {
+    for (const [tabId, look] of this.looks) {
+      if (tabIds.includes(tabId)) continue;
+      look.at(null);
+      this.looks.delete(tabId);
+    }
+    for (const tabId of tabIds) {
+      if (this.looks.has(tabId)) continue;
+      const look = new Look(this.dwell);
+      look.at(tabId);
+      this.looks.set(tabId, look);
+    }
+  }
+
+  unread(tabId: string): void {
+    this.looks.get(tabId)?.unread(tabId);
+  }
+
+  sees(tabId: string, since: number | null): boolean {
+    return this.looks.get(tabId)?.sees(since) ?? false;
+  }
+}

@@ -30,7 +30,7 @@ async function setup() {
     },
     files,
   );
-  app.editorFocus = () => {};
+  app.main.editorFocus = () => {};
   await app.boot();
   await settle();
   const state = () => get(app.state);
@@ -94,7 +94,7 @@ describe("paths in a terminal", () => {
     expect(files.calls.at(-1)).toEqual(["pathsResolve", root, ["src/two.ts", "nothing.ts"]]);
     const open = vi.spyOn(app, "openFile");
     env.openPath({ path: two, kind: "file", line: 3, column: null });
-    expect(open).toHaveBeenCalledWith(two, { line: 3, column: undefined });
+    expect(open).toHaveBeenCalledWith(two, { line: 3, column: undefined }, undefined, app.main);
     await settle();
     expect(called("tabActivate").at(-1)).toEqual(["tabActivate", B]);
     expect(state().filesOpen).toBe(true);

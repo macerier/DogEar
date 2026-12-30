@@ -14,7 +14,7 @@ use dogear_claude::version::Asked;
 use dogear_core::model::{
     ColorScheme, GroupPatch, Panels, ProfileKind, Seen, Settings, Tab, SHELL_PROFILE_ID,
 };
-use dogear_core::{builtin_schemes, Notice, RegistryError, Snapshot};
+use dogear_core::{builtin_schemes, AreaId, Notice, OpenAt, RegistryError, Side, Snapshot};
 use dogear_pty::args::Dialect;
 use dogear_pty::{shell, PtyError, StartRequest, TabBusy};
 use serde::Serialize;
@@ -31,7 +31,7 @@ use crate::claude_commands::Causes;
 use crate::sessions::{self, Composing};
 use crate::state::{self, lock, Shared};
 use crate::tracker::{Start, TabStatus};
-use crate::{close, links, window};
+use crate::{close, drop_in, links, window, work_windows};
 
 /// Longest a terminal start waits for the folder to answer.
 pub const FOLDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -94,9 +94,10 @@ fn changed(
 }
 
 #[tauri::command]
-pub async fn app_bootstrap(app: Store<'_>) -> Answer<Bootstrap> {
+pub async fn app_bootstrap(handle: AppHandle, app: Store<'_>) -> Answer<Bootstrap> {
     let app = app.inner().clone();
     blocking(move || {
+        work_windows::destroy_all(&handle);
         app.reset_page();
         let snapshot = app.snapshot();
         for project in &snapshot.projects {
@@ -116,7 +117,14 @@ pub async fn app_bootstrap(app: Store<'_>) -> Answer<Bootstrap> {
 
 #[tauri::command]
 pub async fn app_ready(handle: AppHandle) -> bool {
-    window::show(&handle)
+    let maximizes = window::show(&handle);
+    // The page has drawn: what the web view made after its drop target was set takes files too.
+    if let Some(main) = handle.get_webview_window(window::LABEL) {
+        if let Err(error) = drop_in::cover(&main) {
+            eprintln!("cannot take dropped files: {error}");
+        }
+    }
+    maximizes
 }
 
 #[tauri::command]
@@ -245,6 +253,7 @@ pub async fn tab_create(
     profile_id: Option<String>,
     group_id: Option<Uuid>,
     cwd: Option<String>,
+    at: Option<OpenAt>,
 ) -> Answer<Snapshot> {
     if let Some(folder) = cwd.clone() {
         let app = app.inner().clone();
@@ -260,7 +269,8 @@ pub async fn tab_create(
     let default = &settings.default_profile_id;
     let profile = profile_id.as_deref().unwrap_or(default);
     changed(&app, |s| {
-        let tab = s.create_tab_in(project_id, Some(profile), default, group_id)?;
+        let at = at.unwrap_or_default();
+        let tab = s.create_tab_at(project_id, Some(profile), default, group_id, at)?;
         if let Some(folder) = &cwd {
             s.set_tab_folder(tab, folder)?;
         }
@@ -285,11 +295,13 @@ pub async fn file_tab_open(
     path: String,
     group_id: Option<Uuid>,
     tab_id: Uuid,
+    at: Option<OpenAt>,
 ) -> Answer<Snapshot> {
     // Before the path is stored, which trims it.
     dogear_files::exact_name(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
     let snapshot = changed(&app, |s| {
-        s.open_file(project_id, &path, group_id, tab_id).map(drop)
+        s.open_file_at(project_id, &path, group_id, tab_id, at.unwrap_or_default())
+            .map(drop)
     })?;
     refresh_active(&app, &snapshot);
     Ok(snapshot)
@@ -314,6 +326,35 @@ pub async fn file_tabs_renamed(app: Store<'_>, from: String, to: String) -> Answ
 #[tauri::command]
 pub async fn tab_activate(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
     changed(&app, |s| s.activate_tab(id))
+}
+
+/// `tab` takes the half of the pane of `target` on that side.
+#[tauri::command]
+pub async fn pane_split(app: Store<'_>, target: Uuid, side: Side, tab: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.split_pane(target, side, tab))
+}
+
+/// `tab` is shown in the pane of `target`; two tabs on screen change places.
+#[tauri::command]
+pub async fn pane_place(app: Store<'_>, target: Uuid, tab: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.place_tab(target, tab))
+}
+
+/// The tab stays open.
+#[tauri::command]
+pub async fn pane_close(app: Store<'_>, tab: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.close_pane(tab))
+}
+
+/// `path` leads from the root of the area's tree to the split.
+#[tauri::command]
+pub async fn panes_resize(
+    app: Store<'_>,
+    area: AreaId,
+    path: Vec<usize>,
+    sizes: Vec<f64>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| s.resize_panes(area, &path, &sizes))
 }
 
 #[tauri::command]
@@ -878,22 +919,22 @@ pub async fn state_persist(app: Store<'_>) -> Answer<()> {
 }
 
 #[tauri::command]
-pub async fn close_ack(app: Store<'_>) -> Answer<()> {
-    lock(&app.close).ack();
+pub async fn close_ack(app: Store<'_>, round: u64) -> Answer<()> {
+    close::ack(&app, round);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn close_confirm(handle: AppHandle) {
-    let confirmed = close::confirm_from_page(&handle.state::<Shared>());
+pub async fn close_confirm(handle: AppHandle, round: u64) {
+    let confirmed = close::confirm_from_page(&handle.state::<Shared>(), round);
     if confirmed {
         let _ = blocking(move || state::exit(&handle)).await;
     }
 }
 
 #[tauri::command]
-pub async fn close_cancel(app: Store<'_>) -> Answer<()> {
-    close::cancel(&app);
+pub async fn close_cancel(app: Store<'_>, round: u64) -> Answer<()> {
+    close::cancel(&app, round);
     Ok(())
 }
 

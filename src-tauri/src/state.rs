@@ -157,7 +157,7 @@ pub struct App {
     pub attaching: Mutex<HashSet<Uuid>>,
     /// The window was shown.
     pub shown: AtomicBool,
-    /// The window is gone and the terminals are closing.
+    /// The windows are gone and the terminals are closing.
     pub leaving: AtomicBool,
     /// The exit has begun, though a question of it may still be on screen.
     pub exiting: AtomicBool,
@@ -503,7 +503,7 @@ pub fn exit(handle: &AppHandle) {
     }
     // The terminals get a moment to close; there is nothing left to see or to answer.
     app.leaving.store(true, Ordering::SeqCst);
-    crate::window::hide(handle);
+    crate::window::hide_all(handle);
     app.shutdown();
     handle.exit(0);
 }
@@ -522,6 +522,8 @@ fn close_without_saving(handle: &AppHandle, error: &std::io::Error) -> bool {
             "Retry".into(),
         ));
     if let Some(window) = handle.get_webview_window(crate::window::LABEL) {
+        // The secondary ones may lie over it.
+        let _ = crate::window::to_front(&window);
         dialog = dialog.parent(&window);
     }
     dialog.blocking_show()

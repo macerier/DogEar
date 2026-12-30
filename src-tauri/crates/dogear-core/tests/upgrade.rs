@@ -112,7 +112,7 @@ fn a_state_that_cannot_be_copied_is_not_replaced() {
 
 #[test]
 fn a_current_state_is_not_copied() {
-    let dir = folder("state.json", r#"{"version":3,"projects":[]}"#);
+    let dir = folder("state.json", r#"{"version":3,"projects":[],"windows":[]}"#);
     load_state(dir.path());
     assert_eq!(file_names(dir.path()), ["state.json"]);
 }

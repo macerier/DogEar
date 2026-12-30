@@ -9,14 +9,17 @@
   import { conditions, countsOf, countText, idleText, type Condition, type Counts } from "../lib/state/status";
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
   import BackgroundMark from "./BackgroundMark.svelte";
+  import CloseAllIcon from "./CloseAllIcon.svelte";
   import FileIcon from "./FileIcon.svelte";
   import FileMark from "./FileMark.svelte";
   import { fileTooltip } from "./fileTab";
   import Marks from "./Marks.svelte";
   import type { MenuItem } from "./menu";
   import RenameInput from "./RenameInput.svelte";
+  import { paneTarget } from "./acrossDrag";
   import { rowDrag } from "./rowDrag";
   import StatusDot from "./StatusDot.svelte";
+  import WindowMark, { ELSEWHERE } from "./WindowMark.svelte";
 
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
@@ -47,6 +50,7 @@
       | { kind: "tab"; tab: Tab; group: Group | null; condition: Condition; twin: string | null }
     );
 
+  const elsewhere = $derived(new Set($ui.snapshot?.windows.flatMap((w) => w.tabs)));
   const sharedWith = (id: string) =>
     $ui.snapshot ? twinText($ui.snapshot, profiles, shared[id]) : null;
 
@@ -148,6 +152,12 @@
       { label: "New group", run: () => void newGroup(view, project.id, []) },
       { label: "Move up", separated: true, disabled: index === 0, run: () => move(index - 1) },
       { label: "Move down", disabled: index === projects.length - 1, run: () => move(index + 1) },
+      {
+        label: "Close all tabs",
+        separated: true,
+        disabled: !project.tabs.length,
+        run: () => void app.closeProjectTabs(project.id),
+      },
       { label: "Remove", separated: true, run: () => void app.removeProject(project.id) },
     ];
   }
@@ -233,13 +243,51 @@
       const count = [many(terminals, "terminal"), many(row.openFiles, "file")].filter(Boolean).join(", ") || "Empty";
       return [row.title, count, countText(row.counts)].filter(Boolean).join("\n");
     }
-    if (row.tab.file) return fileTooltip(row.tab.file, $files.files[row.id]);
-    return [row.title, row.condition.text, row.twin].filter(Boolean).join("\n");
+    const away = elsewhere.has(row.id) && ELSEWHERE;
+    if (row.tab.file) return [fileTooltip(row.tab.file, $files.files[row.id]), away].filter(Boolean).join("\n");
+    return [row.title, row.condition.text, row.twin, away].filter(Boolean).join("\n");
   }
 
   const selected = (row: Row) =>
     row.kind === "tab" && row.id === current?.id && row.project.id === $ui.snapshot?.activeProjectId;
   const here = (row: Row) => row.kind === "project" && row.id === $ui.snapshot?.activeProjectId;
+  /** How many tabs "Close all tabs" on a row would close; none for the row of a tab. */
+  const closable = (row: Row) =>
+    row.kind === "project" ? row.project.tabs.length : row.kind === "group" ? row.count : 0;
+  /** The selected rows, which have that button without the pointer. */
+  const pinned = (row: Row) =>
+    !!closable(row) &&
+    (here(row) ||
+      (row.kind === "group" &&
+        row.project.id === $ui.snapshot?.activeProjectId &&
+        row.id === current?.groupId));
+  const closeAll = (row: Row) =>
+    void (row.kind === "project" ? app.closeProjectTabs(row.id) : app.closeGroup(row.id));
+  /** How far the buttons of a row lie over its name, which ends before them while they show. */
+  function measure(row: HTMLElement) {
+    const name = row.querySelector<HTMLElement>(".name");
+    const actions = row.querySelector<HTMLElement>(".actions");
+    if (!name || !actions) return;
+    // As it lies by itself: what was set for another text or width no longer counts.
+    name.style.removeProperty("--width");
+    name.style.removeProperty("--covered");
+    // None of them shows, as during a drag.
+    const from = actions.getBoundingClientRect();
+    if (!from.width) return;
+    const box = name.getBoundingClientRect();
+    const covered = Math.ceil(box.right - from.left);
+    if (covered <= 0) return;
+    name.style.setProperty("--width", `${box.width}px`);
+    name.style.setProperty("--covered", `${covered}px`);
+  }
+  // A row that keeps the keyboard or the pointer while the sidebar changes its width hears nothing.
+  $effect(() => {
+    void $ui.sidebarWidth;
+    for (const row of tree?.querySelectorAll("li") ?? []) {
+      const set = row.querySelector<HTMLElement>(".name")?.style.length;
+      if (set || row.matches(":hover") || row.contains(document.activeElement)) measure(row);
+    }
+  });
   const color = (row: Row) => (row.kind === "project" ? null : (row.group?.color ?? null));
   /** The room the marks take at the end of a row, which the buttons leave to them. */
   const marked = (row: Row) =>
@@ -253,6 +301,8 @@
     axis: "y",
     projects: () => projects,
     move: (move) => void app.move(move).then(() => app.focusTerminal()),
+    outward: (id) => app.dragTabOut(id),
+    panes: paneTarget(app, app.main),
   })}
 >
   <ul role="tree" aria-label="Projects and terminals" data-scroll bind:this={tree}>
@@ -272,12 +322,15 @@
             holds: row.kind === "group" && row.group.collapsed && row.id === current?.groupId,
             missing: row.project.missing,
             deleted: row.kind === "tab" && $files.files[row.id]?.deleted,
+            pinned: pinned(row),
           },
         ]}
         style:--group={color(row)}
         style:--marks={marked(row)}
         onmousedown={(e) => e.button === 1 && e.preventDefault()}
         onauxclick={(e) => e.button === 1 && row.kind === "tab" && void app.closeTab(row.id)}
+        onpointerover={(e) => measure(e.currentTarget)}
+        onfocusin={(e) => measure(e.currentTarget)}
       >
         {#if renaming === row.id}
           <RenameInput value={row.title} label={labels[row.kind]} done={(n) => finishRename(row, n)} />
@@ -315,6 +368,7 @@
               <span class="name">{row.title}</span>
               {#if row.condition.behind}<BackgroundMark activity={row.condition.behind} />{/if}
               {#if row.tab.file}<FileMark info={$files.files[row.id]} />{/if}
+              {#if elsewhere.has(row.id)}<WindowMark />{/if}
               {#if row.twin}<span class="twin" role="img" aria-label={row.twin}>⧉</span>{/if}
               {#if row.condition.since !== null}
                 <span class="time" aria-hidden="true">
@@ -335,6 +389,7 @@
                 <span class="count">{row.project.tabs.length}</span>
               {/if}
               {#if row.kind === "project" && row.project.missing}<span class="badge">missing</span>{/if}
+              {#if pinned(row)}<span class="pin-room" aria-hidden="true"></span>{/if}
               {#if marked(row)}<span class="end"><Marks counts={row.counts} column /></span>{/if}
             {/if}
           </button>
@@ -364,6 +419,15 @@
                 title="Actions"
                 onclick={(e) => openActions(e, itemsOf(row))}>⋯</button
               >
+              {#if closable(row)}
+                <button
+                  class="close-all"
+                  tabindex="-1"
+                  aria-label="Close all tabs of {row.title}"
+                  title="Close all tabs"
+                  onclick={() => closeAll(row)}><CloseAllIcon /></button
+                >
+              {/if}
             {/if}
           </span>
         {/if}
@@ -405,15 +469,43 @@
   .level-3 {
     padding-left: 34px;
   }
-  /* The line that holds a group together. */
+  /* A group is one block, from its row to its last tab: an unbroken edge, a faint tint, rounded
+     ends and a gap. The tint is mostly grey, so that a red group does not read as a question. */
+  .group-row,
+  .level-3 {
+    isolation: isolate;
+  }
+  .group-row::before,
   .level-3::before {
     position: absolute;
+    z-index: -1;
     top: 0;
+    right: 4px;
     bottom: 0;
-    left: 23px;
-    width: 2px;
-    background: var(--group, var(--line));
+    left: 11px;
+    background: color-mix(in srgb, color-mix(in srgb, var(--group, var(--dim)) 45%, var(--text)) 10%, transparent);
+    border-left: 3px solid var(--group, var(--dim));
     content: "";
+  }
+  .group-row::before {
+    border-radius: 7px 7px 0 0;
+  }
+  .level-3:not(:has(+ .level-3))::before {
+    border-radius: 0 0 7px 7px;
+  }
+  .group-row:not(:has(+ .level-3))::before {
+    border-radius: 7px;
+  }
+  .level-3.active::before {
+    background: none;
+  }
+  /* The gaps are margins: a drop there counts for the row that follows. */
+  .group-row:not(:has(+ .level-3)),
+  .level-3:not(:has(+ .level-3)) {
+    margin-bottom: 6px;
+  }
+  .tab-row:not(.level-3) + .group-row {
+    margin-top: 6px;
   }
   .row:hover {
     background: var(--hover);
@@ -485,6 +577,14 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  /* Padding, inside a box that keeps its width, so that nothing moves. */
+  .row:hover .name,
+  .project-row:focus-within .name,
+  .group-row:focus-within .name {
+    box-sizing: border-box;
+    width: var(--width, auto);
+    padding-right: var(--covered, 0px);
   }
   .project .name {
     font-weight: 600;
@@ -572,6 +672,17 @@
   .project-row:focus-within .actions,
   .group-row:focus-within .actions {
     display: flex;
+  }
+  .pin-room {
+    flex: none;
+    width: 18px;
+  }
+  .row.pinned:not(:hover, :focus-within) .actions {
+    display: flex;
+    background: none;
+  }
+  .row.pinned:not(:hover, :focus-within) .actions button:not(.close-all) {
+    visibility: hidden;
   }
   :global(body.dragging-item) .row .actions {
     display: none;

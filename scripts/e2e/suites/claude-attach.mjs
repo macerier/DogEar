@@ -6,7 +6,8 @@ import * as app from "../lib/app.mjs";
 import {
   claudeProfile, claudeSetup, click, holds, newClaudeTab, nextStart, notices, quit, restart, say, starts, startWith, tabOf,
 } from "../lib/claude.mjs";
-import { check, gone, sleep, tree, until, waitExit } from "../lib/harness.mjs";
+import { check, gone, onScreen, sleep, tree, until, waitExit } from "../lib/harness.mjs";
+import { boxOf, click as clickAt, clickOn, layoutOf, middle } from "../lib/panes.mjs";
 import { addProject } from "./basic.mjs";
 
 /** The test process stands for the service that keeps the background sessions. */
@@ -381,6 +382,87 @@ async function closingTabs(dir) {
   await quit(one);
 }
 
+/** Each pane and each window asks for itself, and closing asks about all of them once. */
+async function inPanesAndWindows(dir) {
+  const folder = setup(dir);
+  let one = await startWith(folder);
+  const work = await addProject(one, folder.work, 0);
+  const a = await behind(one, folder, work, "one", "/bg");
+  const b = await behind(one, folder, work, "two", "/bg busy");
+  const c = await behind(one, folder, work, "three", "/bg busy");
+  await app.command(one, "tabToWindow", c.tab, null);
+  await app.command(one, "tabActivate", a.tab);
+  await app.command(one, "paneSplit", a.tab, "right", b.tab);
+  await until("the window", async () => (await state(one)).snapshot.windows.length === 1);
+  const mark = (where, selector) => until(`the mark in ${selector}`, () => boxOf(where, `${selector} .behind`));
+  await mark(one, `[data-pane-header="${a.tab}"]`);
+  await mark(one, `[data-pane-header="${b.tab}"]`);
+  await askToQuit(one);
+  await exits(one, () => confirm(one));
+
+  one = await startWith(folder);
+  const asked = (tab) => `.asking .question[data-tab="${tab}"]`;
+  await until("both questions", async () => (await boxOf(one, asked(a.tab))) && (await boxOf(one, asked(b.tab))));
+  const [window] = (await state(one)).snapshot.windows;
+  const there = await app.windowOf(one, window.id);
+  await asks(there, /is working now/);
+  await mark(there, `.bar [data-row="tab:${c.tab}"]`);
+  // The terminal begins where the question ends, and has all the room below it.
+  await until("the terminals below the questions", async () => {
+    const { terminals, headers } = await layoutOf(one);
+    for (const { tab } of [a, b]) {
+      const box = await boxOf(one, `.asking:has([data-tab="${tab}"])`);
+      const top = headers[tab].y + headers[tab].height;
+      if (Math.abs(box.y - top) > 1 || terminals[tab].y < box.y + box.height - 1 || terminals[tab].cols < 5) return false;
+    }
+    return true;
+  });
+  check(!(await app.evaluate(one, `!!document.activeElement.closest(".question")`)), "a question has the keyboard");
+  for (const { tab } of [b, a]) {
+    await clickAt(one, middle(await boxOf(one, `${asked(tab)} p`)));
+    await until("the pane to be the active one, with the keyboard", async () =>
+      (await state(one)).snapshot.projects[0].activeTabId === tab && (await layoutOf(one)).keyboard === tab &&
+      !(await app.evaluate(one, `!!document.activeElement.closest(".question")`)));
+  }
+
+  // Answered in one pane: that one has its room back, the other still asks.
+  let count = starts(folder).length;
+  await clickOn(one, `${asked(b.tab)} button`);
+  const opened = await nextStart(folder, b.tab, count);
+  check(opened.source === "attach", JSON.stringify(opened));
+  await until("one question", async () => !(await boxOf(one, asked(b.tab))) && !!(await boxOf(one, asked(a.tab))));
+
+  // In the other window: closing it asks there, and stops what it is told to.
+  // An invisible desktop has no foreground window, so the windows are not told which one that is.
+  for (const [where, focused] of [[one, false], [there, false], [there, true]]) await app.windowFocus(where, focused);
+  await clickOn(there, `.tab .close`);
+  await until("the question about closing there", () => boxOf(there, "dialog[open]"));
+  check(!(await boxOf(one, "dialog")), "it is in the main window");
+  await app.evaluate(one, "__dogear.cancelDialog()");
+  count = starts(folder).length;
+  await click(there, "Stop it and resume here");
+  const back = await nextStart(folder, c.tab, count, 40_000);
+  check(back.source === "resume" && logged(folder).join() === c.job, JSON.stringify([back, logged(folder)]));
+  await until("the question there to go", async () => !(await question(there)));
+
+  // For the application, one question: b goes on, unless told otherwise; c is a session like any other.
+  const last = await askToQuit(one);
+  check(last.behind.items.length === 2 && last.items.length === 1, JSON.stringify(last));
+  writeFileSync(join(folder.claude, "refuse-stop"), "");
+  await choose(one, "Stop them");
+  await confirm(one);
+  await until("the failure", async () => (await notices(one)).some((n) => n.code === "stop_failed"), 40_000);
+  check((await state(one)).snapshot.windows.length === 1 && one.exitCode === null, "something was closed");
+  rmSync(join(folder.claude, "refuse-stop"));
+  await askToQuit(one);
+  await choose(one, "Stop them");
+  await exits(one, () => confirm(one));
+  // The refused stops are logged too.
+  check([...new Set(logged(folder))].sort().join() === [a.job, b.job, c.job].sort().join(), `stopped: ${logged(folder)}`);
+  check(running(folder).length === 0, "a session still runs");
+  check(JSON.parse(read(join(folder.state, "state.json"))).windows.length === 1, "the window is not in the state");
+}
+
 export default [
   ["a session moved with the left arrow is asked about at the next start, opened, left and then stopped", leftAndBack],
   ["a background copy without a turn can be attached by hand, and stopping it brings the original back", withoutATurn],
@@ -389,4 +471,5 @@ export default [
   ["a program in the shell beside a background session is asked about as any other", otherPrograms],
   ["leaving an attached session is no failure, and exit says that the session goes on", leavingAndExit],
   ["a background session at a dialog waits for the user, and an unreadable file stops nothing unsaid", dialogAndUnreadable],
+  ["background sessions are asked about in their panes and in another window", onScreen(inPanesAndWindows)],
 ];

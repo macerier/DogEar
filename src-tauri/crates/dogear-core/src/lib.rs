@@ -9,6 +9,7 @@ mod lock;
 pub mod model;
 mod notice;
 mod old_state;
+mod panes;
 mod paths;
 mod pe;
 mod registry;
@@ -16,6 +17,7 @@ mod schemes;
 mod settings;
 mod snapshot;
 mod store;
+mod windows;
 mod wt_import;
 
 pub use atomic::{write_atomic, RetryPolicy};
@@ -27,6 +29,9 @@ pub use load::{load_state, load_state_with, LoadOptions, LoadOutcome, LoadedStat
 pub use lock::{LockError, StateLock, LOCK_FILE};
 pub use notice::Notice;
 pub use old_state::copy_old_state;
+pub use panes::{
+    activate, close_pane, leave, place, resize, split, Axis, PaneError, PaneNode, Side,
+};
 pub use paths::{normalize_path, path_key};
 pub use pe::{subsystem, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 pub use registry::RegistryError;
@@ -37,4 +42,5 @@ pub use settings::{
 };
 pub use snapshot::{Snapshot, SnapshotProject};
 pub use store::{StateStore, StoreOptions};
+pub use windows::{AreaId, OpenAt, WindowTarget, WorkWindow};
 pub use wt_import::{apply_import, find_wt_settings, import_appearance, Appearance};

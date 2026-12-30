@@ -108,9 +108,35 @@ A file in `sessions` that cannot be read or parsed is another matter, because Cl
 
 The test `the_shape_of_the_state_file` in `crates/dogear-claude/tests/background_sessions.rs` reads the two samples in `tests/fixtures/jobs`, taken from 2.1.358. It only shows that DogEar still reads that shape. Whether the installed Claude Code still writes it is what `real-claude-background.mjs` checks. The end-to-end tests use a stand-in that imitates these files.
 
+## Private fields of xterm.js
+
+A tab can move to another window, and its terminal goes with it. `reopen` in `src/lib/terminal/xtermView.ts` calls `terminal.open` again, which tells xterm.js of the new window. xterm.js still listens for the release of the mouse button in the document where it was first opened, so a program that takes the mouse would get the press and never the release. DogEar therefore sets the private field `_core._document` to the new document.
+
+The test "has xterm.js listen there for the release of a button that a program is told of", in `src/lib/terminal/xtermView.test.ts`, watches it. If it fails after an update of `@xterm/xterm`, look for the field that took its place in `CoreBrowserTerminal`. After any update of xterm.js, also check by hand in a built app, with a terminal moved to a new window and then back:
+
+- in a program that takes the mouse, a drag and its release both reach the program;
+- the terminal is drawn right after the move, also one that prints nothing;
+- with "Copy on select" on, a selection made with the mouse is copied;
+- typing and pasting reach the program.
+
+The end-to-end test `windows: a program with the mouse` covers the first of these.
+
+`resizeUnseen` in the same file uses private fields of the renderer: `_renderService._isPaused`, `_pausedResizeTask` and `_renderDebouncer`. A terminal that has just been shown still counts as hidden for xterm.js until after the first frame, and xterm.js puts off resizing its renderer until then. If the terminal has fewer rows than before, its view then stops short of the end and no longer follows the output. The unit test "stays at the end" in `src/lib/terminal/xtermView.test.ts` fails if these fields change, and the end-to-end test `panes: at its end a terminal stays there at every height` goes through the ways a height can change.
+
 ## Code layout
 
 `src/` is the interface, in Svelte 5 and TypeScript. `src-tauri/src` is the Tauri application. The three crates in `src-tauri/crates` do not depend on Tauri: `dogear-core` handles saved state, `dogear-pty` the terminals, and `dogear-claude` the plugin and its hook, Claude's settings file and the transcripts.
+
+For split panes and windows:
+
+- `src/lib/panes` has the tree of panes, their layout and the drop zones, as pure functions.
+- `src-tauri/crates/dogear-core/src/panes.rs` has the same rules for the tree; both sides run the cases in `src-tauri/crates/dogear-core/tests/fixtures/panes.json`.
+- `src-tauri/crates/dogear-core/src/windows.rs` records which tabs are in which window.
+- `src-tauri/src/work_windows.rs` makes, places, remembers and destroys the other windows.
+- `src/lib/state/workWindows.ts` keeps the open windows the same as the saved ones, and `src/components/workWindow.ts` draws in them.
+- `src-tauri/src/drop_in.rs` lets dragged files reach windows opened later.
+
+One page draws all the windows. Code that touches the DOM takes the document and window of the element it works on, because the global `document` and `window` are those of the main window.
 
 The turning rings in `src/assets` are drawn by `node scripts/working-mark.mjs`.
 

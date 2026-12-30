@@ -84,6 +84,66 @@ async function counted(dir) {
   await quit(one);
 }
 
+const LONG = "a name much too long to fit in the row of the tree that it stands in";
+
+const pointAt = (one, element) =>
+  app.evaluate(
+    one,
+    `(() => { const r = ${element}.getBoundingClientRect(); return { x: r.x + r.width / 3, y: r.y + r.height / 2 }; })()`,
+  ).then((at) => one.page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }));
+
+const boxes = (one, elements) =>
+  app.evaluate(
+    one,
+    `JSON.stringify([...${elements}].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width]; }))`,
+  );
+
+/** No tab changes its width, and no name in the tree runs under the buttons of its row. */
+async function stays(dir) {
+  const { one, ids, projects } = await grouped(dir);
+  for (let i = 0; i < 2; i++) await app.command(one, "tabCreate", projects.work, null);
+  await app.command(one, "projectRename", projects.work, LONG);
+  const group = app.project((await app.ui(one)).snapshot, LONG).groups[0];
+  await app.command(one, "groupUpdate", group.id, { name: `${LONG}, a group` });
+  await app.command(one, "tabActivate", ids.a);
+  await state(one, ids.a, "waiting");
+  await state(one, ids.b, "working");
+
+  const tabs = `document.querySelectorAll(".bar [data-row]")`;
+  const count = await app.evaluate(one, `${tabs}.length`);
+  const widest = await app.evaluate(one, `Math.max(...[...document.querySelectorAll(".bar .tab")].map((t) => t.offsetWidth))`);
+  check(widest < 179, `the bar is not full: a tab is ${widest} px`);
+  const rest = await boxes(one, tabs);
+  for (let i = 0; i < count; i++) {
+    await pointAt(one, `${tabs}[${i}]`);
+    await sleep(50);
+    const now = await boxes(one, tabs);
+    check(now === rest, `item ${i} of the bar under the pointer: ${now}, at rest ${rest}`);
+  }
+  const closes = await app.evaluate(one, `getComputedStyle(${tabs}[${count - 1}].querySelector(".close")).display`);
+  check(closes !== "none", "the hovered tab has no close button");
+
+  for (const name of [LONG, `${LONG}, a group`]) {
+    const row = `[...document.querySelectorAll(".tree .row")].find((r) => r.querySelector(".name").textContent === ${JSON.stringify(name)})`;
+    const others = `${row}.querySelectorAll(".item > :not(.name)")`;
+    await pointAt(one, `document.querySelector(".bar")`);
+    const before = await boxes(one, others);
+    await pointAt(one, row);
+    const found = await app.evaluate(
+      one,
+      `(() => { const row = ${row}; const name = row.querySelector(".name");
+        const actions = row.querySelector(".actions").getBoundingClientRect();
+        return { shown: actions.width, ends: name.getBoundingClientRect().right - parseFloat(getComputedStyle(name).paddingRight),
+          buttons: actions.left, cut: name.scrollWidth > name.clientWidth, marks: !!row.querySelector(".end") }; })()`,
+    );
+    check(found.shown > 0 && found.marks, `${name}: ${JSON.stringify(found)}`);
+    check(found.ends <= found.buttons && found.cut, `the name runs under the buttons: ${JSON.stringify(found)}`);
+    const after = await boxes(one, others);
+    check(after === before, `the row moved: ${after}, before ${before}`);
+  }
+  await quit(one);
+}
+
 async function passes(dir) {
   const { one, ids } = await grouped(dir);
   const { a, d } = ids;
@@ -228,4 +288,5 @@ export default [
   ["counters: groups and projects count what waits and works, folded or open", counted],
   ["counters: a session that waits too long leaves the numbers by itself", passes],
   ["counters: the head of the sidebar leads to what waits", filtered],
+  ["counters: nothing moves under the pointer", stays],
 ];

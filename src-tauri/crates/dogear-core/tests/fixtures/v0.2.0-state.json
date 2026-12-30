@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "activeProjectId": "dddddddd-0000-4000-8000-000000000001",
+  "projects": [
+    {
+      "id": "dddddddd-0000-4000-8000-000000000001",
+      "name": "orchard",
+      "path": "C:\\work\\orchard",
+      "activeTabId": "dddddddd-0000-4000-8000-000000000012",
+      "tabs": [
+        { "id": "dddddddd-0000-4000-8000-000000000011", "profileId": "shell", "cwd": "C:\\work\\orchard", "title": "server", "claudeSessionId": null, "sessionTitle": null, "hadConversation": false, "groupId": "dddddddd-0000-4000-8000-000000000021", "seen": null, "file": null },
+        { "id": "dddddddd-0000-4000-8000-000000000012", "profileId": "claude", "cwd": "C:\\work\\orchard", "title": null, "claudeSessionId": "eeeeeeee-0000-4000-8000-000000000001", "sessionTitle": "Harvest report", "hadConversation": true, "groupId": "dddddddd-0000-4000-8000-000000000021", "seen": { "sessionId": "eeeeeeee-0000-4000-8000-000000000001", "at": 1790000000000 }, "file": null },
+        { "id": "dddddddd-0000-4000-8000-000000000013", "profileId": "shell", "cwd": "C:\\work\\orchard\\src", "title": null, "claudeSessionId": null, "sessionTitle": null, "hadConversation": false, "groupId": null, "seen": null, "file": { "path": "C:\\work\\orchard\\src\\main.rs", "line": 12, "column": 4, "topLine": 3 } }
+      ],
+      "groups": [ { "id": "dddddddd-0000-4000-8000-000000000021", "name": "Running", "color": "#228844", "collapsed": false } ],
+      "lastClaudeProfileId": "claude"
+    },
+    {
+      "id": "dddddddd-0000-4000-8000-000000000002",
+      "name": "quarry",
+      "path": "C:\\work\\quarry",
+      "activeTabId": "dddddddd-0000-4000-8000-000000000031",
+      "tabs": [
+        { "id": "dddddddd-0000-4000-8000-000000000031", "profileId": "shell", "cwd": "C:\\work\\quarry", "title": null, "claudeSessionId": null, "sessionTitle": null, "hadConversation": false, "groupId": null, "seen": null, "file": { "path": "C:\\work\\quarry\\notes.md", "line": 0, "column": 0, "topLine": 0 } }
+      ],
+      "groups": [],
+      "lastClaudeProfileId": null
+    }
+  ],
+  "window": { "x": 40, "y": 30, "width": 1400, "height": 900, "maximized": true },
+  "panels": { "sidebarWidth": 280, "bottomVisible": false, "bottomHeight": 210, "filesHeight": 260 }
+}

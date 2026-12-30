@@ -9,7 +9,8 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 ## What it does
 
 - A project is any folder. Each project has its own terminal tabs, which keep running while you look at another project.
-- When you start the app again, the projects, tabs, groups and window come back. A Claude Code tab resumes the exact session it was in.
+- Split panes show several tabs side by side, and a tab can move to a window of its own.
+- When you start the app again, the projects, tabs, groups, split panes and windows come back. A Claude Code tab resumes the exact session it was in.
 - Each tab starts from a launch profile, which is a shell or any command. A Claude profile can have its own model, permission mode, system prompt text, MCP servers and tools, set in a form. A script or alias of your own that starts Claude Code works too, as long as it passes its arguments on.
 - Every Claude tab shows whether Claude is working, waits for your next message or needs an answer. Groups and projects count the sessions that work or wait, and the taskbar icon shows how many wait for you that you have not looked at yet.
 - The Sessions view lists the Claude sessions of all projects and closes the ones you no longer need.
@@ -20,6 +21,8 @@ It was written to replace heavy IDEs that were kept open only for their terminal
 - Shell tabs show their old text again after a restart, above the new prompt. The programs that ran in them are not started again.
 - The font, colour scheme and cursor can be imported from Windows Terminal.
 - The version you run is shown in the sidebar. "Check for updates" under About looks for a newer release on GitHub, only when you press it.
+
+![DogEar with a project split into four panes: a Claude Code session asking which message to show, another one working, a shell with passing tests and a TypeScript file](assets/screenshot-panes.png)
 
 ![DogEar's Sessions view listing seven Claude Code sessions with their status, project, group and elapsed time](assets/screenshot-sessions.png)
 
@@ -45,8 +48,8 @@ PowerShell 7 is the default shell. If it is missing, DogEar uses Windows PowerSh
 
 Download one of these from the [releases page](https://github.com/macerier/DogEar/releases):
 
-- `DogEar_0.2.2_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
-- `DogEar_0.2.2_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
+- `DogEar_0.3.0_x64-setup.exe` installs for your user in `%LOCALAPPDATA%\DogEar`, without administrator rights. It takes about 20 MB.
+- `DogEar_0.3.0_x64-portable.zip` needs no installation. Unpack it anywhere and run `dogear.exe`, but keep its files together. Your data still goes to `%APPDATA%\DogEar`, unless you start it with `--state-dir <folder>`.
 
 The files are not signed, so Windows SmartScreen may warn about an unknown publisher. To continue, choose "More info", then "Run anyway". You can first compare the result of `Get-FileHash <file>` with `SHA256SUMS.txt` on the same page, or build the app yourself.
 
@@ -73,7 +76,7 @@ The build puts `conpty.dll`, `OpenConsole.exe` and `dogear-hook.exe` next to `do
 1. Click "+ Add project" and choose a folder.
 2. Open the + menu in the tab bar and pick a profile. Shell and Claude are there from the start.
 3. To add your own, open Settings with the gear above the project list and click "+ Add profile". For a Claude profile, tick "This starts Claude Code" and fill in only the fields you need. For anything else, enter a name and a command.
-4. Close the app and start it again. The tabs come back, and the Claude tabs that had a conversation continue it. Terminals of the other projects start when you first open those projects.
+4. Close the app and start it again. The tabs come back, and the Claude tabs that had a conversation continue it. Terminals of the other projects start when you first open those projects, except those of tabs in windows of their own.
 
 Open Claude from a Claude profile. If you type `claude` in a Shell tab, the tab comes back as a shell, and you will find the session under "Past sessions".
 
@@ -103,6 +106,8 @@ Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings, s
 |---|---|
 | Ctrl+Shift+T | New tab |
 | Ctrl+Shift+W | Close tab |
+| Ctrl+Shift+E, Ctrl+Shift+O | Split the pane right, down |
+| Ctrl+Alt+arrows | Go to another pane, when the area is split |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+1 to Ctrl+9 | Switch to that project |
 | Ctrl+Shift+A | Show or hide the Sessions view |
@@ -117,7 +122,7 @@ Uninstalling leaves `%APPDATA%\DogEar` in place, with your projects, settings, s
 | Ctrl+click on a URL | Open it in the default browser |
 | Ctrl+click on a file path | Open the file, or show the folder |
 
-In a terminal, nearly all other keys go to the program in it. The guide lists the [keys of the editor](GUIDE.md#editing).
+In a terminal, nearly all other keys go to the program in it. The guide lists the [keys for panes](GUIDE.md#keys-for-panes) and the [keys of the editor](GUIDE.md#editing).
 
 ## Memory use
 

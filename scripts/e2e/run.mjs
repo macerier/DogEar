@@ -20,6 +20,7 @@ import claudeStatus from "./suites/claude-status.mjs";
 import claudeUntracked from "./suites/claude-untracked.mjs";
 import closeConsole from "./suites/close-console.mjs";
 import closing from "./suites/closing.mjs";
+import closingWindows from "./suites/closing-windows.mjs";
 import counters from "./suites/counters.mjs";
 import drop from "./suites/drop.mjs";
 import editor from "./suites/editor.mjs";
@@ -28,14 +29,16 @@ import history from "./suites/history.mjs";
 import input from "./suites/input.mjs";
 import instances from "./suites/instances.mjs";
 import marks from "./suites/marks.mjs";
+import panes from "./suites/panes.mjs";
 import platform from "./suites/platform.mjs";
 import sessionsView from "./suites/sessions-view.mjs";
 import settings from "./suites/settings.mjs";
 import terminal from "./suites/terminal.mjs";
 import upgrade from "./suites/upgrade.mjs";
+import windows from "./suites/windows.mjs";
 
 // A run has four minutes, so the suite goes in parts, one after the other.
-const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history], [upgrade], [about], [editor], [drop], [closeConsole], [claudeBackground], [claudeAttach]];
+const PARTS = [[basic, closing, instances, platform], [terminal, input], [claude, claudeRestart], [claudeHook, claudePast], [claudeSessions], [claudePlugin], [claudeUntracked], [claudeOptions], [claudeStatus], [settings], [tabGroups], [sessionsView], [counters], [marks], [appearance], [history.slice(0, 8)], [history.slice(8)], [upgrade], [about], [editor], [drop], [closeConsole], [claudeBackground], [claudeAttach.slice(0, 7)], [claudeAttach.slice(7)], [panes.slice(0, 5)], [panes.slice(5, 10)], [panes.slice(10)], [windows.slice(0, 4)], [windows.slice(4, 10)], [windows.slice(10)], [closingWindows.slice(0, 3)], [closingWindows.slice(3)]];
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const part = process.argv.find((a) => a.startsWith("--part="));

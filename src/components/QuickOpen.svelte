@@ -9,6 +9,7 @@
     files,
     root,
     recent = [],
+    page = document,
     onopen,
     onclose,
   }: {
@@ -16,6 +17,8 @@
     root: string;
     /** Absolute, the latest first. */
     recent?: string[];
+    /** Of the window it is in. */
+    page?: Document;
     onopen: (choice: QuickChoice) => void;
     onclose: () => void;
   } = $props();
@@ -23,7 +26,8 @@
   // Taken once: the box belongs to the project it was opened in.
   // svelte-ignore state_referenced_locally
   const quick = createQuickOpen(files, root, recent);
-  const origin = document.activeElement as HTMLElement | null;
+  // svelte-ignore state_referenced_locally
+  const origin = page.activeElement as HTMLElement | null;
   let box = $state<HTMLElement>();
   let list = $state<HTMLElement>();
   let done = false;
@@ -48,7 +52,7 @@
   }
 
   onDestroy(() => {
-    if (box?.contains(document.activeElement) || document.activeElement === document.body) leave();
+    if (box?.contains(page.activeElement) || page.activeElement === page.body) leave();
     done = true;
     void quick.close();
   });

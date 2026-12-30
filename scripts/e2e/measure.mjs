@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import * as app from "./lib/app.mjs";
 import {
-  check, E2E_EXE, gone, launch, mainWindow, RELEASE_EXE, run, sleep, until, waitExit, win,
+  check, E2E_EXE, gone, launch, mainWindow, RELEASE_EXE, run, sleep, tree, until, waitExit, win,
 } from "./lib/harness.mjs";
 import { folders } from "./suites/basic.mjs";
 
@@ -56,7 +56,7 @@ const load = () =>
 
 /** One reading of the tree below `pid`, per process kind, in MB (10^6 bytes). */
 async function reading(pid) {
-  const list = await win("tree", pid);
+  const list = await tree(pid);
   const ids = list.map((p) => p.pid).join(",");
   const rows = [
     await pwsh(`$ids = @(${ids})
@@ -367,7 +367,7 @@ async function startUp(dir, config, result) {
     const release = launch(RELEASE_EXE, { stateDir: state });
     const seen = await watch(release.pid);
     const window = await mainWindow(release);
-    const before = await win("tree", release.pid);
+    const before = await tree(release.pid);
     await win("close", window.hwnd);
     await waitExit(release);
     await gone(before);

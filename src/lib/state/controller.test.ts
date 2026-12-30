@@ -196,7 +196,8 @@ describe("closing", () => {
   it("acknowledges a close request at once", async () => {
     const { app, backend, state } = await setup(two());
     backend.emitClose({ busy: [{ tabId: "a", processes: ["node"] }] });
-    expect(backend.calls.at(-1)![0]).toBe("closeAck");
+    // Then the main window comes to the front with the question.
+    expect(backend.calls.slice(-2)).toEqual([["closeAck"], ["windowFocus", null]]);
     expect(state().dialog?.type).toBe("closeApp");
     app.cancelDialog();
     expect(backend.calls.at(-1)![0]).toBe("closeCancel");

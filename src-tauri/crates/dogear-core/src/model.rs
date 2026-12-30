@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::panes::{panes_or_none, PaneNode};
 use crate::schemes::DEFAULT_SCHEME;
+use crate::windows::{readable_windows, WorkWindow};
 
 pub const STATE_VERSION: u32 = 3;
 pub const SETTINGS_VERSION: u32 = 3;
@@ -31,6 +33,9 @@ pub struct State {
     pub projects: Vec<Project>,
     pub window: Option<WindowState>,
     pub panels: Panels,
+    /// The secondary windows.
+    #[serde(deserialize_with = "readable_windows")]
+    pub windows: Vec<WorkWindow>,
 }
 
 impl Default for State {
@@ -41,6 +46,7 @@ impl Default for State {
             projects: Vec::new(),
             window: None,
             panels: Panels::default(),
+            windows: Vec::new(),
         }
     }
 }
@@ -57,6 +63,9 @@ pub struct Project {
     pub groups: Vec<Group>,
     /// Preselected when an old session of this project is opened.
     pub last_claude_profile_id: Option<String>,
+    /// Of the tabs that are in no window.
+    #[serde(deserialize_with = "panes_or_none")]
+    pub panes: Option<PaneNode>,
 }
 
 impl Default for Project {
@@ -69,6 +78,7 @@ impl Default for Project {
             tabs: Vec::new(),
             groups: Vec::new(),
             last_claude_profile_id: None,
+            panes: None,
         }
     }
 }
@@ -249,6 +259,9 @@ pub struct Settings {
     /// Ctrl+P opens the file box from a terminal too. Off, the program there gets the key.
     #[serde(deserialize_with = "bool_or_true")]
     pub ctrl_p_opens_files: bool,
+    /// A file opened from a terminal goes to another pane than that one, when there are two.
+    #[serde(deserialize_with = "bool_or_true")]
+    pub open_files_beside: bool,
     pub profiles: Vec<Profile>,
 }
 
@@ -279,6 +292,7 @@ impl Default for Settings {
             save_terminal_history: true,
             idle_after_minutes: 60,
             ctrl_p_opens_files: true,
+            open_files_beside: true,
             profiles: vec![Profile::shell(), Profile::claude()],
         }
     }
@@ -522,6 +536,24 @@ mod tests {
         }
         let written = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(written["ctrlPOpensFiles"], true);
+    }
+
+    #[test]
+    fn files_open_beside_unless_the_file_says_false() {
+        let read = |json: &str| {
+            let settings: Settings = serde_json::from_str(json).unwrap();
+            settings.open_files_beside
+        };
+        assert!(read("{}"));
+        assert!(!read(r#"{"openFilesBeside":false}"#));
+        for unreadable in ["null", "0", "\"false\""] {
+            assert!(
+                read(&format!(r#"{{"openFilesBeside":{unreadable}}}"#)),
+                "{unreadable}"
+            );
+        }
+        let written = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(written["openFilesBeside"], true);
     }
 
     #[test]

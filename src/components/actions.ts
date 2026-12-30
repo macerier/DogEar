@@ -2,7 +2,10 @@
 import { get } from "svelte/store";
 import type { Group, Profile, Project, Tab } from "../lib/contract";
 import type { AppController } from "../lib/state/controller";
-import { PALETTE, stepGroupMove, stepTabMove } from "../lib/state/groups";
+import { otherTabs, tabsAfter } from "../lib/state/closing";
+import { PALETTE, stepGroupMove } from "../lib/state/groups";
+import { titlesOf } from "../lib/state/snapshot";
+import type { Stage } from "../lib/state/stage";
 import { conditions } from "../lib/state/status";
 import { openMenu, type MenuItem } from "./menu";
 
@@ -11,6 +14,8 @@ export interface View {
   app: AppController;
   /** Which way "move" goes there. */
   axis: "x" | "y";
+  /** The window it is in; the main one unless told. */
+  stage?: Stage;
   /** Starts typing a new name in that view. */
   rename(id: string): void;
 }
@@ -29,13 +34,65 @@ export async function newGroup(view: View, projectId: string, tabIds: string[]):
   if (id) view.rename(id);
 }
 
-export function tabItems(view: View, project: Project, tab: Tab): MenuItem[] {
-  const { app, axis } = view;
+/** The items about panes, for the bar, the tree and the header alike. */
+function paneItems(app: AppController, tabId: string): MenuItem[] {
+  const options = app.paneOptions(tabId);
+  if (!options) return [];
+  const split = (side: "right" | "down"): MenuItem => ({
+    label: `Split ${side}`,
+    disabled: options[side] !== null,
+    title: options[side] ?? undefined,
+    run: () => void app.splitFrom(tabId, side),
+  });
+  const items = [split("right"), split("down")];
+  if (options.split) {
+    items.push(
+      {
+        label: options.maximised ? "Restore panes" : "Maximise pane",
+        run: () => void app.maximiseFrom(tabId),
+      },
+      { label: "Close pane (the tab stays open)", run: () => void app.closePaneFrom(tabId) },
+    );
+  }
+  return items;
+}
+
+/** From one window to another. A tab alone in its window is in a window of its own already. */
+function windowItems(app: AppController, tabId: string): MenuItem[] {
+  const { snapshot, settings } = get(app.state);
+  const window = snapshot?.windows.find((w) => w.tabs.includes(tabId));
+  const items: MenuItem[] = [];
+  if (!window || window.tabs.length > 1) {
+    items.push({ label: "Move to new window", run: () => void app.moveToNewWindow(tabId) });
+  }
+  if (window) items.push({ label: "Move to main window", run: () => void app.moveToMain(tabId) });
+  // The other windows, each by the title of its active tab.
+  const tabs = snapshot?.projects.flatMap((p) => p.tabs) ?? [];
+  for (const other of snapshot?.windows ?? []) {
+    const active = tabs.find((t) => t.id === other.activeTabId);
+    if (other === window || !active) continue;
+    const title = titlesOf(snapshot, [active], settings?.profiles ?? [])[active.id];
+    items.push({ label: `Move to ${title}`, run: () => void app.moveToWindow(tabId, other.id) });
+  }
+  return items;
+}
+
+/** The menu of a pane header: that of its tab, with the pane items first. */
+export function headerItems(view: View, project: Project, tab: Tab): MenuItem[] {
+  const { app } = view;
+  const panes = paneItems(app, tab.id);
+  panes.push({ label: "Even out panes", run: () => void app.evenPanes() });
+  const [first, ...rest] = tabItems(view, project, tab, false);
+  return [...panes, { ...first, separated: true }, ...rest];
+}
+
+export function tabItems(view: View, project: Project, tab: Tab, withPanes = true): MenuItem[] {
+  const { app, axis, stage } = view;
   const groups = project.groups.filter((g) => g.id !== tab.groupId);
   const step = (by: -1 | 1, label: string): MenuItem => ({
     label,
-    disabled: !stepTabMove(project, tab.id, by),
-    run: () => then(app, app.stepTab(tab.id, by)),
+    disabled: !app.canStepTab(tab.id, by, stage),
+    run: () => then(app, app.stepTab(tab.id, by, stage)),
   });
   const into = (groupId: string | null) =>
     then(app, app.move({ type: "tab", id: tab.id, groupId, beforeTabId: null }));
@@ -47,8 +104,11 @@ export function tabItems(view: View, project: Project, tab: Tab): MenuItem[] {
         { label: "Reveal in Explorer", run: () => void app.revealFile(file.path) },
       ]
     : [{ label: "Rename", run: () => view.rename(tab.id) }];
+  const panes = withPanes ? paneItems(app, tab.id) : [];
   const items: MenuItem[] = [
     ...own,
+    ...panes.map((item, i) => ({ ...item, separated: i === 0 })),
+    ...windowItems(app, tab.id).map((item, i) => ({ ...item, separated: i === 0 })),
     {
       label: "New group with this tab",
       color: null,
@@ -76,6 +136,19 @@ export function tabItems(view: View, project: Project, tab: Tab): MenuItem[] {
   const [back, forth] = words[axis];
   items.push({ ...step(-1, back), separated: true }, step(1, forth));
   items.push({ label: "Close", separated: true, run: () => void app.closeTab(tab.id) });
+  const bar = app.tabsInBar(tab.id, stage);
+  items.push(
+    {
+      label: "Close other tabs",
+      disabled: !otherTabs(bar, tab.id).length,
+      run: () => void app.closeOtherTabs(tab.id, stage),
+    },
+    {
+      label: axis === "x" ? "Close tabs to the right" : "Close tabs below",
+      disabled: !tabsAfter(bar, tab.id).length,
+      run: () => void app.closeTabsAfter(tab.id, stage),
+    },
+  );
   return items;
 }
 
@@ -118,16 +191,17 @@ export function groupItems(
     step(-1, back),
     step(1, forth),
     { label: "Ungroup", separated: true, run: () => void app.ungroup(group.id) },
-    { label: "Close group", run: () => void app.closeGroup(group.id) },
+    { label: "Close all tabs", run: () => void app.closeGroup(group.id) },
   ];
 }
 
 /** A second menu where the pointer last asked for one. */
 let lastPoint = { clientX: 0, clientY: 0 };
+let lastPage: Document | undefined;
 function openAt(items: MenuItem[]): void {
   const { clientX, clientY } = lastPoint;
   const event = new MouseEvent("contextmenu", { clientX, clientY });
-  openMenu(event, items);
+  openMenu(event, items, lastPage);
 }
 
 /** `openMenu`, remembering the place for a menu that follows it. */
@@ -135,6 +209,7 @@ export function openActions(event: Event, items: MenuItem[]): void {
   const target = event.currentTarget as HTMLElement;
   const { clientX = 0, clientY = 0 } = event as MouseEvent;
   const rect = target.getBoundingClientRect();
+  lastPage = target.ownerDocument;
   lastPoint = clientX || clientY ? { clientX, clientY } : { clientX: rect.left, clientY: rect.bottom };
   openMenu(event, items);
 }

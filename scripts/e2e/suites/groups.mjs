@@ -147,6 +147,14 @@ async function createAndClose(dir) {
   await app.sees(one, /127\.0\.0\.1: bytes/);
 
   await app.command(one, "tabActivate", a);
+  // The button of the label has its room already: the pointer moves no tab.
+  const places = () => Promise.all([a, d].map((id) => box(one, inBar(`tab:${id}`))));
+  await mouse(one, "mouseMoved", 1, 1);
+  const still = JSON.stringify(await places());
+  await mouse(one, "mouseMoved", ...(await point(one, `${inBar(`group:${group.id}`)} button`)));
+  await sleep(100);
+  check(JSON.stringify(await places()) === still, "the tabs moved under the pointer");
+
   await click(one, `.bar [data-row="group:${group.id}"] button`);
   await until("the group to collapse", async () => (await active(one)).groups[0].collapsed);
   await agree(one, "collapsed");
@@ -157,10 +165,10 @@ async function createAndClose(dir) {
 
   await click(one, `.bar [data-row="group:${group.id}"] button`, "right");
   const before = await tree(one.pid);
-  await menuItem(one, "Close group");
+  await menuItem(one, "Close all tabs");
   const dialog = await until("the dialog", async () => (await app.ui(one)).dialog);
   check(dialog.type === "closeGroup" && dialog.tabs === 2, JSON.stringify(dialog));
-  check(dialog.items.some((i) => i.processes.some((p) => /ping/i.test(p))), "ping is not listed");
+  check(dialog.kinds.some((k) => k.kind === "processes" && k.rows.some((r) => /ping/i.test(r.detail))), "ping is not listed");
   await app.evaluate(one, "__dogear.confirmDialog()");
   await ordered(one, letters, "a d");
   check((await active(one)).groups.length === 0, "the group stayed");

@@ -7,12 +7,15 @@
     workspace,
     tabId,
     look,
+    active = true,
     root = null,
     copy = (text) => void navigator.clipboard.writeText(text),
   }: {
     workspace: Workspace;
     tabId: string;
     look: EditorLook;
+    /** Another pane has the keyboard when it is not, and what arrives late leaves it there. */
+    active?: boolean;
     /** The project folder, for the paths completion offers. */
     root?: string | null;
     /** To the clipboard, for text that can no longer be saved. */
@@ -39,6 +42,9 @@
 
   /** Asked for before the file was on screen. */
   let wanted = false;
+  $effect(() => {
+    if (!active) wanted = false;
+  });
 
   export function focus() {
     if (editor && shownId === tabId) editor.focus();
@@ -127,7 +133,7 @@
       const target = workspace.takeReveal(tabId);
       if (!target) return;
       sessionOf(tabId)?.reveal(target.line, target.column);
-      editor?.focus();
+      if (active) editor?.focus();
     });
   });
 

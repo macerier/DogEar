@@ -7,6 +7,8 @@ export const ACK_STEP = 32 * 1024;
 const ACK_IDLE_MS = 100;
 /** A window drag changes the size many times a second; the shell hears of it this often at most. */
 export const RESIZE_MS = 50;
+/** While a separator is dragged, a size is told only once it has stayed this long. */
+export const RESIZE_STILL_MS = 200;
 /** How often the text of the shell tabs that changed is saved. */
 export const HISTORY_SAVE_MS = 10_000;
 /**
@@ -42,6 +44,7 @@ export class TerminalSession {
   private sent: Size | undefined;
   private wanted: Size | undefined;
   private resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  private held = false;
   /** What runs; unknown until a start has answered, and nothing is saved until then. */
   private kind: StartKind | undefined;
   /** Something was run here: a new shell that only greets must not replace the saved text. */
@@ -200,7 +203,18 @@ export class TerminalSession {
   private onResize(size: Size): void {
     if (this.disposed || this.stopped || !this.generation) return;
     this.wanted = size;
-    if (this.resizeTimer === undefined) this.sendResize();
+    if (this.held) this.sendResizeIn(RESIZE_STILL_MS);
+    else if (this.resizeTimer === undefined) this.sendResize();
+  }
+
+  /** While on, only a size that stays is told; switching off tells the last one at once. */
+  holdResizes(on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    if (on) return;
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = undefined;
+    this.sendResize();
   }
 
   /** At once, then again after the pause if the size changed meanwhile. */
@@ -210,10 +224,15 @@ export class TerminalSession {
     if (!size || (size.cols === this.sent?.cols && size.rows === this.sent.rows)) return;
     this.sent = size;
     this.enqueue((ref) => this.backend.ptyResize(ref, size.cols, size.rows));
+    this.sendResizeIn(RESIZE_MS);
+  }
+
+  private sendResizeIn(ms: number): void {
+    clearTimeout(this.resizeTimer);
     this.resizeTimer = setTimeout(() => {
       this.resizeTimer = undefined;
       this.sendResize();
-    }, RESIZE_MS);
+    }, ms);
   }
 
   private resetResize(): void {

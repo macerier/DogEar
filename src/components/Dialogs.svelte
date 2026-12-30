@@ -14,6 +14,7 @@
     closeSessions: { title: "Close these sessions?", confirm: "Close sessions" },
     closeTab: { title: "Close this terminal?", confirm: "Close terminal" },
     closeGroup: { title: "Close this group?", confirm: "Close group" },
+    closeTabs: { title: "Close these tabs?", confirm: "Close tabs" },
     removeProject: { title: "Remove this project?", confirm: "Remove project" },
     closeApp: { title: "Close DogEar?", confirm: "Close" },
     paste: { title: "Paste multiple lines?", confirm: "Paste" },
@@ -79,6 +80,12 @@
   {#key dialog}
     <dialog
       {@attach show}
+      onclickcapture={(e) => {
+        // The second click of a double click began on the question this one replaced.
+        if (e.detail <= 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       aria-labelledby="dialog-title"
       onkeydown={onKeydown}
       oncancel={(e) => {
@@ -101,6 +108,8 @@
               ? "Delete this folder?"
             : dialog.type === "closeTab" && unsaved.length
               ? "Save your changes?"
+            : dialog.type === "closeTabs" && dialog.tabs === 1
+              ? "Close this tab?"
               : texts[dialog.type].title}
       </h1>
       {#if dialog.type === "stopping"}
@@ -125,9 +134,11 @@
         </ul>
         {#if busy}
           <p class="warning">
-            {busy === 1
-              ? "1 of them is still working or needs your answer."
-              : `${busy} of them are still working or need your answer.`}
+            {dialog.items.length === 1
+              ? "It is still working or needs your answer."
+              : busy === 1
+                ? "1 of them is still working or needs your answer."
+                : `${busy} of them are still working or need your answer.`}
             {dialog.behind ? "Closing stops what they are doing, except in background sessions." : "Closing stops what they are doing."}
           </p>
         {/if}
@@ -273,7 +284,7 @@
           {/if}
         </p>
         {#if dialog.isDefault}<p>It is the default for new tabs; Shell takes its place.</p>{/if}
-      {:else if dialog.items.length || dialog.type === "closeGroup" || unsaved.length || gone.length}
+      {:else if dialog.type === "closeGroup" || dialog.type === "closeTabs"}
         {#if dialog.type === "closeGroup"}
           {#if dialog.changed}<p>The group has changed since you were asked.</p>{/if}
           {const what = $derived(dialog.mixed ? "tab" : "terminal")}
@@ -281,7 +292,26 @@
             <strong>{dialog.name}</strong> and its {dialog.tabs === 1 ? what : `${dialog.tabs} ${what}s`}
             will be closed.
           </p>
+        {:else}
+          <p class="name">
+            {#if dialog.name !== undefined}<strong>{dialog.name}</strong>:{/if}
+            {dialog.tabs === 1 ? "1 tab" : `${dialog.tabs} tabs`} will be closed.
+          </p>
         {/if}
+        {#each dialog.kinds as kind (kind.kind)}
+          {#if kind.alone && kind.rows.length === 1}
+            <p class="name"><strong>{kind.rows[0].label}</strong> {kind.alone}</p>
+          {:else}
+            <p class={{ warning: kind.warning }}>{kind.title}</p>
+            <ul>
+              {#each kind.rows as row (row.id)}
+                <li><strong>{row.label}</strong> {row.detail}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+        {#if dialog.claude}<p class="dim">The Claude conversations stay in Past sessions.</p>{/if}
+      {:else if dialog.items.length || unsaved.length || gone.length}
         {#if unsaved.length === 1}
           <p class="name"><strong>{unsaved[0]}</strong> has unsaved changes.</p>
         {:else if unsaved.length}
@@ -310,11 +340,24 @@
               ? "DogEar is not saving its state, so unsaved text would not come back at the next start."
               : "DogEar could not save its state, so unsaved text may not come back at the next start."}
           </p>
+        {:else if gone.length && keep}
+          {const these = $derived(gone.length === 1 ? "this text" : "these texts")}
+          <p class="warning">
+            {keep === "lost"
+              ? `The draft could not be written, so closing loses ${these}.`
+              : keep === "off"
+              ? `DogEar is not saving its state, so ${these} would not come back at the next start.`
+              : `DogEar could not save its state, so ${these} may not come back at the next start.`}
+          </p>
         {:else if unsaved.length && closing}
           <p class="dim">Text kept for next time comes back when DogEar starts again.</p>
         {/if}
         {#if dialog.items.length}
-          <p>These processes are still running and will be stopped:</p>
+          <p>
+            {dialog.items.length === 1 && dialog.items[0].processes.length === 1
+              ? "This process is still running and will be stopped:"
+              : "These processes are still running and will be stopped:"}
+          </p>
           <ul>
             {#each dialog.items as item}
               <li><strong>{item.label}</strong> {item.processes.join(", ")}</li>
@@ -390,7 +433,9 @@
                 ? added
                 : taken && !taken.conflicts.length
                 ? "Copy"
-                : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
+                : dialog.type === "closeTabs"
+                  ? `Close ${dialog.tabs === 1 ? "tab" : `${dialog.tabs} tabs`}`
+                  : texts[dialog.type].confirm}{dialog.type === "paste" ? " (Alt+P)" : ""}</button
         >
         {/if}
       </footer>

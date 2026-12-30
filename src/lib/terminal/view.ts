@@ -1,5 +1,6 @@
 // What the session layer needs from a terminal; xtermView.ts is the real one.
 import type { Settings } from "../contract";
+import type { Box } from "../panes/geometry";
 
 export interface Size {
   cols: number;
@@ -8,6 +9,11 @@ export interface Size {
 
 export interface Disposable {
   dispose(): void;
+}
+
+export interface Renderer extends Disposable {
+  /** Its context is gone, which is reported only after a while. */
+  lost?(): boolean;
 }
 
 export interface ViewEvents {
@@ -20,6 +26,10 @@ export interface TerminalView extends Size {
   write(data: string | Uint8Array, done?: () => void): void;
   show(): void;
   hide(): void;
+  /** Where it lies in the host, by style only; null: it fills the host. */
+  place(box: Box | null): void;
+  /** Into the host of another window, with all it holds; to be placed, shown and fitted after. */
+  moveTo(host: HTMLElement): void;
   /** Adapts to the container; only meaningful while shown. */
   fit(): void;
   /** Laid out unseen for one fit, when no terminal is on screen; `ready` runs before the fit. */
@@ -47,6 +57,6 @@ export interface TerminalView extends Size {
   /** From here on, `history` leaves out what the terminal holds now. */
   forgetHistory(): void;
   /** Null when WebGL cannot start. */
-  attachWebgl(onContextLoss: () => void): Disposable | null;
+  attachWebgl(onContextLoss: () => void): Renderer | null;
   dispose(): void;
 }

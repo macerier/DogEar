@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0
+
+- The area under the tab bar can be split into panes. Drag a tab onto a pane, use "Split right" or "Split down" in its menu, or press Ctrl+Shift+E or Ctrl+Shift+O. Each project keeps its own split over a restart. [The guide](GUIDE.md#split-panes) has the other keys.
+- A tab can move to [a window of its own](GUIDE.md#tabs-in-windows-of-their-own), from its menu or by dragging it out, and its program goes on without a restart. The windows come back at the next start.
+- "Close all tabs" on a project or a group, and "Close other tabs" and "Close tabs to the right" on a tab, close several tabs with one question.
+- A group shows as one tinted block with a line in its colour, with a gap before and after.
+- A dropped path is now quoted by the rules of the tab's shell, or for Claude Code when it runs there. Before, only a space brought quotes, so a name with `&` was inserted as it was.
+- A file tab dragged over the panes is now shown there. To insert its path, hold Ctrl; to take it into another window as a tab, hold Shift. Before, it became a dragged file about 40 pixels below the tab bar.
+- In a split area, a file opened from a terminal goes to another pane. "Open files from a terminal in another pane" under General in Settings turns this off.
+- "Close group" in a group's menu is now "Close all tabs". It also asks when more than three tabs would close, and lists the Claude sessions among them.
+- 0.2.x reads the list of projects saved by 0.3.0; only the split panes and the windows are lost. See [Going back from 0.3.0](GUIDE.md#going-back-from-030).
+- Fixed: in 0.2.2, an older answer to the question about closing could close DogEar while a newer question was open.
+- Fixed: when DogEar asked a second time before closing, it could leave out a program in a tab attached to a background session.
+- Fixed: DogEar could close without asking and lose the text of a file that had been deleted from disk, when its draft or the list of tabs could not be written.
+- Fixed: after the interface had hung and reloaded, "Close" in the Windows dialog about closing did nothing.
+- Fixed: a terminal shown again after its height had shrunk, for example because the window was made lower while another tab was open, could stay scrolled up and not follow new output until you typed.
+- Fixed: in a full tab bar, the tabs changed width under the pointer.
+- Fixed: the arrow of an empty scroll bar could show below the last row of a terminal.
+
 ## 0.2.2
 
 - Closing lists the background sessions of the tabs concerned and asks whether to leave them running or stop them. Leaving them is the default. A session that is working, or waits for a permission or an answer to a question, brings up the question by itself.

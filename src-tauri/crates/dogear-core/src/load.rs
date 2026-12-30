@@ -95,9 +95,15 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
     migrate(&mut object);
     clamp_numbers(&mut object);
     let files = files_given(&object);
+    let areas = areas_given(&object);
+    // Every version that has windows writes the key, also when there is none.
+    let before_windows = !object.contains_key("windows");
     match serde_json::from_value::<State>(Value::Object(object)) {
         Ok(mut state) => {
-            let repaired = normalise(&mut state) || no_projects || files_read(&state) < files;
+            // Before `normalise`, which drops and adds some itself.
+            let unread = areas_read(&state) < areas;
+            let repaired =
+                normalise(&mut state) || no_projects || unread || files_read(&state) < files;
             let mut loaded = empty(LoadOutcome::Ok);
             loaded.state = state;
             loaded.repaired = repaired;
@@ -110,9 +116,10 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
                 keep_original(folder, &bytes, detail, options, &mut loaded);
             }
             // Here, before anything can be saved over the file.
-            if version < u64::from(STATE_VERSION) {
+            let older = version < u64::from(STATE_VERSION);
+            if older || before_windows {
                 // Named after the version that wrote it: `state.v1.json`, `state.v2.json`.
-                loaded.converted = true;
+                loaded.converted = older;
                 if let Err(error) = keep_old(folder, version.max(1), &bytes, options) {
                     loaded.saving_enabled = false;
                     loaded
@@ -290,6 +297,25 @@ fn files_read(state: &State) -> usize {
     state.file_tabs().count()
 }
 
+/// The windows of the file and the trees of panes, in projects and windows.
+fn areas_given(object: &Map<String, Value>) -> usize {
+    let has_panes = |area: &&Value| area.get("panes").is_some_and(|panes| !panes.is_null());
+    let list = |key| match object.get(key) {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+    };
+    // Something else in place of the list counts as one window that was not read.
+    let odd = object.get("windows").is_some_and(|w| !w.is_array());
+    let areas = list("projects").iter().chain(list("windows"));
+    usize::from(odd) + list("windows").len() + areas.filter(has_panes).count()
+}
+
+fn areas_read(state: &State) -> usize {
+    let projects = state.projects.iter().filter(|p| p.panes.is_some()).count();
+    let windows = state.windows.iter().filter(|w| w.panes.is_some()).count();
+    state.windows.len() + projects + windows
+}
+
 /// Brings an older layout up to the current one. Versions 2 and 3 only added fields, so
 /// their defaults are all there is to do.
 fn migrate(object: &mut Map<String, Value>) {
@@ -302,9 +328,17 @@ fn clamp_numbers(object: &mut Map<String, Value>) {
             clamp_integer(panels, key, i64::MIN, i64::MAX);
         }
     }
-    if let Some(Value::Object(window)) = object.get_mut("window") {
-        for key in ["x", "y", "width", "height"] {
-            clamp_integer(window, key, i32::MIN.into(), i32::MAX.into());
+    let clamp_bounds = |bounds: Option<&mut Value>| {
+        if let Some(Value::Object(bounds)) = bounds {
+            for key in ["x", "y", "width", "height"] {
+                clamp_integer(bounds, key, i32::MIN.into(), i32::MAX.into());
+            }
+        }
+    };
+    clamp_bounds(object.get_mut("window"));
+    if let Some(Value::Array(windows)) = object.get_mut("windows") {
+        for window in windows {
+            clamp_bounds(window.get_mut("bounds"));
         }
     }
 }
@@ -376,11 +410,8 @@ fn normalise(state: &mut State) -> bool {
                 tab.cwd.clone_from(&project.path);
             }
         }
-        let tabs = &project.tabs;
-        if !tabs.iter().any(|t| Some(t.id) == project.active_tab_id) {
-            project.active_tab_id = tabs.first().map(|t| t.id);
-        }
     }
+    state.repair_areas();
     let projects = &state.projects;
     if !projects
         .iter()

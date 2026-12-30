@@ -5,8 +5,7 @@
 // Explorer's own drag loop and the choice of the window under a real pointer.
 //
 // The outward drags run the real OLE loop, which gets posted messages for a mouse; only where
-// there is no real pointer, and in a window shown as usual: one opened off screen gets its drop
-// target on fewer windows of the web view, and the loop finds none.
+// there is no real pointer, and in a window shown as usual, on the screen.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as app from "../lib/app.mjs";
@@ -17,7 +16,7 @@ import { startOne } from "./input.mjs";
 
 const evaluate = app.evaluate;
 const hint = (one) => evaluate(one, "document.querySelector('.drop-target')?.textContent.trim() ?? null");
-const says = (one, text) => until(`the target to say ${text}`, async () => (await hint(one)) === text);
+export const says = (one, text) => until(`the target to say ${text}`, async () => (await hint(one)) === text);
 
 /** The middle of an element, near its top when it is tall, in CSS pixels. */
 const middle = (selector) =>
@@ -38,7 +37,7 @@ const emptyTree = `(() => { const r = document.querySelector(".files .scroller")
                             return { x: r.left + r.width / 2, y: r.bottom - 40 }; })()`;
 
 /** `drag(one, "enter", zone, paths)`: resolves with whether the target would copy. */
-const drag = async (one, phase, zone, paths = [], point = zoneOf(zone)) => {
+export const drag = async (one, phase, zone, paths = [], point = zoneOf(zone)) => {
   const answer = await evaluate(
     one,
     `(() => {
@@ -232,7 +231,7 @@ const tick = (one) =>
  * Drags with a real OLE loop from `from` to `to`, both expressions for a point: the page's pointer
  * starts it, and the loop gets posted messages instead of a mouse. `during` runs while it holds.
  */
-async function outward(one, from, to, { through = [], hold = 1500, escape = false, during } = {}) {
+export async function outward(one, from, to, { through = [], hold = 1500, escape = false, during, modifiers = 0 } = {}) {
   const start = await evaluate(one, from);
   const target = await evaluate(one, to);
   check(start && target, "nothing to drag or to drop on");
@@ -244,7 +243,7 @@ async function outward(one, from, to, { through = [], hold = 1500, escape = fals
   );
   if (!armed) return false;
   const mouse = (type, x, y) =>
-    one.page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1 });
+    one.page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, modifiers });
   await mouse("mousePressed", start.x, start.y);
   for (const point of [{ x: start.x + 8, y: start.y }, ...through]) await mouse("mouseMoved", point.x, point.y);
   await during?.();
@@ -308,7 +307,8 @@ async function outOfTheWindow(dir) {
   await evaluate(one, `__dogear.activateTab(${JSON.stringify(tab.id)})`);
   const fileTab = middle(".bar .tab.file");
   const at = await evaluate(one, fileTab);
-  await outward(one, fileTab, zoneOf("content"), { through: [{ x: at.x, y: at.y + 60 }] });
+  // Over the panes a tab is shown there; with Ctrl it is its file.
+  await outward(one, fileTab, zoneOf("content"), { through: [{ x: at.x, y: at.y + 60 }], modifiers: 2 });
   // Nothing ran: it lands behind the path that is still on the line.
   await app.sees(one, />inside\.txtother\.txt/);
   const after = (await active(one)).project;

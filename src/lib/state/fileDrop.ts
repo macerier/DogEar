@@ -3,6 +3,9 @@
 import type { PathKind } from "../contract";
 import { nameOf, parentOf, pathKey, relativeTo } from "../files/paths";
 import type { TreeRow } from "../files/tree";
+import { quotePath, type Claude, type Shell } from "./pathQuote";
+
+export { claudeIn, shellOf } from "./pathQuote";
 
 /** The parts of the window that say something about a drop; `data-drop-zone` in the markup. */
 export type ZoneKind = "content" | "tabs" | "projects" | "tree";
@@ -17,6 +20,9 @@ export interface Box {
 export interface Zone {
   kind: ZoneKind;
   box: Box;
+  /** The pane, where the content is split, and the height of its header. */
+  tab?: string;
+  head?: number;
 }
 
 /** What of this window is dragged, when the drag started here; null for one from outside. */
@@ -41,7 +47,7 @@ export interface DropContext {
 
 export type DropOffer = { zone: ZoneKind; label: string } & (
   | { action: "insert"; tabId: string }
-  | { action: "open" }
+  | { action: "open"; pane?: string }
   | { action: "addProject" }
   | { action: "copy"; dir: string }
   | { action: null }
@@ -120,6 +126,8 @@ export interface PathStyle {
   from: string | null;
   /** Images are written in full: Claude Code attaches a pasted image only by its whole path. */
   wholeImages?: boolean;
+  shell?: Shell;
+  claude?: Claude;
 }
 
 /** What Claude Code attaches as an image. */
@@ -137,15 +145,15 @@ function wslPath(path: string): string {
 }
 
 /** Several paths as one line of text, without an Enter. */
-export function terminalPaths(paths: string[], { wsl, from, wholeImages }: PathStyle): string {
+export function terminalPaths(paths: string[], style: PathStyle): string {
+  const { wsl, from, wholeImages, shell = "other", claude = "no" } = style;
   return paths
     .map((full) => {
       const whole = from === null || (wholeImages && IMAGE.test(full));
       const relative = whole ? full : relativeTo(from, full);
       const path = relative === full ? full : relative.replaceAll("/", "\\");
       if (wsl) return `'${wslPath(path)}'`;
-      // Only a space, as Windows Terminal.
-      return path.includes(" ") ? `"${path}"` : path;
+      return quotePath(path, shell, claude);
     })
     .join(" ");
 }

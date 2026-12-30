@@ -6,7 +6,77 @@ The [README](README.md) says what DogEar is and how to install it. This guide co
 
 The sidebar is a tree of projects, their groups and their tabs, which are terminals or [open files](#files). The tab bar shows the tabs of the active project, with each group's tabs after its label. A group belongs to one project and has a name and an optional colour.
 
-To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the tabs stay) or closes it together with its tabs. A collapsed group hides its tabs, except the one on screen. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
+To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the tabs stay) or closes all its tabs. A collapsed group hides its tabs, except the active one. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
+
+A group shows as one tinted block with a line in its colour, under it in the tab bar and at its left in the tree, with a gap before and after. A tab released in the gap next to a group stays outside it.
+
+## Split panes
+
+The area under the tab bar can be split into panes, side by side or one above the other, and a pane can be split again. Each pane shows one tab, a terminal or a file. When there is more than one, each has a header with the tab's name and mark. Every project has its own split.
+
+The tab bar still lists all the tabs. A click on a tab that is in a pane goes to that pane. A click on any other tab shows it in the focused pane, in place of what was there, and a new tab opens there too.
+
+### Splitting
+
+Drag a tab from the tab bar or the tree onto a pane. Near an edge, within a quarter of the pane, it splits the pane on that side. In the middle, the pane shows that tab instead, and two tabs that are both on screen change places. DogEar outlines where the tab would go, and Esc cancels. There is no outline where a release would change nothing or a pane would get too small, or for a tab of another project. Groups cannot be dropped on panes.
+
+A tab's menu has "Split right" and "Split down", and Ctrl+Shift+E and Ctrl+Shift+O do the same for the active tab. A tab that is not on screen goes into a new pane beside the focused one. A tab that is on screen stays, and the new pane beside it shows the next tab that is not on screen, or a new terminal of the default profile if there is none. A pane is at least 220 by 120 pixels; when there is no room, the two items are greyed out and say so.
+
+### Moving, resizing and closing panes
+
+- Drag a pane header onto another pane. The edges and the middle work as for a tab.
+- Drag the line between two panes to resize them. A double-click on it makes the panes of that row or column equal. The line also takes the keyboard: arrows, Home and End move it, and Enter makes the panes equal.
+- The button in a header, a double-click on the header or Ctrl+Shift+X maximises a pane, and the same brings the others back. While a pane is maximised, a tab can only be dropped in its middle.
+- The × in a header, "Close pane" or Ctrl+Shift+Q closes the pane. The tab stays open, in the tab bar.
+- Closing the tab itself puts the next tab that is not on screen into its pane. With none, the pane goes away.
+
+The menu of a pane header is the menu of its tab, with "Split right", "Split down", "Maximise pane" or "Restore panes", "Close pane" and "Even out panes" first.
+
+The split of each project, the sizes of its panes and the tab in each are kept over a restart. Maximising is not kept: after a restart all panes show.
+
+### Keys for panes
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+E, Ctrl+Shift+O | Split right, split down |
+| Ctrl+Alt+arrows | Go to the pane on that side |
+| Ctrl+Alt+Shift+arrows | Change places with the tab on that side |
+| Ctrl+Shift+X | Maximise the pane, or restore the panes |
+| Ctrl+Shift+Q | Close the pane |
+| Ctrl+Shift+U | Even out the panes |
+
+The arrows, Ctrl+Shift+X, Ctrl+Shift+Q and Ctrl+Shift+U count only when the area is split. With one pane, a program in the terminal gets them as before, and in the editor Ctrl+Alt+Up and Ctrl+Alt+Down add a cursor. Ctrl+Shift+E and Ctrl+Shift+O are always DogEar's. All these keys work from a terminal, a file or a pane header, and not from the tree, a dialog, Settings or the Sessions view. AltGr does not count as Ctrl+Alt.
+
+## Tabs in windows of their own
+
+A tab can move to a window of its own. The program in it goes on without a restart, a file keeps its text, undo history, cursor and scroll position, and the keyboard follows the tab. Such a window has a tab bar and panes, with no sidebar, file tree, Settings or Sessions view. It can hold several tabs, also of different projects, and can be split like the main window. It has no groups; a tab from a group with a colour carries a small square of that colour. The window is named after its active tab.
+
+### Moving tabs
+
+The menu of a tab or of a pane header has "Move to new window", and in another window also "Move to main window". For each other window there is also "Move to" followed by the title of its active tab.
+
+You can also drag a tab or a pane header out of its window:
+
+- Over the panes or the tab bar of another DogEar window, the tab goes there, with the same edges and middle as above.
+- Away from the other DogEar windows, a new window opens at that spot, as large as the tab's pane was, or 900 by 600 for a tab that was not on screen. On the sidebar or the title bar of another DogEar window nothing happens.
+- Dragging the only tab of a window moves the window.
+- Over the main window while it shows another project, the tab goes back to its own project, which comes up.
+
+While the pointer is outside, DogEar shows what a release will do, with an outline or a line in the other window, or with "New window", "Move window" or "File" in the window you started in. The pointer changes where a release would do nothing. Esc cancels. A file tab goes out [as a file](#out-of-dogear); hold Shift to move the tab itself.
+
+In the main window, a tab that is in another window stays in the tree and in the tab bar, with a small arrow mark, and a click brings that window to the front. When all the tabs of a project are in other windows, the main window says so and offers "Bring them back".
+
+### Working in another window
+
+Shortcuts act on the window you are in. Ctrl+Shift+T opens the new tab there, in the project of the active tab, and Ctrl+P searches that project's files. Ctrl+1 to Ctrl+9, Ctrl+Shift+A, F6 and Settings bring the main window to the front. Files can be dropped onto the other windows as onto the main one. A question appears in the window where you asked for it, and the other windows take no input until you answer. While Settings or the Sessions view are open, the other windows go on working.
+
+### Closing windows and restarting
+
+Closing one of these windows closes none of its tabs. They go back to the main window, their programs go on and nothing is asked. A window that has no tabs left goes away.
+
+Closing the main window closes DogEar, with one question for everything. The windows are remembered, also when you use "Close all windows" on the taskbar. At the next start they come back with their tabs, splits and places, maximised if they were, and their terminals start then, whichever project they belong to. A window whose monitor is gone opens on one that is there.
+
+If the interface has to restart, for instance after the WebView2 page crashes, all windows close and come back, and the programs in the terminals are ended, as before.
 
 ## Claude Code sessions
 
@@ -56,7 +126,7 @@ The last row also matters for [saved terminal history](#saved-terminal-history).
 
 ### The state of a session
 
-Each tab has a mark in the tree and in the tab bar, and hovering it says the same in words. These are the marks of Claude tabs; the last two can show on any tab:
+Each tab has a mark in the tree, in the tab bar and, when the area is split, in the header of its pane. Hovering it says the same in words. These are the marks of Claude tabs; the last two can show on any tab:
 
 | Mark | Meaning |
 |---|---|
@@ -83,17 +153,17 @@ The rings stand still when animation effects are turned off in Windows.
 
 Projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions, and those you have already looked at, are not counted as waiting.
 
-The same two counts stand on the Sessions button at the top of the sidebar. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the window title, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
+The same two counts stand on the Sessions button at the top of the sidebar. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the title of the main window, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
 
-A waiting session counts as looked at after its tab has been on screen for about a second, with the DogEar window in front. Going past it with Ctrl+Tab does not count. If it finishes while you are on its tab, it is never counted. A session that needs an answer leaves the counts in the same way but keeps its orange mark, because it is still blocked. Once Claude works again and stops, or asks something new, the session is counted again. The exception is a second question from a subagent that arrives while one you have seen is still open. A restart of DogEar changes nothing here.
+A waiting session counts as looked at after its tab has been on screen for about a second, with its window in front. In a split area this goes for every pane, not only the focused one. Going past it with Ctrl+Tab does not count. If it finishes while its tab is on screen, it is never counted. A session that needs an answer leaves the counts in the same way but keeps its orange mark, because it is still blocked. Once Claude works again and stops, or asks something new, the session is counted again. The exception is a second question from a subagent that arrives while one you have seen is still open. A restart of DogEar changes nothing here.
 
-"Mark as unread" in a tab's menu puts the session back in the counts. If its tab is on screen, it stays there until you leave the tab or the window and come back.
+"Mark as unread" in a tab's menu puts the session back in the counts. If its tab is on screen, it stays there until you hide the tab or leave the window, and then come back.
 
 A terminal tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
 
 ### The Sessions view
 
-Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Waiting sessions you have looked at are marked "seen" and listed after the others; the filter shows their number separately. Click a row to go to its tab; Escape goes back to the terminal.
+Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Waiting sessions you have looked at are marked "seen" and listed after the others; the filter shows their number separately. Click a row to go to its tab, in whichever window it is; Escape goes back to the terminal.
 
 The × on a row, or Delete, closes one session. A session that only waits for your next message closes without a question, unless Claude left a shell command running; its conversation stays in Past sessions. One that works or needs an answer asks first.
 
@@ -156,7 +226,7 @@ A tab keeps its conversation when the session in it is moved, and follows the co
 
 A copy writes no transcript before its first turn ends. If the tab has to resume while the copy has none and is no longer running, it resumes the session the copy was moved from, which holds the same conversation. When DogEar cannot read Claude Code's files at that moment, it tries the copy instead, and if that fails, the tab tries again at its next start. Once the copy has a transcript, Past sessions lists both.
 
-When a tab would resume a session that is running in the background, after a restart or when you open it from Past sessions, it starts as a plain shell and asks above the terminal:
+When a tab would resume a session that is running in the background, after a restart or when you open it from Past sessions, it starts as a plain shell and asks above the terminal. In a split area the question is at the top of that tab's pane, and several panes can ask at once. The choices are:
 
 | Choice | What happens | What to expect |
 |---|---|---|
@@ -169,11 +239,11 @@ When the session does not stop, DogEar says so and the question stays. When `cla
 
 To attach and stop, DogEar runs the profile's Claude Code: the "Program" field, or the `claude` that the profile's command names, or else the one on the `PATH`. A launcher of your own is not used.
 
-A tab shows a background session after "Open it", after the left arrow, or after you type `claude attach` in the shell of the tab that holds it. It then has its state, title and counts like any other. Any other program you start in that shell is an ordinary program, and closing asks about it as usual. "bg" next to the name marks a background session on the tab, in the tree and in Past sessions, blue while it works. A tab gets the mark once its terminal has started. A tab that does not show its session has a grey diamond and is listed as "Background session" in the Sessions view. It is not counted as working or waiting, and "Close idle" leaves it alone.
+A tab shows a background session after "Open it", after the left arrow, or after you type `claude attach` in the shell of the tab that holds it. It then has its state, title and counts like any other. Any other program you start in that shell is an ordinary program, and closing asks about it as usual. "bg" next to the name marks a background session on the tab, in its pane header, in the tree and in Past sessions, blue while it works. A tab gets the mark once its terminal has started. A tab that does not show its session has a grey diamond and is listed as "Background session" in the Sessions view. It is not counted as working or waiting, and "Close idle" leaves it alone.
 
 #### Closing tabs with background sessions
 
-When you close a tab, a group, a project, several sessions from the Sessions view or DogEar, the question lists the background sessions of those tabs, including tabs that have not started:
+When you close a tab, several tabs, a group, a project, several sessions from the Sessions view or DogEar, the question lists the background sessions of those tabs, including tabs that have not started:
 
 - "Leave it running", the default. Nothing is sent to the session.
 - "Stop it", which runs `claude stop`. An answer or a command in progress is lost, and it can take up to 15 seconds. The conversation is kept.
@@ -202,7 +272,7 @@ To turn off only the left arrow, set `"leftArrowOpensAgents": false` in `%USERPR
 
 ## Closing tabs
 
-When you close a tab, a group, a project or DogEar itself, the programs in the terminals concerned are told that their terminal is closing and have up to 2 seconds to leave. A console program that is still running after that is stopped, and programs with a window stay open. When you close DogEar, it asks its questions and saves first. Then the window disappears, and the process ends once the programs have left or the 2 seconds are over. If you start DogEar again in that moment, it opens after the old one has gone.
+When you close a tab, several tabs, a group, a project or DogEar itself, the programs in the terminals concerned are told that their terminal is closing and have up to 2 seconds to leave. A console program that is still running after that is stopped, and programs with a window stay open. When you close DogEar, it asks its questions and saves first. Then the windows disappear, and the process ends once the programs have left or the 2 seconds are over. If you start DogEar again in that moment, it opens after the old one has gone.
 
 A [background session](#background-sessions) is not one of these programs: it goes on unless you choose to stop it.
 
@@ -211,6 +281,14 @@ The wait is there for Claude Code. It counts a fullscreen session that is killed
 Because Claude Code now leaves by itself, your own `SessionEnd` hooks run when a tab or DogEar closes. A hook that takes longer than about 2 seconds is cut off. A background session does not end at that moment.
 
 Claude Code gets no such moment if DogEar crashes, is ended from Task Manager or by an installer, or the computer loses power. A profile with "Interface" set to "Fullscreen" is not affected by the count of failed starts: its tabs start in fullscreen even after Claude Code has turned it off elsewhere. To turn it back on for the other sessions, run `/tui fullscreen` in Claude Code. An update of Claude Code also resets it.
+
+### Closing several tabs at once
+
+"Close all tabs" closes the tabs of a project or of a group. It is in their menus, and it is a button on their rows in the tree and on a group's label in the tab bar. The button appears when you point at the row or the label. In the tree it also stays visible for the project on screen and for the group of the active tab. Delete on a group does the same. A tab's menu also has "Close other tabs" and "Close tabs to the right", which the tree calls "Close tabs below". These two follow the order of the tab bar, tabs hidden in collapsed groups included, and in another window they go by the bar of that window. "Close all tabs" covers the tabs of the project or group in every window.
+
+The project stays, no file is deleted from disk, and the Claude conversations stay in Past sessions.
+
+One question covers all the tabs. DogEar asks it when one of them would ask if closed by itself, when a Claude session among them is working or needs your answer, and whenever more than three tabs would close. A tab that comes to need attention while the question is open stays open, and DogEar names it. For a group, DogEar asks again.
 
 ## Files
 
@@ -247,6 +325,8 @@ To leave Ctrl+P to the programs in your terminals, turn off "Ctrl+P opens files 
 ### Paths in a terminal
 
 A path printed in a terminal becomes a link if the file or folder exists. Ctrl+click opens a file in a tab, at the line when the path has one. A folder of the active project is shown in the tree, and any other folder in Explorer.
+
+In a split area, a file opened from a terminal goes to another pane, so the terminal stays in view: a pane that already shows a file if there is one, otherwise the pane you used before this one, otherwise the nearest. A file that is already on screen, or that has a tab in another project or window, is shown where it is. If a pane was maximised, all panes come back. To open such files in the pane of the terminal instead, turn off "Open files from a terminal in another pane" under General in Settings. Ctrl+P and the file tree open files in the focused pane.
 
 These forms are recognised:
 
@@ -296,7 +376,7 @@ Indentation follows what the file already uses. Word wrap is on for Markdown and
 | Alt+Shift+drag | Select a rectangle |
 | Alt+Z | Word wrap |
 
-The shortcuts for tabs, projects, the Sessions view, F6, zoom and Ctrl+P work in the editor too.
+The shortcuts for tabs, projects, [panes](#keys-for-panes), the Sessions view, F6, zoom and Ctrl+P work in the editor too.
 
 ### Saving
 
@@ -348,13 +428,15 @@ Drag files or folders from Explorer onto DogEar. While you drag, DogEar labels t
 | The file tree | The files and folders are [copied there](#copying-into-the-file-tree) |
 | A dialog, Settings, the Ctrl+P box or a menu | Nothing |
 
+When the area is split, what you drop on a pane goes to that pane. A terminal gets the paths and the keyboard. On an editor or a pane header, the files open in that pane.
+
 The Sessions view covers the terminals and the editor and takes nothing, while the tab bar and the project list work as usual. Text and links dragged from another program are not accepted, although Windows Terminal accepts them.
 
 A network path is looked at only once you drop it.
 
 ### Paths in a terminal you drop on
 
-A path is put in double quotes only when it contains a space, as Windows Terminal does, and several paths are separated by spaces. A name with a character your shell treats specially, such as `&`, is therefore inserted as it is, so read the line before you press Enter.
+A path is quoted by the rules of the tab's shell, such as PowerShell, cmd or Git Bash, or for Claude Code when it runs there, so that characters such as `&`, `$` or `%` in a name are not taken as commands or expanded. Several paths are separated by spaces. DogEar tells the shell by the name of the program the tab starts. A shell that you start by hand inside it gets the quoting of the outer one, and a shell that DogEar does not know gets plain double quotes, so read the line before you press Enter.
 
 In a tab that runs WSL, because the profile's command or the `shell` setting starts `wsl`, paths are written as `'/mnt/c/...'`, always in single quotes. Claude tabs are never treated this way.
 
@@ -364,16 +446,18 @@ In a Claude tab, an image (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`) is always
 
 ### Out of DogEar
 
-You can drag a file or folder from the file tree, or a file tab off the tab bar, into Explorer or another program. It is always a copy, and the original stays where it is. One item is dragged at a time, and Esc cancels. A file tab keeps being reordered until the pointer is about 40 pixels outside the tab bar, and only from there is it a dragged file.
+You can drag a file or folder from the file tree, or a file tab off the tab bar or the project tree, into Explorer or another program. It is always a copy, and the original stays where it is. One item is dragged at a time, and Esc cancels.
 
-What goes is the file on disk, so unsaved changes are not part of it. When you drag the tab of a file that has them, a note says so. A file that was deleted from disk cannot be dragged.
+A file tab starts as a tab: over the panes it is [shown in a pane](#splitting), like any other. It becomes a file when the pointer leaves the window, or, once it is off the tab bar or the tree, as soon as you hold Ctrl. So to insert its path into a terminal, hold Ctrl. Hold Shift to take it out of the window as a tab, [into another window](#moving-tabs). Before 0.3.0, a file tab became a file about 40 pixels below the tab bar.
 
-Inside DogEar, the same drag does this:
+What goes is the file on disk, so unsaved changes are not part of it. When you drag the tab of a file that has them, a note says so. A file that was deleted from disk cannot be dragged as a file.
+
+Inside DogEar, a dragged file does this:
 
 | Drop on | What happens |
 |---|---|
 | A running terminal | The path is inserted, as described above |
-| The editor or the tab bar | A file from the tree opens. A tab brought back to the tab bar stays where it was |
+| The editor, a pane header or the tab bar | A file from the tree opens. A file tab brought back to the tab bar stays where it was |
 | The project list | DogEar asks, then adds a folder. A file is not accepted |
 | The file tree | Nothing. Dragging does not move files within a project |
 
@@ -495,12 +579,13 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | `confirmMultilinePaste` | `true` | Ask before pasting several lines. |
 | `saveTerminalHistory` | `true` | Keep the text of tabs that do not run Claude between restarts. |
 | `ctrlPOpensFiles` | `true` | Ctrl+P in a terminal opens the file box. With `false` it goes to the program in the terminal. |
+| `openFilesBeside` | `true` | In a split area, a file opened from a terminal goes to another pane. |
 | `idleAfterMinutes` | `60` | Minutes of waiting after which a Claude session is idle, 1 to 10080. |
 | `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`, and `claudeOptions` for a Claude profile set up with fields. |
 
 A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. Until the file is corrected and DogEar restarted, or settings are saved, tabs with a Claude profile open as plain shells and keep their sessions, because the options of their profiles are not known. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
 
-Projects, groups and tabs are stored in `state.json` in the same folder; a file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
+Projects, groups and tabs are stored in `state.json` in the same folder, with the split of each project and the other windows. A file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten, and a list saved by 0.2.x to `state.v3.json`. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
 Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. In a [background session](#background-sessions) they can be those of another tab, so your own scripts should not rely on them there. A Claude profile with "Interface" set adds `CLAUDE_CODE_NO_FLICKER`. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 
@@ -531,7 +616,13 @@ An older version does not always understand what a newer one saved:
 - A `settings.json` in a newer format is read as far as possible and not changed.
 - In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab.
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab. 0.3.0 keeps the formats of 0.2.x. Its `state.json` has new fields for the split panes and the windows, and its `settings.json` has one, `openFilesBeside`. Older versions ignore them and drop them when they next save.
+
+### Going back from 0.3.0
+
+0.2.0, 0.2.1 and 0.2.2 read the list of projects that 0.3.0 saves as it is, so you do not have to touch any file. Uninstall DogEar and run the older installer, or with the portable zip unpack the older version in place of 0.3.0. You lose the split panes and the windows. Projects, groups and tabs stay, the tabs from those windows among them.
+
+The first time 0.3.0 reads a list saved by 0.2.x, it keeps a copy beside it as `state.v3.json`, or as `state.v3-<time>.json` if a different file of that name is there. To go back further, to 0.1.x, follow the steps below as well.
 
 ### Going back from 0.2.0
 
@@ -559,11 +650,19 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 - A console window opened from a tab, for example with `start cmd`, closes with the tab. So does a Java program with a window that was started with `java -jar`.
 - A browser started without a window by a script may keep running after its tab is closed.
 - A command that runs inside the shell itself, such as `Start-Sleep`, does not count as a running program, so closing the tab does not ask first.
-- If the WebView2 page crashes, the app reloads it and all terminals start again.
+- If the WebView2 page crashes, the app reloads it and all terminals start again. Windows of their own close and come back.
 - When the window gets narrower, a program that redraws a block of lines in place can leave repeated rows in the scrollback. The terminal rewraps the old lines into more rows, but the program moves up only as many lines as it printed, so the top of the old block stays.
 - Files copied in Explorer cannot be pasted into a terminal as paths. Drag them onto it instead.
 - Text and links dragged from another program are not accepted.
-- A dropped path is quoted only when it contains a space, so a name with `&` or another character your shell treats specially is not protected.
+- A dropped path can be quoted for the wrong program. A shell started by hand inside a tab gets the quoting of the outer one, and DogEar does not always know whether Claude is running in a tab. A shell that DogEar does not know gets double quotes, which do not protect every character. The quoting for fish and tcsh has not been tried in those shells.
+- In cmd with delayed expansion turned on, `!name!` in a dropped path is still expanded. A path with two `%` signs is written with carets, which work at a cmd prompt and not when a running program reads the line. In PowerShell, a file named `--%` does not reach the program.
+- A selection is lost when a tab moves to a window of another size.
+- When a terminal gets another height, in a pane or in another window, a view that you had scrolled up keeps its last row when it gets lower, give or take a few, and its first row when it gets higher.
+- Notices appear only in the main window.
+- Zoom does nothing in any window while Settings or the Sessions view are open.
+- A program that asks DogEar's windows to close one at a time, more than a quarter of a second apart and another window before the main one, loses that window: its tabs come back in the main one.
+- While you drag outside a window, the words that say what a release will do are in the window where the drag began. If another program covers that spot, you do not see them.
+- Removing a project or closing DogEar does not ask again about what began to work while a background session was being stopped.
 - With "Ctrl+P opens files from terminals" on, programs in a terminal do not get Ctrl+P. Where a shell or Claude Code uses it for the previous command, press the Up arrow or turn the option off.
 - Relative paths in a terminal are read from the folder the tab started in, not from the folder the shell is in now.
 - A file in another encoding, such as Windows-1250, is read as Windows-1252, so some letters look wrong. Saving keeps the bytes of the text you did not change.

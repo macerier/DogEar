@@ -76,8 +76,22 @@ export function freePort() {
 const seen = new Set();
 const roots = new Set();
 
+/**
+ * By PID, between which moments (as FILETIME) a process this run holds to be its own was created.
+ * A PID is used again once its process has gone, and whoever has it then is someone else's.
+ */
+const born = new Map();
+const filetime = (ms) => (BigInt(ms) + 11_644_473_600_000n) * 10_000n;
+
+/** A process that one of ours started by itself, with its time of creation, to be asked for too. */
+export function adopt(parent, pid, created) {
+  check(BigInt(created) >= born.get(parent)[0], `process ${pid} is older than the one said to have started it`);
+  born.set(pid, [BigInt(created) - 10_000n, BigInt(created) + 10_000n]);
+}
+
 export async function tree(pid) {
-  const list = await win("tree", pid);
+  check(born.has(pid), `process ${pid} was not started by this run`);
+  const list = await win("tree", pid, born.get(pid).join(","));
   for (const p of list) seen.add(`${p.pid}:${p.created}`);
   return list;
 }
@@ -97,11 +111,14 @@ export function launch(exe, { stateDir, appdata, args = [], env = {}, cwd = tmpd
   const claude = args.includes("--claude-dir") ? [] : ["--claude-dir", `${stateDir ?? appdata}-claude`];
   // Nor the user's own Windows Terminal: by default a file that does not exist.
   const wt = args.includes("--wt-settings") ? [] : ["--wt-settings", `${stateDir ?? appdata}-wt.json`];
+  const before = Date.now();
   const child = spawn(exe, [...folder, ...claude, ...wt, ...args], {
     cwd,
     env: { ...process.env, ...env, ...(appdata && { APPDATA: appdata }) },
     stdio: "ignore",
   });
+  // The process was made within the call. The system's time of creation may lag by a clock tick.
+  born.set(child.pid, [filetime(before - 100), filetime(Date.now() + 20)]);
   const app = { pid: child.pid, child, exitCode: null };
   app.exited = new Promise((done) =>
     child.on("exit", (code) => {
@@ -133,9 +150,21 @@ export async function mainWindow(app, timeout = 15_000) {
 export const dialogWindow = (app, timeout = 15_000) =>
   until("a native dialog", async () => (await win("windows", app.pid)).find((w) => w.cls === "#32770" && w.visible), timeout);
 
+/** PowerShell now and then fails for a reason of its own: the clean-up asks again, and never throws. */
+async function insist(action) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await action();
+    } catch (error) {
+      console.log(`  clean-up, attempt ${attempt}: ${String(error.message).slice(0, 200)}`);
+      await sleep(500);
+    }
+  }
+}
+
 async function cleanup() {
   for (const app of roots) if (app.exitCode === null) await tree(app.pid).catch(() => {});
-  return seen.size ? win("kill", 0, [...seen].join(",")) : [];
+  return (seen.size && (await insist(() => win("kill", 0, [...seen].join(","))))) || [];
 }
 
 function takeLock() {
@@ -205,8 +234,8 @@ export async function run(tests) {
     clearTimeout(limit);
     clearInterval(monitor);
     const left = await cleanup();
-    const remaining = seen.size ? await win("alive", 0, [...seen].join(",")) : [];
-    console.log(`peak private memory of a started tree: ${Math.round(peak)} MB; left running: ${remaining.length}; stopped at the end: ${left.length}`);
+    const remaining = seen.size ? await insist(() => win("alive", 0, [...seen].join(","))) : [];
+    console.log(`peak private memory of a started tree: ${Math.round(peak)} MB; left running: ${remaining?.length ?? "unknown"}; stopped at the end: ${left.length}`);
     for (let i = 0; i < 20; i++) {
       try {
         rmSync(work, { recursive: true, force: true });

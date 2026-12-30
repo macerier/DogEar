@@ -1,19 +1,32 @@
 <script lang="ts">
   import { openCost, questionText, stopCost } from "../lib/state/background";
   import type { AppController } from "../lib/state/controller";
-  import { activeProject, activeTab, tabTitles } from "../lib/state/snapshot";
+  import { activeTab, titlesOf } from "../lib/state/snapshot";
+  import type { Stage } from "../lib/state/stage";
 
   // Above the terminal of the tab it is about, and only while that one is shown: several tabs
   // can ask, each in its own place, and none takes the keyboard.
-  let { app }: { app: AppController } = $props();
+  let {
+    app,
+    stage = app.main,
+    pane,
+  }: {
+    app: AppController;
+    /** The window it is in. */
+    stage?: Stage;
+    /** The tab whose pane it is in. Without it, over an area that is not split. */
+    pane?: string;
+  } = $props();
   const ui = $derived(app.state);
-  const project = $derived(activeProject($ui.snapshot));
-  const tab = $derived(activeTab(project));
+  const surface = $derived(stage.surface($ui.snapshot));
+  const alone = $derived(surface?.panes ? undefined : activeTab(surface));
+  const tab = $derived(pane === undefined ? alone : surface?.tabs.find((t) => t.id === pane));
   const question = $derived(tab ? $ui.asked[tab.id] : undefined);
-  const name = $derived(project && tab ? tabTitles(project, $ui.settings?.profiles ?? [])[tab.id] : "");
+  const name = $derived(tab ? titlesOf($ui.snapshot, [tab], $ui.settings?.profiles ?? [])[tab.id] : "");
+  const covered = $derived(stage === app.main && $ui.sessionsOpen);
 </script>
 
-{#if tab && question && !$ui.sessionsOpen}
+{#if tab && question && (pane !== undefined || !covered)}
   <div class="question" role="status" data-tab={tab.id}>
     {#if question.ended}
       <p>{name}: the background session has ended. Its conversation can be resumed here.</p>
@@ -57,6 +70,12 @@
   }
   .choices span {
     color: var(--dim);
+  }
+  @container (max-width: 520px) {
+    .choices {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
+    }
   }
   .stopping {
     margin: 4px 0 0;

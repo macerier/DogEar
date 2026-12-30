@@ -3,19 +3,22 @@
   import type { AppController } from "../lib/state/controller";
   import { menu } from "./menu";
 
-  let { app }: { app: AppController } = $props();
+  let { app, page = document }: { app: AppController; /** Of the window it is for. */ page?: Document } =
+    $props();
+  const shown = $derived(($menu?.page ?? document) === page ? $menu : null);
   let element = $state<HTMLElement>();
   let position = $state({ x: 0, y: 0 });
 
   $effect(() => {
-    const open = $menu;
+    const open = shown;
     if (!open) return;
     void tick().then(() => {
       if (!element) return;
       const { offsetWidth, offsetHeight } = element;
+      const { innerWidth, innerHeight } = page.defaultView!;
       position = {
-        x: Math.max(4, Math.min(open.x, window.innerWidth - offsetWidth - 4)),
-        y: Math.max(4, Math.min(open.y, window.innerHeight - offsetHeight - 4)),
+        x: Math.max(4, Math.min(open.x, innerWidth - offsetWidth - 4)),
+        y: Math.max(4, Math.min(open.y, innerHeight - offsetHeight - 4)),
       };
       element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     });
@@ -23,7 +26,7 @@
 
   function close(restore = true) {
     if (restore) {
-      if ($menu?.origin?.isConnected) $menu.origin.focus();
+      if (shown?.origin?.isConnected) shown.origin.focus();
       else app.focusTerminal();
     }
     menu.set(null);
@@ -37,7 +40,7 @@
   /** Up and down go item by item, a row of colours being one; left and right go along the row. */
   function onKeydown(event: KeyboardEvent) {
     const stops = [...element!.querySelectorAll<HTMLElement>(":scope > button:not(:disabled), .choices")];
-    const focused = document.activeElement as HTMLElement;
+    const focused = page.activeElement as HTMLElement;
     const row = focused.closest<HTMLElement>(".choices");
     const at = stops.indexOf(row ?? focused);
     const go = (stop: HTMLElement | undefined) =>
@@ -56,27 +59,34 @@
     event.preventDefault();
     event.stopPropagation();
   }
+
+  $effect(() => {
+    const own = page.defaultView!;
+    const onPress = (event: Event) => {
+      if (shown && !element?.contains(event.target as Node)) close(false);
+    };
+    const onBlur = () => shown && close(false);
+    own.addEventListener("pointerdown", onPress);
+    own.addEventListener("blur", onBlur);
+    return () => {
+      own.removeEventListener("pointerdown", onPress);
+      own.removeEventListener("blur", onBlur);
+    };
+  });
 </script>
 
-<svelte:window
-  onpointerdown={(e) => {
-    if ($menu && !element?.contains(e.target as Node)) close(false);
-  }}
-  onblur={() => $menu && close(false)}
-/>
-
-{#if $menu}
+{#if shown}
   <div
     class="menu"
     role="menu"
-    aria-describedby={$menu.items.some((i) => i.note) ? "menu-note" : undefined}
+    aria-describedby={shown.items.some((i) => i.note) ? "menu-note" : undefined}
     tabindex="-1"
     bind:this={element}
     style:left="{position.x}px"
     style:top="{position.y}px"
     onkeydown={onKeydown}
   >
-    {#each $menu.items as item}
+    {#each shown.items as item}
       {#if item.separated}<hr />{/if}
       {#if item.choices}
         <div class="choices" role="group" aria-label={item.label}>
@@ -93,7 +103,7 @@
           {/each}
         </div>
       {:else}
-        <button class="item" role="menuitem" disabled={item.disabled} onclick={() => choose(item.run)}>
+        <button class="item" role="menuitem" disabled={item.disabled} title={item.title} onclick={() => choose(item.run)}>
           {#if item.color !== undefined}
             <span class="swatch" style:background={item.color} aria-hidden="true"></span>
           {/if}

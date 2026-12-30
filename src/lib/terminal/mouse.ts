@@ -36,6 +36,11 @@ export class SelectionGesture {
     if (button === 0) this.running = !onScrollbar && (!captured || shiftKey);
   }
 
+  /** The press was elsewhere: the release of an earlier one here was never seen. */
+  drop(): void {
+    this.running = false;
+  }
+
   /** What the finished gesture puts on the clipboard, if anything. */
   up(button: number, copyOnSelect: boolean, selection: () => string): string | null {
     if (button !== 0 || !this.running) return null;

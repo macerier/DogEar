@@ -1,8 +1,9 @@
 // The boundary with the Rust backend. Only this file and `files/tauri.ts`, which holds the file
 // commands, call `invoke` or `listen`.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, TauriEvent, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PaneNode, Side } from "./panes/tree";
 
 export interface Tab {
   id: string;
@@ -59,9 +60,34 @@ export interface Project {
   /** An empty group stays until deleted, and is shown after everything else, in this order. */
   groups: Group[];
   lastClaudeProfileId: string | null;
+  /** How the main window is split; null: one pane that shows the active tab. */
+  panes: PaneNode | null;
   /** The project folder does not exist. */
   missing: boolean;
 }
+
+/** A secondary window. Its tabs are still in their projects. */
+export interface WorkWindow {
+  id: string;
+  bounds: { x: number; y: number; width: number; height: number; maximized: boolean };
+  /** In the order of the window; they may be of several projects. */
+  tabs: string[];
+  activeTabId: string | null;
+  panes: PaneNode | null;
+}
+
+/** What has panes of its own: the main window of a project, or a secondary window. */
+export type AreaId = { project: string } | { window: string };
+
+/** Where a new tab is shown: as the active one, in the pane of a tab, or in a new pane beside one. */
+export type OpenAt =
+  | "active"
+  | { pane: string }
+  | { split: { target: string; side: Side } }
+  | { window: string };
+
+/** A window that is there, or a new one with these bounds, in physical pixels. */
+export type WindowTarget = { window: string } | { new: WorkWindow["bounds"] };
 
 /** Sizes are whole pixels. */
 export interface Panels {
@@ -79,6 +105,7 @@ export interface Snapshot {
   activeProjectId: string | null;
   projects: Project[];
   panels: Panels;
+  windows: WorkWindow[];
 }
 
 export type ProfileKind = "command" | "claude";
@@ -228,6 +255,8 @@ export interface Settings {
   idleAfterMinutes: number;
   /** Ctrl+P opens the file box from a terminal too. */
   ctrlPOpensFiles: boolean;
+  /** A file opened from a terminal goes to another pane than that one, when there are two. */
+  openFilesBeside: boolean;
   profiles: Profile[];
 }
 
@@ -427,6 +456,8 @@ export interface SavedHistory {
 }
 
 export interface CloseRequested {
+  /** The number of this question, named by its answer: an older one does nothing. */
+  round: number;
   busy: BusyTab[];
   /** The terminal tabs whose session runs as a background session. */
   behind?: BackgroundListed[];
@@ -474,6 +505,19 @@ export type FileDrag =
   | { type: "drop"; paths: string[]; x: number; y: number }
   | { type: "leave" };
 
+export interface UnderPointer {
+  /** Null is the main window. */
+  window: string | null;
+  x: number;
+  y: number;
+}
+
+export interface Minimised {
+  /** Null is the main window. */
+  window: string | null;
+  minimised: boolean;
+}
+
 export interface Backend {
   appBootstrap(): Promise<Bootstrap>;
   pickFolder(): Promise<string | null>;
@@ -495,7 +539,7 @@ export interface Backend {
    * Drags files of the open projects or tabs out of the window, as copies. Resolves when the
    * drag is over: true when something took them.
    */
-  dragOut(paths: string[]): Promise<boolean>;
+  dragOut(paths: string[], window: string | null): Promise<boolean>;
   /** `dir` is a folder of an open project. */
   copyCheck(dir: string, sources: string[]): Promise<CopyCheck>;
   /** `conflicts` are those of the check that `onConflict` is the answer about. */
@@ -514,9 +558,50 @@ export interface Backend {
     profileId: string | null,
     groupId: string | null,
     cwd?: string,
+    at?: OpenAt,
   ): Promise<Snapshot>;
   tabClose(id: string): Promise<Snapshot>;
+  /** A tab that is not on screen takes the pane of the active one. */
   tabActivate(id: string): Promise<Snapshot>;
+  /** `tab` takes half of the pane of `target`; when they are the same, a hidden tab takes the rest. */
+  paneSplit(target: string, side: Side, tab: string): Promise<Snapshot>;
+  /** `tab` is shown in the pane of `target`; two tabs on screen change places. */
+  panePlace(target: string, tab: string): Promise<Snapshot>;
+  /** The tab stays open. */
+  paneClose(tab: string): Promise<Snapshot>;
+  /** `path`: child indexes from the root of the tree to the split. */
+  panesResize(area: AreaId, path: number[], sizes: number[]): Promise<Snapshot>;
+  /** It becomes active there. Null: a new window beside the one the tab is in. */
+  tabToWindow(id: string, target: WindowTarget | null): Promise<Snapshot>;
+  /**
+   * Which of our windows is under the pointer; null when none is. `x` and `y` are physical pixels
+   * of what the window `from` shows (null: the main one), and so is the answer, of its window.
+   */
+  windowAt(from: string | null, x: number, y: number): Promise<UnderPointer | null>;
+  /**
+   * The tab was let go at that point, over nothing of ours: a new window there, `size` in logical
+   * pixels or the usual one. A window that holds nothing else moves there instead.
+   */
+  tabDropOutside(
+    id: string,
+    from: string | null,
+    x: number,
+    y: number,
+    size: [number, number] | null,
+  ): Promise<Snapshot>;
+  /** Active in its project again; the active project does not change. */
+  tabToMain(id: string): Promise<Snapshot>;
+  /** In the bar of its window only; null is the end. */
+  windowTabMove(id: string, beforeTabId: string | null): Promise<Snapshot>;
+  /** The tabs go back to the main window. */
+  windowClose(id: string): Promise<Snapshot>;
+  /** Shows a window that was just opened; resolves with its inner size in physical pixels. */
+  windowReady(id: string, focus: boolean): Promise<[number, number]>;
+  /** Once nothing of the page is in it any more. */
+  windowDestroy(id: string): Promise<void>;
+  /** Brings a window to the front; null is the main one. */
+  windowFocus(id: string | null): Promise<void>;
+  windowTitle(id: string, title: string): Promise<void>;
   tabRename(id: string, title: string | null): Promise<Snapshot>;
   /** null: not seen. */
   tabSeen(id: string, seen: Seen | null): Promise<Snapshot>;
@@ -567,9 +652,9 @@ export interface Backend {
   openDataFolder(): Promise<void>;
   /** The only request DogEar makes over the network; made when the user asks. */
   updateCheck(): Promise<UpdateAnswer>;
-  closeAck(): Promise<void>;
-  closeConfirm(): Promise<void>;
-  closeCancel(): Promise<void>;
+  closeAck(round: number): Promise<void>;
+  closeConfirm(round: number): Promise<void>;
+  closeCancel(round: number): Promise<void>;
   /** Resolves with the settings as saved; rejects with why they were not. */
   settingsSave(settings: Settings): Promise<Settings>;
   shellsAvailable(): Promise<string[]>;
@@ -600,16 +685,47 @@ export interface Backend {
   /** One for each change. */
   onTabStatus(handler: (status: TabStatus) => void): Promise<Unlisten>;
   onTabBackground(handler: (event: TabBackground) => void): Promise<Unlisten>;
-  onMinimised(handler: (minimised: boolean) => void): Promise<Unlisten>;
-  onFileDrag(handler: (drag: FileDrag) => void): Promise<Unlisten>;
+  onMinimised(handler: (change: Minimised) => void): Promise<Unlisten>;
+  /** Of the window with that id; the main one without. */
+  onFileDrag(handler: (drag: FileDrag) => void, window?: string): Promise<Unlisten>;
 
   // File tabs. The files themselves are in `files/contract.ts`.
   /** `tabId` is the new tab's. A path open in any project makes that tab and project active instead. */
-  fileTabOpen(projectId: string, path: string, groupId: string | null, tabId: string): Promise<Snapshot>;
+  fileTabOpen(
+    projectId: string,
+    path: string,
+    groupId: string | null,
+    tabId: string,
+    at?: OpenAt,
+  ): Promise<Snapshot>;
   /** Sends no snapshot. */
   fileTabView(tabId: string, line: number, column: number, topLine: number): Promise<void>;
   /** For the tabs, in all projects, whose path is `from` or under it. */
   fileTabsRenamed(from: string, to: string): Promise<Snapshot>;
+}
+
+type Dropped = { paths: string[]; position: { x: number; y: number } };
+
+function onDrag(payload: Dropped, type: "enter" | "over" | "drop"): FileDrag {
+  const { x, y } = payload.position;
+  return type === "over" ? { type, x, y } : { type, paths: payload.paths, x, y };
+}
+
+/**
+ * The file drags of a secondary window. Listened to by its label: asking for its web view as an
+ * object would take a permission the page does not have.
+ */
+async function dragsOf(window: string, handler: (drag: FileDrag) => void): Promise<UnlistenFn> {
+  const target = { kind: "Webview", label: `window-${window}` } as const;
+  const on = (event: TauriEvent, type: "enter" | "over" | "drop") =>
+    listen<Dropped>(event, ({ payload }) => handler(onDrag(payload, type)), { target });
+  const stops = await Promise.all([
+    on(TauriEvent.DRAG_ENTER, "enter"),
+    on(TauriEvent.DRAG_OVER, "over"),
+    on(TauriEvent.DRAG_DROP, "drop"),
+    listen(TauriEvent.DRAG_LEAVE, () => handler({ type: "leave" }), { target }),
+  ]);
+  return () => stops.forEach((stop) => stop());
 }
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
@@ -621,7 +737,7 @@ export const tauriBackend: Backend = {
   pickFolder: () => invoke("pick_folder"),
   pathKinds: (paths) => invoke("path_kinds", { paths }),
   pathKindsLocal: (paths) => invoke("path_kinds_local", { paths }),
-  dragOut: (paths) => invoke("drag_out", { paths }),
+  dragOut: (paths, window) => invoke("drag_out", { paths, from: window }),
   copyCheck: (dir, sources) => invoke("copy_check", { dir, sources }),
   copyInto: (dir, sources, onConflict, conflicts) =>
     invoke("copy_into", { dir, sources, onConflict, conflicts }),
@@ -637,10 +753,24 @@ export const tauriBackend: Backend = {
   projectRemove: (id) => invoke("project_remove", { id }),
   projectActivate: (id) => invoke("project_activate", { id }),
   projectMove: (id, toIndex) => invoke("project_move", { id, toIndex }),
-  tabCreate: (projectId, profileId, groupId, cwd) =>
-    invoke("tab_create", { projectId, profileId, groupId, cwd }),
+  tabCreate: (projectId, profileId, groupId, cwd, at) =>
+    invoke("tab_create", { projectId, profileId, groupId, cwd, at }),
   tabClose: (id) => invoke("tab_close", { id }),
   tabActivate: (id) => invoke("tab_activate", { id }),
+  paneSplit: (target, side, tab) => invoke("pane_split", { target, side, tab }),
+  panePlace: (target, tab) => invoke("pane_place", { target, tab }),
+  paneClose: (tab) => invoke("pane_close", { tab }),
+  panesResize: (area, path, sizes) => invoke("panes_resize", { area, path, sizes }),
+  tabToWindow: (id, target) => invoke("tab_to_window", { id, target }),
+  windowAt: (from, x, y) => invoke("window_at", { from, x, y }),
+  tabDropOutside: (id, from, x, y, size) => invoke("tab_drop_outside", { id, from, x, y, size }),
+  tabToMain: (id) => invoke("tab_to_main", { id }),
+  windowTabMove: (id, beforeTabId) => invoke("window_tab_move", { id, beforeTabId }),
+  windowClose: (id) => invoke("window_close", { id }),
+  windowReady: (id, focus) => invoke("window_ready", { id, focus }),
+  windowDestroy: (id) => invoke("window_destroy", { id }),
+  windowFocus: (id) => invoke("window_focus", { id }),
+  windowTitle: (id, title) => invoke("window_title", { id, title }),
   tabRename: (id, title) => invoke("tab_rename", { id, title }),
   tabSeen: (id, seen) => invoke("tab_seen", { id, seen }),
   tabMove: (id, groupId, beforeTabId) => invoke("tab_move", { id, groupId, beforeTabId }),
@@ -674,9 +804,9 @@ export const tauriBackend: Backend = {
   aboutClaude: () => invoke("about_claude"),
   openDataFolder: () => invoke("data_folder_open"),
   updateCheck: () => invoke("update_check"),
-  closeAck: () => invoke("close_ack"),
-  closeConfirm: () => invoke("close_confirm"),
-  closeCancel: () => invoke("close_cancel"),
+  closeAck: (round) => invoke("close_ack", { round }),
+  closeConfirm: (round) => invoke("close_confirm", { round }),
+  closeCancel: (round) => invoke("close_cancel", { round }),
   settingsSave: (settings) => invoke("settings_save", { settings }),
   shellsAvailable: () => invoke("shells_available"),
   hookStatus: () => invoke("hook_status"),
@@ -706,16 +836,16 @@ export const tauriBackend: Backend = {
   onTabStatus: (handler) => subscribe("tab-status", handler),
   onTabBackground: (handler) => subscribe("tab-background", handler),
   onMinimised: (handler) => subscribe("minimised", handler),
-  onFileDrag: (handler) =>
-    getCurrentWebview().onDragDropEvent(({ payload }) => {
-      if (payload.type === "leave") return handler({ type: "leave" });
-      const { x, y } = payload.position;
-      if (payload.type === "over") handler({ type: "over", x, y });
-      else handler({ type: payload.type, paths: payload.paths, x, y });
-    }),
+  onFileDrag: (handler, window) =>
+    window
+      ? dragsOf(window, handler)
+      : getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (payload.type === "leave") return handler({ type: "leave" });
+          handler(onDrag(payload as Dropped, payload.type));
+        }),
 
-  fileTabOpen: (projectId, path, groupId, tabId) =>
-    invoke("file_tab_open", { projectId, path, groupId, tabId }),
+  fileTabOpen: (projectId, path, groupId, tabId, at) =>
+    invoke("file_tab_open", { projectId, path, groupId, tabId, at }),
   fileTabView: (tabId, line, column, topLine) => invoke("file_tab_view", { tabId, line, column, topLine }),
   fileTabsRenamed: (from, to) => invoke("file_tabs_renamed", { from, to }),
 };

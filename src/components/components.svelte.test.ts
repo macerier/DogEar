@@ -224,13 +224,18 @@ describe("closing with unsaved text", () => {
     await app.boot();
     await flush();
     mounted.push(mount(Dialogs, { target: document.body, props: { app } }));
-    const dialog = { type: "closeGroup" as const, name: "g", tabs: 2, items: [], gone: ["a.txt"] };
+    const rows = (...labels: string[]) => labels.map((label) => ({ id: label, label }));
+    const kind = (...labels: string[]) => ({
+      ...{ kind: "gone" as const, title: "These files are deleted on disk, the text is only here:" },
+      ...{ alone: "is deleted on disk, the text is only here.", rows: rows(...labels) },
+    });
+    const dialog = { type: "closeGroup" as const, name: "g", tabs: 2, kinds: [kind("a.txt")] };
     app.state.update((s) => ({ ...s, dialog }));
     await flush();
     expect(document.querySelector("dialog")!.textContent).toContain("a.txt is deleted on disk, the text is only here");
     expect(button("Close group")).toBeDefined();
     expect(button("Cancel")).toBeDefined();
-    app.state.update((s) => ({ ...s, dialog: { ...dialog, gone: ["a.txt", "b.txt"] } }));
+    app.state.update((s) => ({ ...s, dialog: { ...dialog, kinds: [kind("a.txt", "b.txt")] } }));
     await flush();
     expect(document.querySelector("dialog")!.textContent).toContain("deleted on disk, the text is only here:");
   });

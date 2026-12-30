@@ -6,10 +6,12 @@
 
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
 
 use dogear_core::path_key;
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use uuid::Uuid;
 use windows::core::{implement, BOOL, HRESULT, HSTRING};
 use windows::Win32::Foundation::{
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, LPARAM, LRESULT, S_OK,
@@ -29,12 +31,35 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::commands::{blocking, Answer};
+use crate::{window, work_windows};
 
 const WM_DRAG_OUT: u32 = WM_APP + 0x44;
 
 type Job = Box<dyn FnOnce(HWND) + Send>;
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// How long the window may take to start on a job. No limit on the drag itself.
+const START_LIMIT: Duration = Duration::from_secs(5);
+
+/// The answer of the job in `JOB`, which says `None` when it starts. A window that goes after the
+/// post and before it handles the message takes the message along: the job is then taken back.
+fn outcome(said: mpsc::Receiver<Option<Answer<bool>>>, limit: Duration) -> Answer<bool> {
+    let mut next = said.recv_timeout(limit);
+    if next.is_err() {
+        if JOB.lock().map_err(|e| e.to_string())?.take().is_some() {
+            return Ok(false);
+        }
+        // Taken up just now.
+        next = said.recv().map_err(Into::into);
+    }
+    loop {
+        match next {
+            Ok(Some(answer)) => return answer,
+            Ok(None) => next = said.recv().map_err(Into::into),
+            Err(_) => return Err("the drag did not run".into()),
+        }
+    }
+}
 
 /// On the thread of the window, once it exists.
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
@@ -215,10 +240,16 @@ impl Drop for Busy {
 /// given up or the button was no longer held.
 #[tauri::command]
 pub async fn drag_out(
-    window: WebviewWindow,
+    handle: AppHandle,
     app: State<'_, crate::state::Shared>,
     paths: Vec<String>,
+    from: Option<Uuid>,
 ) -> Answer<bool> {
+    // The window the drag began in, which has the button.
+    let label = from.map_or(window::LABEL.into(), work_windows::label_of);
+    let window = handle
+        .get_webview_window(&label)
+        .ok_or("the window is gone")?;
     let (projects, tabs) = app.store.read(|state| {
         let projects: Vec<String> = state.projects.iter().map(|p| p.path.clone()).collect();
         let tabs: Vec<String> = state
@@ -241,17 +272,18 @@ pub async fn drag_out(
     })
     .await??;
 
-    let (done, mut answer) = tauri::async_runtime::channel(1);
+    let (done, said) = mpsc::channel();
     let job: Job = Box::new(move |window| {
+        let _ = done.send(None);
         // SAFETY: on the thread of the window, where OLE is initialised.
-        let _ = done.try_send(unsafe { run(window, &paths) });
+        let _ = done.send(Some(unsafe { run(window, &paths) }));
     });
     *JOB.lock().map_err(|e| e.to_string())? = Some(job);
     let main = HWND(window.hwnd().map_err(|e| e.to_string())?.0 as _);
     // SAFETY: a plain post to a window of this process.
     unsafe { PostMessageW(Some(main), WM_DRAG_OUT, WPARAM(0), LPARAM(0)) }
         .map_err(|e| e.to_string())?;
-    answer.recv().await.ok_or("the drag did not run")?
+    blocking(move || outcome(said, START_LIMIT)).await?
 }
 
 #[cfg(test)]
@@ -340,6 +372,27 @@ mod tests {
         assert_eq!(verdict(false, true, false), S_OK);
         assert_eq!(verdict(false, false, false), DRAGDROP_S_DROP);
         assert_eq!(verdict(true, true, false), DRAGDROP_S_CANCEL);
+    }
+
+    #[test]
+    fn a_job_the_window_never_starts_is_taken_back() {
+        let limit = Duration::from_millis(20);
+        let (done, said) = mpsc::channel();
+        *JOB.lock().unwrap() = Some(Box::new(move |_| {
+            let _ = done.send(None);
+        }));
+        assert_eq!(outcome(said, limit), Ok(false));
+        assert!(JOB.lock().unwrap().is_none());
+
+        // One that did start may take longer than the limit.
+        let (done, said) = mpsc::channel();
+        let drag = std::thread::spawn(move || {
+            done.send(None).unwrap();
+            std::thread::sleep(limit * 4);
+            done.send(Some(Ok(true))).unwrap();
+        });
+        assert_eq!(outcome(said, limit), Ok(true));
+        drag.join().unwrap();
     }
 
     #[test]

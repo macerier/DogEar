@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import * as app from "../lib/app.mjs";
 import { claudeProfile, claudeSetup, newClaudeTab, nextStart, quit, savedState, say, startWith, starts, tabOf } from "../lib/claude.mjs";
-import { check, dialogWindow, E2E_EXE, gone, launch, onScreen, tree, until, waitExit, win } from "../lib/harness.mjs";
+import { adopt, check, dialogWindow, E2E_EXE, gone, launch, onScreen, tree, until, waitExit, win } from "../lib/harness.mjs";
 import { addProject } from "./basic.mjs";
 
 const closes = ({ claude }) => {
@@ -117,9 +117,12 @@ async function startedBy(leaving) {
       "-NoProfile",
       "-Command",
       // The path too: a parent's pid may be an old one used again, and an installed DogEar is not ours.
-      `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${leaving.pid}" | Where-Object ExecutablePath -eq '${E2E_EXE.replaceAll("'", "''")}').ProcessId`,
+      `Get-CimInstance Win32_Process -Filter "ParentProcessId=${leaving.pid}" | Where-Object ExecutablePath -eq '${E2E_EXE.replaceAll("'", "''")}' | ForEach-Object { "$($_.ProcessId) $($_.CreationDate.ToFileTimeUtc())" }`,
     ]);
-    return Number(String(found).trim());
+    const [pid, created] = String(found).trim().split(/\s+/);
+    if (!created) return;
+    adopt(leaving.pid, Number(pid), created);
+    return Number(pid);
   });
   await tree(next);
   await until("its window", async () => (await win("windows", next)).find((w) => w.visible && /DogEar$/.test(w.title)));

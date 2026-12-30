@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import Dialogs from "./components/Dialogs.svelte";
   import FileDrop from "./components/FileDrop.svelte";
+  import MainArea from "./components/MainArea.svelte";
   import Menu from "./components/Menu.svelte";
   import BackgroundQuestion from "./components/BackgroundQuestion.svelte";
   import Notices from "./components/Notices.svelte";
@@ -9,63 +10,36 @@
   import SettingsView from "./components/SettingsView.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TabBar from "./components/TabBar.svelte";
-  import TerminalArea from "./components/TerminalArea.svelte";
   import type { Backend } from "./lib/contract";
   import type { FilesBackend } from "./lib/files/contract";
   import { AppController } from "./lib/state/controller";
-  import { focusOf, handleKey, handleKeyAfter, handleMouseUp } from "./lib/state/keyboard";
+  import { MAIN } from "./lib/state/surface";
+  import { listenOn } from "./lib/state/windowInput";
   import { createXtermView } from "./lib/terminal/xtermView";
 
   let { backend, files }: { backend: Backend; files: FilesBackend } = $props();
-  let host = $state<HTMLElement>();
 
   // svelte-ignore state_referenced_locally
   const app = new AppController(
     backend,
-    (_, events, size, env) =>
-      // Not a spread, which would read the settings once and keep them.
-      createXtermView(events, size, Object.assign(env, { host: host! })),
+    (_, events, size, env) => createXtermView(events, size, env),
     // svelte-ignore state_referenced_locally
     files,
   );
+  // Loaded with the first window.
+  app.openWindow = async (...asked) =>
+    (await import("./components/workWindow")).openWorkWindow({ app, backend, files }, ...asked);
   const ui = app.state;
+  $effect(() => {
+    document.body.inert = !!$ui.dialog && $ui.dialogIn !== MAIN;
+  });
 
   onMount(() => {
-    const onKey = (event: KeyboardEvent) =>
-      handleKey(event, app, (text) => {
-        navigator.clipboard.writeText(text).catch((e) => app.notify(`Could not copy: ${e}`));
-      });
-    const onWheel = (event: WheelEvent) => event.ctrlKey && event.preventDefault(); // zoom
-    // The webview's own menu offers reload and print; terminals and inputs keep it for paste.
-    const onMenu = (event: MouseEvent) => {
-      if (focusOf(event.target) === "other") event.preventDefault();
-    };
-    // Only the mouse: keyboard users keep the focus where Tab took them.
-    const onMouseUp = (event: MouseEvent) => handleMouseUp(event.target, app);
-    // Of the window itself: what was seen depends on it.
-    const onFocus = () => app.setFocused(true);
-    const onBlur = () => app.setFocused(false);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("blur", onBlur);
-    app.setFocused(document.hasFocus());
-    window.addEventListener("mouseup", onMouseUp, true);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keydown", handleKeyAfter);
-    window.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("contextmenu", onMenu);
-
+    const stop = listenOn(window, app, app.main);
     void app.boot();
     if (import.meta.env.MODE === "e2e") Object.assign(window, { __dogear: app });
 
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("keydown", handleKeyAfter);
-      window.removeEventListener("mouseup", onMouseUp, true);
-      window.removeEventListener("wheel", onWheel);
-      window.removeEventListener("contextmenu", onMenu);
-    };
+    return stop;
   });
 </script>
 
@@ -75,11 +49,11 @@
     <TabBar {app} />
     <Notices {app} />
     <BackgroundQuestion {app} />
-    <TerminalArea {app} bind:host />
+    <MainArea {app} />
   </main>
 </div>
 <Menu {app} />
-{#if $ui.quickOpen}
+{#if $ui.quickOpen?.window === MAIN}
   <QuickOpen
     {files}
     root={$ui.quickOpen.root}
@@ -90,7 +64,7 @@
   />
 {/if}
 {#if $ui.settingsOpen}<SettingsView {app} />{/if}
-<Dialogs {app} />
+{#if $ui.dialogIn === MAIN}<Dialogs {app} />{/if}
 <FileDrop {app} />
 
 <style>
@@ -142,6 +116,20 @@
   }
   :global(body.dragging-item, body.dragging-item *) {
     cursor: grabbing;
+  }
+  :global(body.dragging-item[data-drag="none"], body.dragging-item[data-drag="none"] *) {
+    cursor: no-drop;
+  }
+  :global(.drag-note) {
+    position: fixed;
+    z-index: 60;
+    padding: 2px 10px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--raised);
+    color: var(--bright);
+    white-space: nowrap;
+    pointer-events: none;
   }
   :global(.drop-line) {
     position: fixed;

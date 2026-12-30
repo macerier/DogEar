@@ -1,4 +1,5 @@
 // The application's shortcuts. Everything not listed here belongs to the terminal.
+import type { Side } from "../panes/tree";
 import type { Zoom } from "./zoom";
 
 export interface KeyLike {
@@ -16,7 +17,23 @@ export type Shortcut =
   | { type: "zoom"; zoom: Zoom }
   | { type: "project"; index: number }
   /** `always` is the one no terminal program gets. */
-  | { type: "quickOpen"; always: boolean };
+  | { type: "quickOpen"; always: boolean }
+  | PaneShortcut;
+
+export type PaneShortcut =
+  | { type: "splitPane"; side: "right" | "down" }
+  | { type: "focusPane" | "movePane"; side: Side }
+  | { type: "maximisePane" | "closePane" | "evenPanes" };
+
+const ARROWS: Record<string, Side> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+
+const PANES: Record<string, PaneShortcut> = {
+  KeyE: { type: "splitPane", side: "right" },
+  KeyO: { type: "splitPane", side: "down" },
+  KeyX: { type: "maximisePane" },
+  KeyQ: { type: "closePane" },
+  KeyU: { type: "evenPanes" },
+};
 
 const ZOOM: Record<string, Zoom> = {
   Equal: "in",
@@ -33,6 +50,10 @@ function modified(e: KeyLike): boolean {
 }
 
 export function matchShortcut(e: KeyLike): Shortcut | null {
+  // The only keys of the application with Alt.
+  if (e.ctrlKey && e.altKey && !e.metaKey && !e.getModifierState("AltGraph") && Object.hasOwn(ARROWS, e.code)) {
+    return { type: e.shiftKey ? "movePane" : "focusPane", side: ARROWS[e.code] };
+  }
   if (modified(e)) return null;
   if (!e.ctrlKey) {
     if (e.shiftKey) return e.code === "Enter" ? { type: "shiftEnter" } : null;
@@ -43,6 +64,7 @@ export function matchShortcut(e: KeyLike): Shortcut | null {
   if (e.code === "KeyV") return { type: "paste" };
   if (e.code === "KeyP") return { type: "quickOpen", always: e.shiftKey };
   if (e.shiftKey) {
+    if (Object.hasOwn(PANES, e.code)) return PANES[e.code];
     if (e.code === "KeyT") return { type: "newTab" };
     if (e.code === "KeyW") return { type: "closeTab" };
     if (e.code === "KeyC") return { type: "copy" };
@@ -66,10 +88,13 @@ const WITH_CTRL = new Set([
   ...["Equal", "Minus", "Digit0", "NumpadAdd", "NumpadSubtract", "Numpad0", "F5"],
 ]);
 
+/** With Ctrl+Shift only: with Ctrl alone they are the editor's, Ctrl+X above all. */
+const WITH_CTRL_SHIFT = new Set(["KeyE", "KeyX", "KeyQ"]);
+
 /** Reload, print, find, zoom and the like. The page suppresses them; the terminal still gets the key. */
 export function isBrowserShortcut(e: KeyLike): boolean {
   if (e.getModifierState("AltGraph")) return false;
   if (e.altKey) return !e.ctrlKey && (e.code === "ArrowLeft" || e.code === "ArrowRight");
-  if (e.ctrlKey) return WITH_CTRL.has(e.code);
+  if (e.ctrlKey) return WITH_CTRL.has(e.code) || (e.shiftKey && WITH_CTRL_SHIFT.has(e.code));
   return e.code === "F3" || e.code === "F5" || e.code === "F7";
 }

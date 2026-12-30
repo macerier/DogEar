@@ -13,9 +13,10 @@
     type Zone,
     type ZoneKind,
   } from "../lib/state/fileDrop";
+  import type { Stage } from "../lib/state/stage";
   import { cancelDrags } from "./reorderable";
 
-  let { app }: { app: AppController } = $props();
+  let { app, stage = app.main }: { app: AppController; /** The window it is in. */ stage?: Stage } = $props();
   const ui = $derived(app.state);
 
   /** How long a refusal stays after the drop. */
@@ -39,14 +40,17 @@
   let scrolling: ReturnType<typeof setInterval> | undefined;
   let step = 0;
 
+  const page = () => stage.page!;
   const zones = (): Zone[] =>
-    [...document.querySelectorAll<HTMLElement>("[data-drop-zone]")].map((element) => ({
+    [...page().querySelectorAll<HTMLElement>("[data-drop-zone]")].map((element) => ({
       kind: element.dataset.dropZone as ZoneKind,
       box: element.getBoundingClientRect(),
+      tab: element.dataset.dropTab,
+      head: Number(element.dataset.dropHead ?? 0),
     }));
 
   const treeScroller = () =>
-    document.querySelector<HTMLElement>("[data-drop-zone='tree'] [role='tree']");
+    page().querySelector<HTMLElement>("[data-drop-zone='tree'] [role='tree']");
 
   /** The folder of the tree at (x, y), what to outline, and the closed folder rested on. */
   function folderAt(y: number, whole: Box): { dir: string; box: Box; closed: string | null } | null {
@@ -102,8 +106,9 @@
     const zone = zoneAt(zones(), x, y);
     if (!zone) return null;
     const folder = zone.kind === "tree" ? folderAt(y, zone.box) : null;
-    const menu = !!document.querySelector("[role='menu']");
-    const offer = app.dropOffer(zone.kind, paths.length, menu, { own, kinds, folder: folder?.dir });
+    const menu = !!page().querySelector("[role='menu']");
+    const pane = zone.tab ? { tab: zone.tab, header: y < zone.box.top + zone.head! } : undefined;
+    const offer = app.dropOffer(zone.kind, paths.length, menu, { own, kinds, folder: folder?.dir, pane, stage });
     if (!offer) return null;
     let edge = 0;
     const view = folder && treeScroller()?.getBoundingClientRect();
@@ -142,6 +147,7 @@
       return clear();
     }
     // Physical pixels of the web view.
+    const { devicePixelRatio } = page().defaultView!;
     pointer = { x: drag.x / devicePixelRatio, y: drag.y / devicePixelRatio };
     if (drag.type === "enter") {
       paths = drag.paths;
@@ -168,7 +174,7 @@
     clear();
     if (!found || !dropped.length) return;
     const refusal = found.offer.action
-      ? await app.dropFiles(found.offer, dropped, from)
+      ? await app.dropFiles(found.offer, dropped, from, stage)
       : found.offer.label;
     // Another drag may be over the window by now; its hint stays.
     if (!refusal || mine !== drags) return;
@@ -177,12 +183,14 @@
   }
 
   onMount(() => {
-    const listening = app.onFileDrag((drag) => void handle(drag));
-    window.addEventListener("blur", clear);
+    const listening = app.onFileDrag((drag) => void handle(drag), stage);
+    const own = page().defaultView!;
+    own.addEventListener("blur", clear);
     return () => {
-      window.removeEventListener("blur", clear);
+      own.removeEventListener("blur", clear);
       clear();
-      void listening.then((stop) => stop());
+      // A window that has gone takes its listeners with it.
+      void listening.then((stop) => stop()).catch(() => {});
     };
   });
 </script>
@@ -199,7 +207,7 @@
   </div>
 {/if}
 
-{#if $ui.copying}
+{#if $ui.copying && stage === app.main}
   <div class="copying" role="status">
     <span class="what">
       Copying to {$ui.copying.name}…{#if $ui.copying.files}

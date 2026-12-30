@@ -1,7 +1,9 @@
 //! The main window: where it opens, what is remembered, when it appears, and what happens when
-//! its web view dies.
+//! its web view dies. What the secondary ones share with it is here too.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -12,6 +14,7 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
+use uuid::Uuid;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Settings3, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -24,20 +27,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::geometry::{self, Observation, Rect};
-use crate::state::{self, Shared};
+use crate::state::{self, lock, Shared};
+use crate::work_windows::{self, Minimised};
 use crate::{badge, close, instance::Location};
 
 pub const LABEL: &str = "main";
 /// Logical pixels. Beside the widest sidebar this still leaves the terminal 20 columns of the
 /// default font.
-const MIN_WIDTH: f64 = 720.0;
-const MIN_HEIGHT: f64 = 400.0;
+const MIN: (f64, f64) = (720.0, 400.0);
+pub const BACKGROUND: Color = Color(0x10, 0x11, 0x14, 0xff);
 /// A page that never says it is ready still gets a window.
 const SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
 /// Asked for by the end-to-end tests, so that their windows do not get in the way: off screen
 /// and without taking the focus. Never in the shipped build.
-fn in_background() -> bool {
+pub fn in_background() -> bool {
     cfg!(feature = "e2e")
         && std::env::var_os("DOGEAR_E2E_BACKGROUND").is_some_and(|value| value == "1")
 }
@@ -47,13 +51,16 @@ pub fn create(handle: &AppHandle, location: &Location) -> tauri::Result<()> {
     let mut builder = WebviewWindowBuilder::new(handle, LABEL, WebviewUrl::default())
         .title("DogEar")
         .inner_size(1200.0, 800.0)
-        .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+        .min_inner_size(MIN.0, MIN.1)
         .center()
         .visible(false)
         .theme(Some(Theme::Dark))
         // For the right click that pastes; without it the page is asked for permission.
         .enable_clipboard_access()
-        .background_color(Color(0x10, 0x11, 0x14, 0xff));
+        .background_color(BACKGROUND);
+    let opener = handle.clone();
+    builder =
+        builder.on_new_window(move |url, features| work_windows::open(&opener, &url, features));
     if location.is_apart() {
         // Nothing of a custom state folder goes into the user's profile.
         builder = builder.data_directory(location.dir.join("webview"));
@@ -63,7 +70,8 @@ pub fn create(handle: &AppHandle, location: &Location) -> tauri::Result<()> {
     }
     let window = builder.build()?;
     restore(handle, &window)?;
-    harden(handle, &window)?;
+    harden(&window)?;
+    survive(handle, &window)?;
     let handle = handle.clone();
     thread::spawn(move || {
         thread::sleep(SHOW_FALLBACK);
@@ -74,9 +82,15 @@ pub fn create(handle: &AppHandle, location: &Location) -> tauri::Result<()> {
 
 fn restore(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     let app = handle.state::<Shared>();
-    let Some(saved) = app.store.read(|state| state.window.clone()) else {
-        return Ok(());
-    };
+    match app.store.read(|state| state.window.clone()) {
+        Some(saved) => put(window, &saved, MIN),
+        None => Ok(()),
+    }
+}
+
+/// Puts a window that is not shown yet where it was, or as near as the monitors allow. `min` is in
+/// logical pixels.
+pub fn put(window: &WebviewWindow, saved: &WindowState, min: (f64, f64)) -> tauri::Result<()> {
     let primary = window.primary_monitor()?.map(|m| *m.position());
     let mut monitors = window.available_monitors()?;
     monitors.sort_by_key(|m| Some(*m.position()) != primary);
@@ -94,10 +108,10 @@ fn restore(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
         .collect();
     let scale = window.scale_factor()?;
     let min = (
-        (MIN_WIDTH * scale).round() as i32,
-        (MIN_HEIGHT * scale).round() as i32,
+        (min.0 * scale).round() as i32,
+        (min.1 * scale).round() as i32,
     );
-    let Some(bounds) = geometry::place(&saved, &areas, min) else {
+    let Some(bounds) = geometry::place(saved, &areas, min) else {
         return Ok(());
     };
     window.set_position(PhysicalPosition::new(bounds.x, bounds.y))?;
@@ -109,17 +123,33 @@ fn restore(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-fn harden(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+/// F5 or Ctrl+R outside a terminal would reload the page and end every terminal.
+pub fn harden(window: &WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        // SAFETY: COM calls on the UI thread, on the live web view of this window.
+        let result = unsafe {
+            (|| -> windows_core::Result<()> {
+                let settings = webview.controller().CoreWebView2()?.Settings()?;
+                settings
+                    .cast::<ICoreWebView2Settings3>()?
+                    .SetAreBrowserAcceleratorKeysEnabled(false)
+            })()
+        };
+        if let Err(error) = result {
+            eprintln!("cannot configure the web view: {error}");
+        }
+    })
+}
+
+/// One renderer draws all the windows, so only the main one answers for it: its new page has the
+/// secondary ones made again.
+fn survive(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     let handle = handle.clone();
     window.with_webview(move |webview| {
         // SAFETY: COM calls on the UI thread, on the live web view of this window.
         let result = unsafe {
             (|| -> windows_core::Result<()> {
                 let core = webview.controller().CoreWebView2()?;
-                // F5 or Ctrl+R outside a terminal would reload the page and end every terminal.
-                core.Settings()?
-                    .cast::<ICoreWebView2Settings3>()?
-                    .SetAreBrowserAcceleratorKeysEnabled(false)?;
                 let failed = ProcessFailedEventHandler::create(Box::new(move |core, args| {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                     if let Some(args) = args {
@@ -142,7 +172,7 @@ fn harden(handle: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
             })()
         };
         if let Err(error) = result {
-            eprintln!("cannot configure the web view: {error}");
+            eprintln!("cannot watch the web view: {error}");
         }
     })
 }
@@ -159,11 +189,7 @@ pub fn show(handle: &AppHandle) -> bool {
             .read(|state| state.window.as_ref().is_some_and(|w| w.maximized));
     if let Some(window) = handle.get_webview_window(LABEL) {
         if in_background() {
-            let _ = window.set_position(PhysicalPosition::new(-20_000, -20_000));
-            if let Ok(hwnd) = window.hwnd() {
-                // SAFETY: the handle of the window just looked up.
-                unsafe { ShowWindow(hwnd.0, SW_SHOWNOACTIVATE) };
-            }
+            show_far_away(&window);
         } else {
             let _ = window.show();
             let _ = window.set_focus();
@@ -171,6 +197,15 @@ pub fn show(handle: &AppHandle) -> bool {
         remember(&window.as_ref().window());
     }
     maximizes
+}
+
+/// See [`in_background`].
+pub fn show_far_away(window: &WebviewWindow) {
+    let _ = window.set_position(PhysicalPosition::new(-20_000, -20_000));
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: the handle of the window just looked up.
+        unsafe { ShowWindow(hwnd.0, SW_SHOWNOACTIVATE) };
+    }
 }
 
 /// The number of sessions that wait, in the title and over the taskbar icon; neither at zero.
@@ -182,11 +217,15 @@ pub fn set_badge(window: &WebviewWindow, waiting: u32, asking: bool) -> tauri::R
     window.set_overlay_icon(image)
 }
 
-/// For an application on its way out.
-pub fn hide(handle: &AppHandle) {
-    let Some(window) = handle.get_webview_window(LABEL) else {
-        return;
-    };
+/// For an application on its way out. Hidden and not destroyed: they stay in the state, and the
+/// page may still need them.
+pub fn hide_all(handle: &AppHandle) {
+    for window in handle.webview_windows().values() {
+        hide(window);
+    }
+}
+
+pub fn hide(window: &WebviewWindow) {
     let _ = window.hide();
     // Shown behind Tauri's back, so to Tauri there is nothing to hide.
     if in_background() {
@@ -206,27 +245,31 @@ pub fn bring_to_front(handle: &AppHandle) {
     }
 }
 
-fn remember(window: &Window) {
-    let Some(app) = window.try_state::<Shared>() else {
-        return;
-    };
-    // Before it is shown the window reports where it is being put, not where it was left.
-    if !app.shown.load(Ordering::SeqCst) {
-        return;
+/// Asked for by the page.
+pub fn to_front(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_minimized()? {
+        window.unminimize()?;
     }
+    match in_background() {
+        true => Ok(()),
+        false => window.set_focus(),
+    }
+}
+
+pub fn observe(window: &Window) -> Option<Observation> {
     let (Ok(hwnd), Ok(minimized), Ok(position), Ok(size)) = (
         window.hwnd(),
         window.is_minimized(),
         window.outer_position(),
         window.inner_size(),
     ) else {
-        return;
+        return None;
     };
     // Not `is_maximized`: the move that maximising causes arrives before Tauri has noted the
     // new state, and the maximised bounds would be remembered as the normal ones.
-    // SAFETY: the handle of a window that is handling its own event.
+    // SAFETY: the handle of a window of this process; one that is gone is not maximised.
     let maximized = unsafe { IsZoomed(hwnd.0) } != 0;
-    let seen = Observation {
+    Some(Observation {
         minimized,
         maximized,
         bounds: Rect {
@@ -235,6 +278,19 @@ fn remember(window: &Window) {
             width: size.width as i32,
             height: size.height as i32,
         },
+    })
+}
+
+fn remember(window: &Window) {
+    let Some(app) = window.try_state::<Shared>() else {
+        return;
+    };
+    // Before it is shown the window reports where it is being put, not where it was left.
+    if !app.shown.load(Ordering::SeqCst) || app.exiting.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(seen) = observe(window) else {
+        return;
     };
     let previous: Option<WindowState> = app.store.read(|state| state.window.clone());
     if let Some(next) = geometry::track(previous.as_ref(), seen) {
@@ -246,18 +302,29 @@ fn remember(window: &Window) {
 }
 
 /// The webview keeps calling a minimised window visible, so the page is told.
-fn report_minimised(window: &Window) {
-    static LAST: AtomicBool = AtomicBool::new(false);
-    if let Ok(now) = window.is_minimized() {
-        if LAST.swap(now, Ordering::Relaxed) != now {
-            let _ = window.emit("minimised", now);
-        }
+pub fn report_minimised(window: &Window, id: Option<Uuid>) {
+    static MINIMISED: Mutex<Option<HashSet<Option<Uuid>>>> = Mutex::new(None);
+    let Ok(minimised) = window.is_minimized() else {
+        return;
+    };
+    let mut known = lock(&MINIMISED);
+    let known = known.get_or_insert_default();
+    let changed = match minimised {
+        true => known.insert(id),
+        false => known.remove(&id),
+    };
+    if changed {
+        let about = Minimised {
+            window: id,
+            minimised,
+        };
+        let _ = window.emit("minimised", about);
     }
 }
 
 pub fn on_event(window: &Window, event: &WindowEvent) {
     if window.label() != LABEL {
-        return;
+        return work_windows::on_event(window, event);
     }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
@@ -266,7 +333,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         }
         WindowEvent::Moved(_) => remember(window),
         WindowEvent::Resized(_) => {
-            report_minimised(window);
+            report_minimised(window, None);
             remember(window);
         }
         _ => {}

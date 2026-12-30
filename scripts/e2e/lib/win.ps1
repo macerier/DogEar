@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Action, [long]$Id = 0, [string]$Arg = "")
 $ErrorActionPreference = "Stop"
 # Compiling takes a second, so only the actions on windows pay for it.
-if ($Action -in "windows", "close", "minimize", "maximize", "restore", "endsession", "sizes", "smallest", "minimize-quietly", "restore-quietly") { Add-Type -TypeDefinition @'
+if ($Action -in "windows", "close", "minimize", "maximize", "restore", "endsession", "sizes", "place", "smallest", "minimize-quietly", "restore-quietly", "client", "close-all", "vanish") { Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -22,6 +22,10 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
   struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  struct POINT { public int X, Y; }
+  // Where what the window shows begins, on the screen.
+  public static int[] Client(IntPtr h) { var p = new POINT(); ClientToScreen(h, ref p); return new[] { p.X, p.Y }; }
   // WM_GETMINMAXINFO: the fourth point of the structure is the smallest size a drag can reach.
   public static int[] Smallest(IntPtr h) {
     IntPtr info = Marshal.AllocHGlobal(40), result;
@@ -47,9 +51,11 @@ public static class Win {
 }
 '@ }
 
-function Get-Tree([long]$Root) {
+# The root too must be the process meant, by its time of creation: its PID may have been used again.
+function Get-Tree([long]$Root, [long]$From, [long]$To) {
   $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, PrivatePageCount, CommandLine
-  $found = @($all | Where-Object ProcessId -eq $Root)
+  $found = @($all | Where-Object { $_.ProcessId -eq $Root -and $_.CreationDate -and
+    $_.CreationDate.ToFileTimeUtc() -ge $From -and $_.CreationDate.ToFileTimeUtc() -le $To })
   for ($i = 0; $i -lt $found.Count; $i++) {
     $parent = $found[$i]
     $found += @($all | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $_.ProcessId -ne $parent.ProcessId })
@@ -61,7 +67,8 @@ function Get-Tree([long]$Root) {
 }
 
 $result = switch ($Action) {
-  "tree" { @(Get-Tree $Id) }
+  # $Arg is FROM,TO: without it there is no root.
+  "tree" { $from, $to = $Arg -split ","; @(Get-Tree $Id $from $to) }
   # $Arg is a list of pid:created; only processes that are still the same ones are reported or stopped.
   "alive" {
     $now = @{}
@@ -93,6 +100,21 @@ $result = switch ($Action) {
   }
   "windows" { @([Win]::Windows([uint32]$Id)) }
   "close" { [Win]::PostMessage([IntPtr]$Id, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+  # $Arg is a list of handles, asked one right after the other.
+  "close-all" {
+    foreach ($each in $Arg -split ",") { [void][Win]::PostMessage([IntPtr][long]$each, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+    $true
+  }
+  # How many visible windows, of a title that matches $Arg, there are, each time that changes, until there are none.
+  "vanish" {
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $last = -1; $seen = @()
+    while ($last -ne 0 -and $clock.ElapsedMilliseconds -lt 30000) {
+      $count = @([Win]::Windows([uint32]$Id) | Where-Object { $_.visible -and $_.title -match $Arg -and $_.cls -ne "#32770" }).Count
+      if ($count -ne $last) { $seen += @{ at = $clock.ElapsedMilliseconds; count = $count }; $last = $count }
+      Start-Sleep -Milliseconds 5
+    }
+    @($seen)
+  }
   "minimize" { [Win]::ShowWindowAsync([IntPtr]$Id, 6) }
   "maximize" { [Win]::ShowWindowAsync([IntPtr]$Id, 3) }
   "restore" { [Win]::ShowWindowAsync([IntPtr]$Id, 9) }
@@ -108,6 +130,12 @@ $result = switch ($Action) {
     }
     $true
   }
+  # $Arg is X,Y,WIDTH,HEIGHT of the whole window.
+  "place" {
+    $x, $y, $w, $h = [int[]]($Arg -split ",")
+    [Win]::SetWindowPos([IntPtr]$Id, [IntPtr]::Zero, $x, $y, $w, $h, 0x14)
+  }
+  "client" { @([Win]::Client([IntPtr]$Id)) }
   "smallest" { @([Win]::Smallest([IntPtr]$Id)) }
   "endsession" {
     $out = [IntPtr]::Zero
@@ -125,4 +153,5 @@ $result = switch ($Action) {
     $true
   }
 }
-ConvertTo-Json -InputObject $result -Compress -Depth 4
+# Written past PowerShell's formatting of output, which has failed by itself in a run.
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject $result -Compress -Depth 4))

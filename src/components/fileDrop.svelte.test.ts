@@ -20,6 +20,7 @@ describe("a slow refusal of a drop", () => {
     let refuse!: (refusal: string) => void;
     const app = {
       state: writable({}),
+      main: { page: document },
       tree: {},
       onFileDrag: async (handler: (drag: FileDrag) => void) => {
         emit = handler;

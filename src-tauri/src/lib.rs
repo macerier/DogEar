@@ -9,6 +9,7 @@ mod claude_commands;
 mod close;
 mod commands;
 mod drag_out;
+mod drop_in;
 #[cfg(feature = "e2e")]
 mod e2e_drag;
 mod files;
@@ -27,6 +28,7 @@ mod tracker;
 mod update;
 mod whats_new;
 mod window;
+mod work_windows;
 
 use std::ffi::OsString;
 use std::sync::atomic::Ordering;
@@ -121,6 +123,20 @@ pub fn run() {
             commands::file_tab_view,
             commands::file_tabs_renamed,
             commands::tab_activate,
+            commands::pane_split,
+            commands::pane_place,
+            commands::pane_close,
+            commands::panes_resize,
+            work_windows::tab_to_window,
+            work_windows::tab_drop_outside,
+            work_windows::window_at,
+            work_windows::tab_to_main,
+            work_windows::window_ready,
+            work_windows::window_tab_move,
+            work_windows::window_close,
+            work_windows::window_destroy,
+            work_windows::window_focus,
+            work_windows::window_title,
             commands::tab_rename,
             commands::tab_seen,
             commands::tab_move,
@@ -197,6 +213,7 @@ pub fn run() {
             );
             tracker::spawn(state.clone(), app.handle().clone());
             app.manage(state);
+            app.manage(work_windows::Shown::default());
             app.manage(files::Files::new(app.handle(), &location.dir));
             window::create(app.handle(), &location)?;
             if let Some(window) = app.get_webview_window(window::LABEL) {

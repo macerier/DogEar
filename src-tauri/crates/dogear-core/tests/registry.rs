@@ -217,7 +217,8 @@ fn snapshot_matches_the_contract() {
             "panels",
             "projects",
             "revision",
-            "version"
+            "version",
+            "windows"
         ]
     );
     assert_eq!(
@@ -229,6 +230,7 @@ fn snapshot_matches_the_contract() {
             "lastClaudeProfileId",
             "missing",
             "name",
+            "panes",
             "path",
             "tabs"
         ]

@@ -18,6 +18,8 @@ import { WheelZoom, type Zoom } from "./zoom";
 
 export interface ViewEnvironment {
   host: HTMLElement;
+  /** Tells whose terminal the element is. */
+  tabId?: string;
   settings: Settings;
   windowsBuild: number;
   /** The built-in colour schemes, `DogEar` first. */
@@ -49,6 +51,39 @@ const MIN_COLS = 20;
 const WORD_DELIMITERS = " ./\\()\"'-:,.;<>~!@#$%^&*|+=[]{}~?\u2502";
 /** Rows read for the history between two turns of the page: a few milliseconds of work. */
 const HISTORY_SLICE = 400;
+
+/**
+ * After a move to another document. `open` tells xterm.js of the new window, but it goes on
+ * listening for the release of the button, on behalf of a program with the mouse, in the document
+ * it was first opened in: a private field, which a test watches.
+ */
+export function reopen(terminal: Terminal, element: HTMLElement): void {
+  terminal.open(element);
+  const { _core: core } = terminal as unknown as { _core: { _document?: Document } };
+  if (core._document) core._document = element.ownerDocument;
+}
+
+/**
+ * A terminal counts as hidden until a frame after it is shown, and xterm.js puts off the resize of
+ * the renderer of a hidden one. Its viewport does not wait: with the old height it takes the end
+ * for lower than it is, scrolls up from it and stops following the output. So the renderer is
+ * resized, and drawn for that first frame, at once. Private fields, which a test watches.
+ */
+export function resizeUnseen(terminal: Terminal): void {
+  const { _core: core } = terminal as unknown as {
+    _core: {
+      _renderService?: {
+        _isPaused: boolean;
+        _pausedResizeTask: { flush(): void };
+        _renderDebouncer: { refresh(start: number, end: number, rows: number): void };
+      };
+    };
+  };
+  const service = core._renderService;
+  if (!service?._isPaused) return;
+  service._pausedResizeTask.flush();
+  service._renderDebouncer.refresh(0, terminal.rows - 1, terminal.rows);
+}
 
 /** Lets input and drawing in. Unlike a timer it is not slowed down in a hidden page. */
 const turn = () =>
@@ -86,8 +121,9 @@ links.register(({ terminal, element, resolvePaths, openPath, hovered }) =>
 );
 
 export function createXtermView(events: ViewEvents, size: Size, env: ViewEnvironment): TerminalView {
-  const element = document.createElement("div");
+  const element = env.host.ownerDocument.createElement("div");
   element.className = "terminal";
+  if (env.tabId) element.dataset.tab = env.tabId;
   element.style.display = "none";
   env.host.append(element);
 
@@ -218,7 +254,10 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     const text = gesture.up(e.button, env.settings.copyOnSelect, () => view.getSelection());
     if (text) env.copy(text);
   };
-  window.addEventListener("mouseup", onMouseUp);
+  // The release after a press in another pane is not of a selection here.
+  const onAnyMouseDown = (e: MouseEvent) => {
+    if (!element.contains(e.target as Node)) gesture.drop();
+  };
 
   let opened = false;
   const fit = () => {
@@ -235,7 +274,20 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     terminal.clearTextureAtlas();
     fit();
   };
-  document.fonts?.addEventListener("loadingdone", onFontsLoaded);
+  /** In the window the element is in now. */
+  const listen = () => {
+    const page = element.ownerDocument;
+    const own = page.defaultView!;
+    own.addEventListener("mouseup", onMouseUp);
+    own.addEventListener("mousedown", onAnyMouseDown, true);
+    page.fonts?.addEventListener("loadingdone", onFontsLoaded);
+    return () => {
+      own.removeEventListener("mouseup", onMouseUp);
+      own.removeEventListener("mousedown", onAnyMouseDown, true);
+      page.fonts?.removeEventListener("loadingdone", onFontsLoaded);
+    };
+  };
+  let unlisten = listen();
 
   // Output that arrives while the history is read, so that no row moves under the reader.
   let held: [string | Uint8Array, (() => void) | undefined][] | null = null;
@@ -312,6 +364,8 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
       element.style.display = "";
       if (!opened) {
         terminal.open(element);
+        // After the listeners `open` adds, which put the resize off.
+        terminal.onResize(() => resizeUnseen(terminal));
         element.querySelector(".xterm-screen")?.addEventListener("mousedown", onScreenDown as EventListener);
         opened = true;
       }
@@ -320,6 +374,30 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
       element.style.display = "none";
     },
     fit,
+    moveTo(host) {
+      const other = host.ownerDocument !== element.ownerDocument;
+      if (other) unlisten();
+      host.append(element);
+      if (!other) return;
+      unlisten = listen();
+      gesture.drop();
+      if (!opened) return;
+      reopen(terminal, element);
+      // A terminal that writes nothing would stay blank until it does.
+      terminal.refresh(0, terminal.rows - 1);
+    },
+    place(box) {
+      const px = (value?: number) => (value === undefined ? "" : `${value}px`);
+      Object.assign(element.style, {
+        position: box ? "absolute" : "",
+        // While a drag delays the fit, a shrinking box must not paint over its neighbour.
+        overflow: box ? "hidden" : "",
+        left: px(box?.x),
+        top: px(box?.y),
+        width: px(box?.width),
+        height: px(box?.height),
+      });
+    },
     resize: ({ cols, rows }) => terminal.resize(cols, rows),
     measure(ready) {
       // All within one task: nothing is painted in between.
@@ -359,7 +437,11 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
         const addon = new WebglAddon();
         addon.onContextLoss(onContextLoss);
         terminal.loadAddon(addon);
-        return addon;
+        const gone = (canvas: HTMLCanvasElement) => !!canvas.getContext("webgl2")?.isContextLost();
+        return {
+          dispose: () => addon.dispose(),
+          lost: () => [...element.querySelectorAll("canvas")].some(gone),
+        };
       } catch (error) {
         console.warn("WebGL renderer unavailable", error);
         return null;
@@ -367,8 +449,7 @@ export function createXtermView(events: ViewEvents, size: Size, env: ViewEnviron
     },
     dispose() {
       disposed = true;
-      window.removeEventListener("mouseup", onMouseUp);
-      document.fonts?.removeEventListener("loadingdone", onFontsLoaded);
+      unlisten();
       linked.dispose();
       terminal.dispose();
       element.remove();

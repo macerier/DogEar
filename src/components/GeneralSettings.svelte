@@ -125,6 +125,14 @@
       When this is off, Ctrl+P in a terminal goes to the program in it. Ctrl+Shift+P opens a file by name either way.
     </p>
 
+    <label class="check">
+      <input type="checkbox" checked={values.openFilesBeside} onchange={(e) => set({ openFilesBeside: e.currentTarget.checked })} />
+      Open files from a terminal in another pane
+    </label>
+    <p class="dim hint">
+      With two panes or more, a file opened with Ctrl+click goes beside the terminal. Off, it takes the terminal's pane.
+    </p>
+
     {#if $typed.generalError}<p class="error" role="alert">{$typed.generalError}</p>{/if}
     <div class="actions">
       <button bind:this={saveButton} class="primary" type="submit" disabled={$typed.busy}>Save</button>

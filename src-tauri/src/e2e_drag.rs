@@ -6,23 +6,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::{PhysicalPosition, WebviewWindow};
+use tauri::{Manager, PhysicalPosition, WebviewWindow};
+use uuid::Uuid;
 
 use crate::drag_out::data_object;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use crate::work_windows;
+use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, POINT, POINTL, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, PtInRect};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows::Win32::System::LibraryLoader::{
+    GetModuleHandleExW, GetModuleHandleW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+};
 use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
-};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, GetCursorPos, GetGUIThreadInfo, GetPropW, GetWindowThreadProcessId,
-    PostMessageW, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GUITHREADINFO,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetCursorPos, GetGUIThreadInfo, GetPropW, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GUITHREADINFO, GWL_EXSTYLE, GW_CHILD,
+    GW_HWNDNEXT, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
 };
 use windows_core::Interface;
+use windows_core::PCWSTR;
 
 /// What the window holds as its drop target: a pointer in the process that registered it, which
 /// for the windows of the web view's browser may be this one too.
@@ -45,39 +51,65 @@ unsafe fn vtable(object: usize) -> Option<usize> {
     .map(|()| table)
 }
 
-/// The target OLE would take: of the deepest window at the point, or of the nearest one above it.
-/// It must be one of the targets the web view library registered, of which the one on its own
-/// window, in this process, tells the kind.
+/// Whether the code of the object is that of this program: so for the targets the web view
+/// library registered, not for those of the web view's own, also where they live in this process.
+unsafe fn ours(object: usize) -> bool {
+    let Some(table) = vtable(object) else {
+        return false;
+    };
+    let mut module = HMODULE::default();
+    let flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    GetModuleHandleExW(flags, PCWSTR(table as *const u16), &mut module).is_ok()
+        && GetModuleHandleW(None).is_ok_and(|own| own == module)
+}
+
+/// The child a click at that point of the screen goes to, as Windows finds it: a window that is
+/// only transparent is hit, one that is layered as well is not. `WindowFromPoint` itself knows
+/// nothing of windows that lie off the screen, as those of the tests may.
+unsafe fn hit_child(window: HWND, at: POINT) -> Option<HWND> {
+    let mut next = GetWindow(window, GW_CHILD);
+    while let Ok(child) = next {
+        let style = GetWindowLongW(child, GWL_EXSTYLE) as u32;
+        let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0;
+        let mut area = RECT::default();
+        if IsWindowVisible(child).as_bool()
+            && IsWindowEnabled(child).as_bool()
+            && style & through != through
+            && GetWindowRect(child, &mut area).is_ok()
+            && PtInRect(&area, at).as_bool()
+        {
+            return Some(child);
+        }
+        next = GetWindow(child, GW_HWNDNEXT);
+    }
+    None
+}
+
+unsafe fn process_of(window: HWND) -> u32 {
+    let mut process = 0;
+    GetWindowThreadProcessId(window, Some(&mut process));
+    process
+}
+
+/// The target OLE would take: of the window hit at the point, or of the nearest one above it in
+/// the same process. A target further up, past the windows of the web view's browser, is never
+/// reached by a real drag. It must be one of the targets the web view library registered.
 unsafe fn target_at(top: HWND, point: POINT) -> Result<(IDropTarget, POINT), String> {
     let mut screen = point;
     let _ = ClientToScreen(top, &mut screen);
     let mut chain = vec![top];
-    loop {
-        let window = *chain.last().unwrap();
-        let mut local = screen;
-        let _ = ScreenToClient(window, &mut local);
-        let flags = CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT;
-        let child = ChildWindowFromPointEx(window, local, flags);
-        if child.is_invalid() || child == window {
-            break;
-        }
+    while let Some(child) = hit_child(chain[chain.len() - 1], screen) {
         chain.push(child);
     }
-    let own = chain
-        .iter()
-        .find(|&&window| {
-            let mut process = 0;
-            GetWindowThreadProcessId(window, Some(&mut process));
-            process == GetCurrentProcessId() && registered(window).is_some()
-        })
-        .and_then(|&window| registered(window))
-        .ok_or("the web view has no drop target")?;
+    let process = process_of(chain[chain.len() - 1]);
     let found = chain
         .iter()
         .rev()
+        .take_while(|&&window| process_of(window) == process)
         .find_map(|&window| registered(window))
-        .ok_or("no drop target is registered there")?;
-    if vtable(found).is_none() || vtable(found) != vtable(own) {
+        .ok_or("a real drag there would reach no drop target of ours")?;
+    if !ours(found) {
         return Err("a real drag there would reach a drop target that is not ours".into());
     }
     let pointer = found as *mut std::ffi::c_void;
@@ -85,6 +117,15 @@ unsafe fn target_at(top: HWND, point: POINT) -> Result<(IDropTarget, POINT), Str
         .ok_or("no drop target")?
         .clone();
     Ok((target, screen))
+}
+
+/// The secondary window `id`, or the one that asks.
+fn chosen(window: WebviewWindow, id: Option<Uuid>) -> Result<WebviewWindow, String> {
+    let Some(id) = id else { return Ok(window) };
+    let found = window
+        .app_handle()
+        .get_webview_window(&work_windows::label_of(id));
+    found.ok_or_else(|| format!("the window is not open: {id}"))
 }
 
 /// `phase` is `enter`, `over`, `leave` or `drop`; `x` and `y` are physical pixels of the web view.
@@ -96,7 +137,9 @@ pub async fn e2e_drag(
     paths: Vec<String>,
     x: i32,
     y: i32,
+    id: Option<Uuid>,
 ) -> Result<bool, String> {
+    let window = chosen(window, id)?;
     let (done, answer) = mpsc::channel();
     window
         .with_webview(move |webview| {
@@ -205,7 +248,9 @@ pub async fn e2e_drag_pointer(
     y: i32,
     hold_ms: u64,
     escape: bool,
+    id: Option<Uuid>,
 ) -> Result<bool, String> {
+    let window = chosen(window, id)?;
     let mut cursor = POINT::default();
     // SAFETY: a place for the answer.
     if unsafe { GetCursorPos(&mut cursor) }.is_ok() {

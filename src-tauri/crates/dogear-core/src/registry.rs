@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::model::{FileTab, Group, GroupPatch, Panels, Project, Seen, State, Tab, WindowState};
+use crate::panes::PaneError;
 use crate::paths::{folder_name, normalize_path, parent_folder, path_key};
+use crate::windows::{AreaId, OpenAt};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
@@ -24,6 +26,14 @@ pub enum RegistryError {
     EmptyName,
     #[error("not an absolute path: {0}")]
     InvalidPath(String),
+    #[error("unknown window: {0}")]
+    UnknownWindow(Uuid),
+    #[error("the tab is not in that window: {0}")]
+    NotInWindow(Uuid),
+    #[error("the tab belongs to another project: {0}")]
+    OtherProject(Uuid),
+    #[error(transparent)]
+    Pane(#[from] PaneError),
 }
 
 impl State {
@@ -62,7 +72,11 @@ impl State {
     /// Returns the removed project, so that its terminals can be stopped.
     pub fn remove_project(&mut self, id: Uuid) -> Result<Project, RegistryError> {
         let index = self.project_index(id)?;
-        let removed = self.projects.remove(index);
+        let tabs: HashSet<Uuid> = self.projects[index].tabs.iter().map(|t| t.id).collect();
+        let mut removed = self.projects[index].clone();
+        self.remove_tabs(&tabs);
+        removed.panes = None;
+        self.projects.remove(index);
         if self.active_project_id == Some(id) {
             self.active_project_id = neighbour(&self.projects, index).map(|p| p.id);
         }
@@ -100,21 +114,36 @@ impl State {
         default_profile_id: &str,
         group_id: Option<Uuid>,
     ) -> Result<Uuid, RegistryError> {
-        let index = self.project_index(project_id)?;
-        let project = &mut self.projects[index];
-        if let Some(group) = group_id {
-            project.group_index(group)?;
-        }
-        let tab = Tab {
-            profile_id: profile_id.unwrap_or(default_profile_id).to_string(),
-            cwd: project.path.clone(),
-            group_id,
-            ..Tab::default()
-        };
-        let id = tab.id;
-        project.tabs.insert(project.end_of(group_id), tab);
-        project.active_tab_id = Some(id);
-        Ok(id)
+        let at = OpenAt::Active;
+        self.create_tab_at(project_id, profile_id, default_profile_id, group_id, at)
+    }
+
+    /// As [`State::create_tab_in`], shown where `at` says.
+    pub fn create_tab_at(
+        &mut self,
+        project_id: Uuid,
+        profile_id: Option<&str>,
+        default_profile_id: &str,
+        group_id: Option<Uuid>,
+        at: OpenAt,
+    ) -> Result<Uuid, RegistryError> {
+        self.atomically(|state| {
+            let index = state.project_index(project_id)?;
+            let project = &mut state.projects[index];
+            if let Some(group) = group_id {
+                project.group_index(group)?;
+            }
+            let tab = Tab {
+                profile_id: profile_id.unwrap_or(default_profile_id).to_string(),
+                cwd: project.path.clone(),
+                group_id,
+                ..Tab::default()
+            };
+            let id = tab.id;
+            project.tabs.insert(project.end_of(group_id), tab);
+            state.show_new(project_id, id, at)?;
+            Ok(id)
+        })
     }
 
     /// Starts the terminal of a new tab somewhere else than the project folder.
@@ -130,7 +159,8 @@ impl State {
     }
 
     /// Shows the tab that already holds the session, wherever it is; otherwise
-    /// adds one for it to the project. Either way it ends up on screen.
+    /// adds one for it to the project. Either way it ends up on screen. A tab of a
+    /// secondary window is shown there and the main window stays as it is.
     pub fn open_session(
         &mut self,
         project_id: Uuid,
@@ -146,9 +176,8 @@ impl State {
             })?;
             Some((p, tab.id))
         });
-        if let Some((project, tab)) = existing {
-            self.projects[project].active_tab_id = Some(tab);
-            self.active_project_id = Some(self.projects[project].id);
+        if let Some((_, tab)) = existing {
+            self.reveal(tab)?;
             return Ok(tab);
         }
         let id = self.create_tab(project_id, Some(profile_id), profile_id)?;
@@ -183,6 +212,19 @@ impl State {
         group_id: Option<Uuid>,
         tab_id: Uuid,
     ) -> Result<Uuid, RegistryError> {
+        self.open_file_at(project_id, path, group_id, tab_id, OpenAt::Active)
+    }
+
+    /// As [`State::open_file`], with a new tab shown where `at` says. A file that has a tab
+    /// is shown where that tab is. A tab that goes to a window leaves the active project.
+    pub fn open_file_at(
+        &mut self,
+        project_id: Uuid,
+        path: &str,
+        group_id: Option<Uuid>,
+        tab_id: Uuid,
+        at: OpenAt,
+    ) -> Result<Uuid, RegistryError> {
         let index = self.project_index(project_id)?;
         let path =
             normalize_path(path).ok_or_else(|| RegistryError::InvalidPath(path.to_string()))?;
@@ -191,9 +233,8 @@ impl State {
             let has_it = |t: &&Tab| t.file.as_ref().is_some_and(|f| path_key(&f.path) == key);
             Some((p, project.tabs.iter().find(has_it)?.id))
         });
-        if let Some((project, tab)) = existing {
-            self.projects[project].active_tab_id = Some(tab);
-            self.active_project_id = Some(self.projects[project].id);
+        if let Some((_, tab)) = existing {
+            self.reveal(tab)?;
             return Ok(tab);
         }
         if let Some(group) = group_id {
@@ -212,11 +253,14 @@ impl State {
             }),
             ..Tab::default()
         };
-        let project = &mut self.projects[index];
-        project.tabs.insert(project.end_of(group_id), tab);
-        project.active_tab_id = Some(tab_id);
-        self.active_project_id = Some(project_id);
-        Ok(tab_id)
+        self.atomically(|state| {
+            let project = &mut state.projects[index];
+            project.tabs.insert(project.end_of(group_id), tab);
+            if let AreaId::Project(_) = state.show_new(project_id, tab_id, at)? {
+                state.active_project_id = Some(project_id);
+            }
+            Ok(tab_id)
+        })
     }
 
     pub fn set_file_view(
@@ -310,11 +354,10 @@ impl State {
         Ok(())
     }
 
-    /// If the tab was active, its right neighbour takes over, else the left one.
+    /// Its pane shows another tab of the area. With one pane, if the tab was active, its
+    /// right neighbour takes over, else the left one.
     pub fn close_tab(&mut self, id: Uuid) -> Result<(), RegistryError> {
-        let (project, _) = self.tab_position(id)?;
-        self.projects[project].remove_tabs(|tab| tab.id == id);
-        Ok(())
+        self.close_tabs(&[id])
     }
 
     /// Several tabs of any project; the rule for the active one is that of
@@ -323,16 +366,24 @@ impl State {
         for &id in ids {
             self.tab_position(id)?;
         }
-        for project in &mut self.projects {
-            project.remove_tabs(|tab| ids.contains(&tab.id));
-        }
+        self.remove_tabs(&ids.iter().copied().collect());
         Ok(())
     }
 
-    /// Selects the tab within its project. The active project does not change.
+    /// Selects the tab within its project, or within its window if it is in one. The
+    /// active project does not change.
     pub fn activate_tab(&mut self, id: Uuid) -> Result<(), RegistryError> {
-        let (project, _) = self.tab_position(id)?;
-        self.projects[project].active_tab_id = Some(id);
+        let area = self.area_of(id)?;
+        self.show(area, id)
+    }
+
+    /// Shows an open tab: in its window, or else in the main window with its project.
+    fn reveal(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        let area = self.area_of(id)?;
+        self.show(area, id)?;
+        if let AreaId::Project(project) = area {
+            self.active_project_id = Some(project);
+        }
         Ok(())
     }
 
@@ -460,8 +511,9 @@ impl State {
         if members != shown.iter().copied().collect() {
             return Err(RegistryError::GroupChanged);
         }
-        let closed = project.remove_tabs(|tab| tab.group_id == Some(id));
-        project.groups.remove(index);
+        let closed = self.remove_tabs(&members);
+        let owner = self.group_position(id)?.0;
+        self.projects[owner].groups.remove(index);
         Ok(closed)
     }
 
@@ -583,22 +635,6 @@ impl Project {
             .iter()
             .position(|t| t.group_id == group)
             .unwrap_or(at)
-    }
-
-    /// Returns the ids of the removed tabs. If the active one is among them, the
-    /// next one that stays takes over, else the one before.
-    fn remove_tabs(&mut self, gone: impl Fn(&Tab) -> bool) -> Vec<Uuid> {
-        let active = self
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == self.active_tab_id && gone(t));
-        let kept_before = active.map(|at| self.tabs[..at].iter().filter(|t| !gone(t)).count());
-        let removed = self.tabs.iter().filter(|t| gone(t)).map(|t| t.id).collect();
-        self.tabs.retain(|t| !gone(t));
-        if let Some(at) = kept_before {
-            self.active_tab_id = neighbour(&self.tabs, at).map(|t| t.id);
-        }
-        removed
     }
 }
 

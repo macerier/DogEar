@@ -38,6 +38,63 @@ async function busyClose(dir) {
   check(JSON.parse(readFileSync(join(state, "state.json"), "utf8")).projects.length === 1, "not saved");
 }
 
+/** Asks again, and waits for the page to have heard of it. */
+async function askAgain(one, round) {
+  await app.askToClose(one);
+  await until("the next question", () =>
+    app.evaluate(one, `__dogear.closeRound === ${round} && __dogear.current?.dialog?.type !== "stopping"`),
+  );
+  await until("the dialog", () => dialog(one));
+}
+
+const stays = async (one, what) => {
+  await app.evaluate(one, "new Promise((r) => setTimeout(r, 2000))");
+  check(one.exitCode === null, what);
+};
+
+async function olderAnswers(dir) {
+  const { one } = await busyApp(dir);
+  await app.askToClose(one);
+  await until("the dialog", () => dialog(one));
+  await askAgain(one, 2);
+  // As an answer to the first question would arrive, had it crossed the second request.
+  await app.evaluate(one, "__dogear.backend.closeConfirm(1)");
+  await stays(one, "an older 'Close' closed the application");
+  await app.evaluate(one, "__dogear.backend.closeCancel(1)");
+  app.checkPage(one);
+  const all = await tree(one.pid);
+  await app.evaluate(one, "setTimeout(() => __dogear.confirmDialog(), 100)");
+  check((await waitExit(one)) === 0, `exit code ${one.exitCode}`);
+  await gone(all);
+}
+
+async function slowAnswer(dir) {
+  const { one } = await busyApp(dir);
+  // Holds the first "Close" on its way out, as a slow disk would.
+  await app.evaluate(
+    one,
+    `(() => { const real = __dogear.saveViews.bind(__dogear);
+       __dogear.saveViews = async () => { __dogear.saveViews = real; await new Promise((r) => (window.__go = r)); return real(); }; })()`,
+  );
+  await app.askToClose(one);
+  await until("the dialog", () => dialog(one));
+  await app.evaluate(one, "void __dogear.confirmDialog()");
+  await until("the answer on its way", () => app.evaluate(one, "!!window.__go"));
+  await askAgain(one, 2);
+  await app.evaluate(one, "__go(), 0");
+  await stays(one, "the first answer closed although a newer question is open");
+  check((await dialog(one))?.type === "closeApp", "the newer question is gone");
+  await app.evaluate(one, "__dogear.cancelDialog()");
+  await stays(one, "closed after cancel");
+  await app.askToClose(one);
+  await until("the dialog", () => dialog(one));
+  app.checkPage(one);
+  const all = await tree(one.pid);
+  await app.evaluate(one, "setTimeout(() => __dogear.confirmDialog(), 100)");
+  check((await waitExit(one)) === 0, `exit code ${one.exitCode}`);
+  await gone(all);
+}
+
 async function frozenPage(dir) {
   const { one } = await busyApp(dir);
   // The page can not answer while this runs.
@@ -120,6 +177,8 @@ async function endSession(dir) {
 
 export default [
   ["close with a busy terminal", busyClose],
+  ["close: an answer to an older question does nothing", olderAnswers],
+  ["close: a slow answer leaves the newer question", slowAnswer],
   ["close with a frozen page", onScreen(frozenPage)],
   ["forced kill leaves no orphans", forcedKill],
   ["page reload ends old terminals", reload],

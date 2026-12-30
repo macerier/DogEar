@@ -302,6 +302,7 @@ export interface GeneralDraft {
   saveTerminalHistory: boolean;
   idleAfterMinutes: string;
   ctrlPOpensFiles: boolean;
+  openFilesBeside: boolean;
 }
 
 export function generalFrom(settings: Settings): GeneralDraft {
@@ -315,6 +316,7 @@ export function generalFrom(settings: Settings): GeneralDraft {
     saveTerminalHistory: settings.saveTerminalHistory,
     idleAfterMinutes: String(settings.idleAfterMinutes),
     ctrlPOpensFiles: settings.ctrlPOpensFiles,
+    openFilesBeside: settings.openFilesBeside,
   };
 }
 
@@ -330,6 +332,7 @@ export function generalToSettings(
     next.saveTerminalHistory = values.saveTerminalHistory;
   }
   if (values.ctrlPOpensFiles !== base.ctrlPOpensFiles) next.ctrlPOpensFiles = values.ctrlPOpensFiles;
+  if (values.openFilesBeside !== base.openFilesBeside) next.openFilesBeside = values.openFilesBeside;
   if (values.idleAfterMinutes !== base.idleAfterMinutes) {
     const minutes = values.idleAfterMinutes.trim();
     if (!/^\d+$/.test(minutes) || Number(minutes) < 1 || Number(minutes) > IDLE_MINUTES_MAX) {

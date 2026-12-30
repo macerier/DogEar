@@ -37,7 +37,7 @@ async function setup(shell: string | null = null) {
     },
     new FakeFiles({ [note]: "1\n" }),
   );
-  app.editorFocus = () => {};
+  app.main.editorFocus = () => {};
   await app.boot();
   await settle();
   const state = () => get(app.state);

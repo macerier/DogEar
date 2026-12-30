@@ -77,9 +77,11 @@ export class EditorSession implements Buffer {
   /** Resolves when the language is in. */
   ready: Promise<void>;
   view: EditorView | null = null;
+  /** The view has put the scroll of this file in place. */
+  placed = false;
   scroll: StateEffect<unknown> | null = null;
   /** Set by the editor that shows it. */
-  host: { save: () => void; status: () => void } | null = null;
+  host: { save: () => void; status: () => void; release: () => void } | null = null;
   /** Where to put the view the first time. */
   restore: ViewState | null;
 
@@ -239,9 +241,25 @@ export class EditorSession implements Buffer {
     };
   }
 
+  /**
+   * The view that tells where the file is scrolled to. Not one that has yet to put it there, nor
+   * one that is out of the page, where every scroll reads as 0.
+   */
+  private scrolled(): EditorView | null {
+    return this.placed && this.view?.dom.isConnected ? this.view : null;
+  }
+
+  /** While it can still be read: an editor is taken out of the page before it is told. */
+  keepScroll() {
+    const view = this.scrolled();
+    if (!view) return;
+    this.scroll = view.scrollSnapshot();
+    this.restore = this.viewState();
+  }
+
   viewState(): ViewState {
     const { line, column } = this.status();
-    const view = this.view;
+    const view = this.scrolled();
     const top = view
       ? view.state.doc.lineAt(view.lineBlockAtHeight(view.scrollDOM.scrollTop).from).number
       : (this.restore?.topLine ?? 1);
@@ -250,7 +268,8 @@ export class EditorSession implements Buffer {
 
   reveal(line: number, column = 1) {
     const anchor = offsetOf(this.state.doc, line, column);
-    this.restore = null;
+    // Should the view be gone before it has moved there.
+    this.restore = this.view ? { line, column, topLine: this.state.doc.lineAt(anchor).number } : null;
     this.scroll = null;
     this.dispatch({
       selection: EditorSelection.cursor(anchor),
@@ -315,6 +334,10 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
       view.update(transactions);
       if (!session) return;
       session.state = view.state;
+      for (const tr of transactions) {
+        // What comes from disk is mapped by `apply`.
+        if (session.scroll && EditorSession.edits(tr)) session.scroll = session.scroll.map(tr.changes) ?? null;
+      }
       if (transactions.some((tr) => EditorSession.edits(tr))) session.onEdit();
       if (transactions.some((tr) => tr.docChanged || tr.selection)) {
         report();
@@ -322,34 +345,51 @@ export function createEditor(parent: HTMLElement, options: EditorOptions): Edito
       }
     },
   });
-  view.scrollDOM.addEventListener("scroll", () => session?.onMoved());
+  view.scrollDOM.addEventListener("scroll", () => {
+    session?.keepScroll();
+    session?.onMoved();
+  });
 
   function leave() {
     if (!session) return;
-    session.scroll = view.scrollSnapshot();
+    session.keepScroll();
     session.restore = session.viewState();
     session.view = null;
     session.host = null;
     session = null;
   }
 
+  function clear() {
+    leave();
+    view.dom.hidden = true;
+    // The view would keep the text and history of the file that was closed.
+    view.setState(EditorState.create({}));
+  }
+
+  // Runs in the frame that scrolls, just before it does, with nothing in between.
+  const placedNext = (shown: EditorSession) =>
+    view.requestMeasure({ read: () => {}, write: () => void (shown.placed = true) });
+
   return {
     show(next) {
       if (next === session) return;
+      if (!next) return clear();
+      // In the editor of another window until now, which may only later hear that it is not.
+      next.host?.release();
       leave();
-      view.dom.hidden = !next;
-      // The view would keep the text and history of the file that was closed.
-      if (!next) return view.setState(EditorState.create({}));
+      view.dom.hidden = false;
       view.setState(next.state);
       session = next;
+      next.placed = false;
       next.view = view;
-      next.host = { save: options.onSave, status: report };
+      next.host = { save: options.onSave, status: report, release: clear };
       next.applyLook(look);
       if (next.scroll) view.dispatch({ effects: next.scroll });
       else if (next.restore) {
         const top = offsetOf(next.state.doc, next.restore.topLine, 1);
         view.dispatch({ effects: EditorView.scrollIntoView(top, { y: "start", yMargin: 0 }) });
       }
+      placedNext(next);
       report();
     },
     setLook(next) {
