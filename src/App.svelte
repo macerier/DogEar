@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import Dialogs from "./components/Dialogs.svelte";
   import FileDrop from "./components/FileDrop.svelte";
+  import Legend from "./components/Legend.svelte";
   import MainArea from "./components/MainArea.svelte";
   import Menu from "./components/Menu.svelte";
   import BackgroundQuestion from "./components/BackgroundQuestion.svelte";
@@ -16,6 +17,7 @@
   import { MAIN } from "./lib/state/surface";
   import { listenOn } from "./lib/state/windowInput";
   import { createXtermView } from "./lib/terminal/xtermView";
+  import { goToPlace } from "./lib/state/quickPlaces";
 
   let { backend, files }: { backend: Backend; files: FilesBackend } = $props();
 
@@ -58,12 +60,17 @@
     {files}
     root={$ui.quickOpen.root}
     recent={$ui.quickOpen.recent}
+    snapshot={$ui.snapshot}
+    profiles={$ui.settings?.profiles}
+    projectId={$ui.quickOpen.projectId}
+    ongo={(place) => void goToPlace(app, place)}
     onopen={({ path, line, column }) =>
       void app.openFile(path, { line: line ?? undefined, column: column ?? undefined })}
     onclose={() => app.closeQuickOpen()}
   />
 {/if}
 {#if $ui.settingsOpen}<SettingsView {app} />{/if}
+{#if $ui.legendOpen}<Legend {app} />{/if}
 {#if $ui.dialogIn === MAIN}<Dialogs {app} />{/if}
 <FileDrop {app} />
 

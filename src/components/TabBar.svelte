@@ -11,14 +11,17 @@
   import { groupItems, newGroup, openActions, profileItems, tabItems, type View } from "./actions";
   import BackgroundMark from "./BackgroundMark.svelte";
   import CloseAllIcon from "./CloseAllIcon.svelte";
+  import ExitMark from "./ExitMark.svelte";
   import FileIcon from "./FileIcon.svelte";
   import FileMark from "./FileMark.svelte";
   import { fileTooltip } from "./fileTab";
+  import HomeMark from "./HomeMark.svelte";
   import Marks from "./Marks.svelte";
   import RenameInput from "./RenameInput.svelte";
   import { paneTarget } from "./acrossDrag";
   import { rowDrag } from "./rowDrag";
   import StatusDot from "./StatusDot.svelte";
+  import TwinMark from "./TwinMark.svelte";
   import WindowMark, { ELSEWHERE } from "./WindowMark.svelte";
 
   let { app, stage = app.main }: { app: AppController; /** The window it is in. */ stage?: Stage } = $props();
@@ -44,7 +47,7 @@
   /** The tabs of a secondary window, for a drag: one list, without groups. */
   const asProject = (): Project[] => [
     {
-      ...{ id: stage.window, name: "", path: "", activeTabId: null, groups: [], lastClaudeProfileId: null },
+      ...{ id: stage.window, name: "", path: "", activeTabId: null, groups: [], projectGroupId: null, lastClaudeProfileId: null },
       ...{ panes: null, missing: false, tabs: tabs.map((t) => ({ ...t, groupId: null })) },
     },
   ];
@@ -247,12 +250,10 @@
                 {#if condition.behind}<BackgroundMark activity={condition.behind} />{/if}
                 {#if tab.file}<FileMark {info} />{/if}
                 {#if away}<WindowMark />{/if}
-                {#if home?.color}
-                  <span class="home" style:background={home.color} role="img" aria-label="Group {home.name}"></span>
-                {/if}
-                {#if twin}<span class="twin" role="img" aria-label={twin}>⧉</span>{/if}
+                {#if home?.color}<HomeMark name={home.name} color={home.color} />{/if}
+                {#if twin}<TwinMark text={twin} />{/if}
                 {#if runtime?.status === "exited" || runtime?.status === "failed"}
-                  <span class="code">{runtime.status === "failed" ? "failed" : `exit ${runtime.code}`}</span>
+                  <ExitMark text={runtime.status === "failed" ? "failed" : `exit ${runtime.code}`} />
                 {/if}
               </button>
             {/if}
@@ -445,15 +446,8 @@
     font-weight: 400;
     opacity: 0.75;
   }
-  .home {
-    flex: none;
-    width: 7px;
-    height: 7px;
-    border-radius: 2px;
-  }
-  .twin {
+  .title :global(.twin) {
     margin-left: 4px;
-    color: var(--warn);
   }
   .tab:global(.dragging),
   .label:global(.dragging) {
@@ -470,11 +464,6 @@
     height: 100%;
     align-items: center;
     text-align: left;
-  }
-  .code {
-    flex: none;
-    color: var(--error);
-    font-size: 11px;
   }
   /* Out of the flow, so that it changes nothing in the width of a tab when it appears: its room
      comes out of the name. */

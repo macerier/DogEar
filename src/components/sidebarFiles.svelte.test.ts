@@ -62,8 +62,8 @@ async function show(extra: Parameters<typeof makeProject>[2] = {}) {
 
 it("names in the tooltip the shortcut the setting leaves for terminals", async () => {
   const { backend, find, row, key } = await show();
-  const title = () => find('[aria-label="Open a file by name"]')!.title;
-  expect(title()).toBe("Open a file by name (Ctrl+P)");
+  const title = () => find('[aria-label="Go to a file, project or tab"]')!.title;
+  expect(title()).toBe("Go to a file, project or tab (Ctrl+P)");
   find('[aria-label="Settings"]')!.click();
   await settle();
   const box = [...document.querySelectorAll("label.check")].find((l) => l.textContent!.includes("Ctrl+P"))!;
@@ -72,7 +72,7 @@ it("names in the tooltip the shortcut the setting leaves for terminals", async (
   button("Save").click();
   await settle();
   expect(backend.settings.ctrlPOpensFiles).toBe(false);
-  expect(title()).toBe("Open a file by name (Ctrl+Shift+P)");
+  expect(title()).toBe("Go to a file, project or tab (Ctrl+Shift+P)");
 });
 
 const click = async (element: HTMLElement) => {

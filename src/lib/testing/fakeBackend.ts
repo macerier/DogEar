@@ -30,6 +30,8 @@ import type {
   NoticeCleared,
   OpenAt,
   PastSession,
+  SearchMessage,
+  SearchRequest,
   Panels,
   Profile,
   ProfilePreview,
@@ -62,6 +64,7 @@ import {
   showNew,
   type Bounds,
 } from "./fakeWindows";
+import { defaultSections, withSections } from "../state/sections";
 
 export function makeTab(id: string, extra: Partial<Tab> = {}): Tab {
   return {
@@ -92,6 +95,7 @@ export function makeProject(id: string, tabs: Tab[] = [], extra: Partial<Project
     tabs,
     groups: [],
     missing: false,
+    projectGroupId: null,
     lastClaudeProfileId: null,
     panes: null,
     ...extra,
@@ -159,29 +163,83 @@ export function makeSettings(extra: Partial<Settings> = {}): Settings {
 
 const HOOK_ENTRY = `      { "hooks": [{ "type": "command", "command": "C:/DogEar/hook/dogear-hook.exe", "args": [], "timeout": 5 }] }`;
 
-/** Puts the tabs of each group together, where the first of them is, as the backend does. */
+/** What holds the group of a tab, or of a project. */
+type GroupKey = "groupId" | "projectGroupId";
+type Member<K extends GroupKey> = { id: string } & Record<K, string | null>;
+
+/** Puts the members of each group together, where the first of them is, as the backend does. */
+function grouped<K extends GroupKey, T extends Member<K>>(list: T[], groups: Group[], key: K): T[] {
+  for (const item of list) {
+    if (item[key] && !groups.some((g) => g.id === item[key])) item[key] = null as T[K];
+  }
+  const result: T[] = [];
+  for (const item of list) {
+    if (!item[key]) result.push(item);
+    else if (!result.includes(item)) result.push(...list.filter((i) => i[key] === item[key]));
+  }
+  return result;
+}
+
+/** Where an item added to the group goes; the end of the list without one. */
+function endIn<K extends GroupKey>(list: Member<K>[], groupId: string | null, key: K): number {
+  const last = groupId ? list.map((i): string | null => i[key]).lastIndexOf(groupId) : -1;
+  return last < 0 ? list.length : last + 1;
+}
+
+/** The first member of the group that the item at `at` is in, or `at`. */
+function startIn<K extends GroupKey>(list: Member<K>[], at: number, key: K): number {
+  const groupId: string | null = list[at][key];
+  return groupId ? list.findIndex((i) => i[key] === groupId) : at;
+}
+
+/** As `tabMove` and `projectMove` do it; the item, the group and `beforeId` are known to be there. */
+function moveIn<K extends GroupKey, T extends Member<K>>(
+  list: T[],
+  groups: Group[],
+  key: K,
+  id: string,
+  groupId: string | null,
+  beforeId: string | null,
+): T[] {
+  const index = list.findIndex((i) => i.id === id);
+  // Before itself means where it is.
+  const before = beforeId === id ? (list[index + 1]?.id ?? null) : beforeId;
+  const [item] = list.splice(index, 1);
+  item[key] = groupId as T[K];
+  const members = !!groupId && list.some((i) => i[key] === groupId);
+  let at = endIn(list, groupId, key);
+  if (before) {
+    const found = list.findIndex((i) => i.id === before);
+    // An item outside a group says nothing about the place inside it.
+    if (!members) at = startIn(list, found, key);
+    else if (list[found][key] === groupId) at = found;
+  }
+  list.splice(at, 0, item);
+  return grouped(list, groups, key);
+}
+
+/** The members of a group together before an item or its group, as `groupMove` does. */
+function moveBlockIn<K extends GroupKey, T extends Member<K>>(
+  list: T[],
+  key: K,
+  groupId: string,
+  beforeId: string | null,
+): T[] {
+  if (beforeId && list.find((i) => i.id === beforeId)?.[key] === groupId) return list;
+  const block = list.filter((i) => i[key] === groupId);
+  const rest = list.filter((i) => i[key] !== groupId);
+  const at = beforeId ? startIn(rest, rest.findIndex((i) => i.id === beforeId), key) : rest.length;
+  rest.splice(at, 0, ...block);
+  return rest;
+}
+
 function regroup(project: Project): void {
-  for (const tab of project.tabs) {
-    if (tab.groupId && !project.groups.some((g) => g.id === tab.groupId)) tab.groupId = null;
-  }
-  const tabs: Tab[] = [];
-  for (const tab of project.tabs) {
-    if (!tab.groupId) tabs.push(tab);
-    else if (!tabs.includes(tab)) tabs.push(...project.tabs.filter((t) => t.groupId === tab.groupId));
-  }
-  project.tabs = tabs;
+  project.tabs = grouped(project.tabs, project.groups, "groupId");
 }
 
 /** Where a tab added to the group goes; the end of the tabs without one. */
 function endOf(project: Project, groupId: string | null): number {
-  const last = groupId ? project.tabs.map((t) => t.groupId).lastIndexOf(groupId) : -1;
-  return last < 0 ? project.tabs.length : last + 1;
-}
-
-/** The first tab of the group that the tab at `at` is in, or `at`. */
-function startOfBlock(project: Project, at: number): number {
-  const { groupId } = project.tabs[at];
-  return groupId ? project.tabs.findIndex((t) => t.groupId === groupId) : at;
+  return endIn(project.tabs, groupId, "groupId");
 }
 
 function tabIndex(project: Project, id: string): number {
@@ -192,6 +250,13 @@ function tabIndex(project: Project, id: string): number {
 
 function requireGroup(project: Project, id: string | null): void {
   if (id && !project.groups.some((g) => g.id === id)) throw new Error("unknown group");
+}
+
+function patchGroup(group: Group, patch: GroupPatch): void {
+  if (patch.name !== undefined && !patch.name.trim()) throw new Error("the name is empty");
+  if (patch.name !== undefined) group.name = patch.name.trim();
+  if (patch.color !== undefined) group.color = patch.color?.trim() || null;
+  group.collapsed = patch.collapsed ?? group.collapsed;
 }
 
 /** The part of the backend's validation the interface can run into. */
@@ -266,6 +331,7 @@ export class FakeBackend implements Backend {
     options: null,
     permissionModes: [],
     noFlickerSince: "2.1.358",
+    defaultShellSince: "2.1.358",
   };
   /** Where an export goes; null as when the dialog is cancelled. */
   exportPath: string | null = "C:\\work\\profiles.json";
@@ -297,6 +363,11 @@ export class FakeBackend implements Backend {
   deletePlans: Record<string, Partial<DeletePlan>> = {};
   /** By session id: why deleting it fails. */
   deleteErrors: Record<string, string> = {};
+  /** By session id: what was said in it, which a search finds besides the title. */
+  said: Record<string, string> = {};
+  /** The searches asked for; with `searchesHeld` a test sends their messages itself. */
+  searches: { id: number; request: SearchRequest; send: (message: SearchMessage) => void }[] = [];
+  searchesHeld = false;
   private hookFile = 1;
   private settingsHandlers: ((settings: Settings) => void)[] = [];
   /** What `settings.json` holds after someone else changed it. */
@@ -316,8 +387,9 @@ export class FakeBackend implements Backend {
       revision: 1,
       version: 3,
       activeProjectId: projects[0]?.id ?? null,
+      projectGroups: [],
       projects,
-      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220 },
+      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220, sections: defaultSections() },
       windows: [],
     };
   }
@@ -399,10 +471,15 @@ export class FakeBackend implements Backend {
     this.call("profilesImportRead");
     return structuredClone(this.importFile);
   }
-  projectAdd(path: string) {
-    return this.mutate("projectAdd", [path], (s) => {
+  projectAdd(path: string, groupId?: string) {
+    return this.mutate("projectAdd", groupId ? [path, groupId] : [path], (s) => {
+      if (groupId) this.projectGroup(groupId);
+      const listed = s.projects.find((p) => pathKey(p.path) === pathKey(path));
+      if (listed) return void (s.activeProjectId = listed.id);
       const id = `p${++this.counter}-new`;
-      s.projects.push(makeProject(id, [], { path, name: path.split("\\").pop() ?? path }));
+      const name = path.split("\\").pop() ?? path;
+      const project = makeProject(id, [], { path, name, projectGroupId: groupId ?? null });
+      s.projects.splice(endIn(s.projects, project.projectGroupId, "projectGroupId"), 0, project);
       s.activeProjectId = id;
     });
   }
@@ -419,11 +496,49 @@ export class FakeBackend implements Backend {
   projectActivate(id: string) {
     return this.mutate("projectActivate", [id], (s) => (s.activeProjectId = id));
   }
-  projectMove(id: string, toIndex: number) {
-    return this.mutate("projectMove", [id, toIndex], (s) => {
-      const project = this.project(id);
-      s.projects.splice(s.projects.indexOf(project), 1);
-      s.projects.splice(toIndex, 0, project);
+  projectMove(id: string, groupId: string | null, beforeProjectId: string | null) {
+    return this.mutate("projectMove", [id, groupId, beforeProjectId], (s) => {
+      this.project(id);
+      if (groupId) this.projectGroup(groupId);
+      if (beforeProjectId) this.project(beforeProjectId);
+      s.projects = moveIn(s.projects, s.projectGroups, "projectGroupId", id, groupId, beforeProjectId);
+    });
+  }
+  private projectGroup(id: string): Group {
+    const group = this.snapshot.projectGroups.find((g) => g.id === id);
+    if (!group) throw new Error("unknown project group");
+    return group;
+  }
+  projectGroupCreate(name: string, color: string | null, projectIds: string[]) {
+    return this.mutate("projectGroupCreate", [name, color, projectIds], (s) => {
+      if (!name.trim()) throw new Error("the name is empty");
+      for (const id of projectIds) this.project(id);
+      const id = `pg${++this.counter}-new`;
+      s.projectGroups.push(makeGroup(id, { name: name.trim(), color: color?.trim() || null }));
+      const first = s.projects.findIndex((p) => projectIds.includes(p.id));
+      if (first < 0) return;
+      const block = s.projects.filter((p) => projectIds.includes(p.id));
+      for (const project of block) project.projectGroupId = id;
+      s.projects = s.projects.filter((p) => !projectIds.includes(p.id));
+      s.projects.splice(first, 0, ...block);
+      s.projects = grouped(s.projects, s.projectGroups, "projectGroupId");
+    });
+  }
+  projectGroupUpdate(id: string, patch: GroupPatch) {
+    return this.mutate("projectGroupUpdate", [id, patch], () => patchGroup(this.projectGroup(id), patch));
+  }
+  projectGroupDelete(id: string) {
+    return this.mutate("projectGroupDelete", [id], (s) => {
+      this.projectGroup(id);
+      s.projectGroups = s.projectGroups.filter((g) => g.id !== id);
+      s.projects = grouped(s.projects, s.projectGroups, "projectGroupId");
+    });
+  }
+  projectGroupMove(id: string, beforeProjectId: string | null) {
+    return this.mutate("projectGroupMove", [id, beforeProjectId], (s) => {
+      this.projectGroup(id);
+      if (beforeProjectId) this.project(beforeProjectId);
+      s.projects = moveBlockIn(s.projects, "projectGroupId", id, beforeProjectId);
     });
   }
   tabCreate(projectId: string, profileId: string | null, groupId: string | null, cwd?: string, at?: OpenAt) {
@@ -523,23 +638,10 @@ export class FakeBackend implements Backend {
   }
   tabMove(id: string, groupId: string | null, beforeTabId: string | null) {
     return this.mutate("tabMove", [id, groupId, beforeTabId], () => {
-      const { project, index, tab } = this.find(id);
+      const { project } = this.find(id);
       requireGroup(project, groupId);
       if (beforeTabId) tabIndex(project, beforeTabId);
-      // Before itself means where it is.
-      const before = beforeTabId === id ? (project.tabs[index + 1]?.id ?? null) : beforeTabId;
-      project.tabs.splice(index, 1);
-      tab.groupId = groupId;
-      const members = !!groupId && project.tabs.some((t) => t.groupId === groupId);
-      let at = endOf(project, groupId);
-      if (before) {
-        const found = tabIndex(project, before);
-        // A tab outside a group says nothing about the place inside it.
-        if (!members) at = startOfBlock(project, found);
-        else if (project.tabs[found].groupId === groupId) at = found;
-      }
-      project.tabs.splice(at, 0, tab);
-      regroup(project);
+      project.tabs = moveIn(project.tabs, project.groups, "groupId", id, groupId, beforeTabId);
     });
   }
   private group(id: string) {
@@ -567,11 +669,7 @@ export class FakeBackend implements Backend {
   }
   groupUpdate(id: string, patch: GroupPatch) {
     return this.mutate("groupUpdate", [id, patch], () => {
-      const { group } = this.group(id);
-      if (patch.name !== undefined && !patch.name.trim()) throw new Error("the name is empty");
-      if (patch.name !== undefined) group.name = patch.name.trim();
-      if (patch.color !== undefined) group.color = patch.color?.trim() || null;
-      group.collapsed = patch.collapsed ?? group.collapsed;
+      patchGroup(this.group(id).group, patch);
     });
   }
   groupDelete(id: string) {
@@ -593,13 +691,8 @@ export class FakeBackend implements Backend {
   groupMove(id: string, beforeTabId: string | null) {
     return this.mutate("groupMove", [id, beforeTabId], () => {
       const { project } = this.group(id);
-      if (beforeTabId && project.tabs[tabIndex(project, beforeTabId)].groupId === id) return;
-      const block = project.tabs.filter((t) => t.groupId === id);
-      project.tabs = project.tabs.filter((t) => t.groupId !== id);
-      const at = beforeTabId
-        ? startOfBlock(project, tabIndex(project, beforeTabId))
-        : project.tabs.length;
-      project.tabs.splice(at, 0, ...block);
+      if (beforeTabId) tabIndex(project, beforeTabId);
+      project.tabs = moveBlockIn(project.tabs, "groupId", id, beforeTabId);
     });
   }
   async appearanceImportPreview() {
@@ -607,7 +700,7 @@ export class FakeBackend implements Backend {
     return structuredClone(this.importPreview);
   }
   panelsSet(panels: Panels) {
-    return this.mutate("panelsSet", [panels], (s) => (s.panels = panels));
+    return this.mutate("panelsSet", [panels], (s) => (s.panels = withSections(panels, panels.sections)));
   }
 
   async ptyStart(pty: PtyRef, cols: number, rows: number, onData: (chunk: Uint8Array) => void) {
@@ -700,6 +793,16 @@ export class FakeBackend implements Backend {
     this.settingsHandlers.push(handler);
     return () => {};
   }
+  /** What `shellsFound` answers; `present` goes by the command, as a stand-in for the program. */
+  found: Profile[] = [
+    { id: "found-cmd", name: "Command Prompt", command: "cmd" },
+    { id: "found-bash", name: "Git Bash", command: "& 'C:\\Program Files\\Git\\bin\\bash.exe' --login -i" },
+  ].map((p) => ({ ...p, ownShell: true, kind: "command" as const, env: {}, color: null, icon: null, launchTemplate: null, resumeTemplate: null }));
+  async shellsFound() {
+    this.call("shellsFound");
+    const used = this.settings.profiles.map((p) => p.command);
+    return this.found.map((profile) => ({ profile: structuredClone(profile), present: used.includes(profile.command) }));
+  }
   async shellsAvailable() {
     this.call("shellsAvailable");
     return ["pwsh", "powershell", "cmd"];
@@ -781,6 +884,50 @@ export class FakeBackend implements Backend {
   }
   async sessionReveal(id: string) {
     this.call("sessionReveal", id);
+  }
+  async sessionsSearch(id: number, request: SearchRequest, send: (message: SearchMessage) => void) {
+    this.call("sessionsSearch", id, request);
+    this.searches.push({ id, request, send });
+    if (this.searchesHeld) return;
+    const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const query = fold(request.query);
+    const spans = (text: string) => {
+      const start = fold(text).indexOf(query);
+      return start < 0 ? [] : [{ start, end: start + query.length }];
+    };
+    const { projects } = this.snapshot;
+    const own = projects.find((p) => p.id === request.projectId);
+    const inScope = projects.filter(
+      (p) =>
+        request.scope === "all" ||
+        p === own ||
+        (request.scope === "group" && !!own?.projectGroupId && p.projectGroupId === own.projectGroupId),
+    );
+    for (const project of inScope) {
+      for (const session of this.sessions[project.id] ?? []) {
+        const text = this.said[session.id] ?? "";
+        const titleSpans = spans(session.title ?? "");
+        const found = spans(text);
+        if (!titleSpans.length && !found.length) continue;
+        send({
+          kind: "found",
+          id,
+          result: {
+            project: project.id,
+            session: session.id,
+            title: session.title,
+            titleSpans,
+            lastActivity: session.lastActivity,
+            snippets: found.length ? [{ source: "claude", text, spans: found }] : [],
+            matches: found.length,
+          },
+        });
+      }
+    }
+    send({ kind: "done", id, unreadable: 0, unreadableFolders: 0, longLines: 0 });
+  }
+  async sessionsSearchCancel(id: number) {
+    this.call("sessionsSearchCancel", id);
   }
   sessionOpen(projectId: string, profileId: string, sessionId: string) {
     return this.mutate("sessionOpen", [projectId, profileId, sessionId], (s) => {

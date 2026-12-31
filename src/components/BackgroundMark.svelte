@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { BackgroundActivity } from "../lib/contract";
   import { activityText } from "../lib/state/background";
+  import { backgroundSession } from "../lib/state/markWords";
 
   // A session that runs as a background session: closing its tab does not stop it.
   let { activity }: { activity: BackgroundActivity } = $props();
-  const text = $derived(`Background session, ${activityText(activity)}`);
+  const text = $derived(backgroundSession(activityText(activity)));
 </script>
 
 <span class={["behind", activity]} role="img" aria-label={text} title={text}>bg</span>

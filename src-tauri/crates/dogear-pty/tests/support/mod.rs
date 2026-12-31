@@ -39,6 +39,7 @@ pub fn request(tab: &str, generation: u64, cwd: &Path, shell: &str) -> StartRequ
         cwd: cwd.to_path_buf(),
         shell: Some(shell.into()),
         command: None,
+        own_shell: None,
         env: Vec::new(),
         state_dir: std::env::temp_dir(),
         session: None,

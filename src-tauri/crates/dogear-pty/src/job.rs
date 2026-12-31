@@ -231,6 +231,12 @@ impl Job {
 
     /// What ending the terminal would stop, apart from the shell (`root`) and console hosts.
     pub fn busy(&self, root: u32) -> Vec<ProcessInfo> {
+        self.busy_behind(root, None)
+    }
+
+    /// [`Self::busy`], leaving out a child of the shell's process that has the
+    /// name `shell`: see [`crate::own_shell::Processes::Behind`].
+    pub fn busy_behind(&self, root: u32, shell: Option<&str>) -> Vec<ProcessInfo> {
         let mut seen = HashMap::new();
         if self.scan(&mut seen).is_err() {
             return Vec::new();
@@ -240,6 +246,9 @@ impl Job {
             .into_values()
             .map(|s| s.member)
             .filter(|m| m.pid != root && !kept.contains(&m.pid) && !is_console_host(&m.name))
+            .filter(|m| {
+                m.parent != root || !shell.is_some_and(|name| m.name.eq_ignore_ascii_case(name))
+            })
             .map(|m| ProcessInfo {
                 pid: m.pid,
                 name: m.name,

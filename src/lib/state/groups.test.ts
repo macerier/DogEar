@@ -97,5 +97,5 @@ it("names and colours a new group like none before it", () => {
     groups: [makeGroup("1", { name: "Group 2", color: PALETTE[0].color })],
   });
   expect(nextGroupName(p)).toBe("Group 3");
-  expect(nextColor(p)).toBe(PALETTE[1].color);
+  expect(nextColor(p.groups)).toBe(PALETTE[1].color);
 });

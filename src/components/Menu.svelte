@@ -103,7 +103,17 @@
           {/each}
         </div>
       {:else}
-        <button class="item" role="menuitem" disabled={item.disabled} title={item.title} onclick={() => choose(item.run)}>
+        <button
+          class="item"
+          role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+          aria-checked={item.checked}
+          disabled={item.disabled}
+          title={item.title}
+          onclick={() => choose(item.run)}
+        >
+          {#if item.checked !== undefined}
+            <span class="tick" aria-hidden="true">{item.checked ? "✓" : ""}</span>
+          {/if}
           {#if item.color !== undefined}
             <span class="swatch" style:background={item.color} aria-hidden="true"></span>
           {/if}
@@ -140,6 +150,13 @@
   .item:hover:not(:disabled),
   .item:focus-visible {
     background: var(--hover);
+  }
+  .tick {
+    flex: none;
+    width: 10px;
+  }
+  .item:disabled .tick {
+    color: var(--dim);
   }
   .label {
     overflow: hidden;

@@ -3,6 +3,7 @@ import type { Project } from "../contract";
 import { makeGroup, makeProject, makeTab } from "../testing/fakeBackend";
 import { dropAt, type DropRow, type RowRef } from "./drop";
 import { items } from "./groups";
+import { projectRows } from "./projectGroups";
 
 // Every row is 20 high (or wide), in the order shown; a member tab is indented to 36.
 const SIZE = 20;
@@ -163,15 +164,86 @@ describe.each(["tree", "bar"] as const)("dragging a group in the %s", (view) => 
   });
 });
 
-describe("dragging a project", () => {
-  const projects = [make("p", "a"), make("q", "b c"), make("r", "")];
-  const row = (id: string): RowRef => ({ kind: "project", id });
-  const moved = (id: string, toIndex: number) => ({ type: "project", id, toIndex });
+/** `a Gb Gc d` as projects in groups, each with one tab. In the tree a grouped project is indented. */
+function grouped(list: string, { collapsed = "", empty = "" } = {}) {
+  const projects = list.split(" ").map((word) => {
+    const id = word.at(-1)!;
+    return makeProject(id, [makeTab(`t${id}`)], { projectGroupId: word.slice(0, -1) || null });
+  });
+  const ids = [...new Set([...projects.map((p) => p.projectGroupId), ...empty].filter((g) => g !== null))];
+  const groups = ids.map((g) => makeGroup(g, { collapsed: collapsed.includes(g) }));
+  const rows: DropRow[] = projectRows(projects, groups, null)
+    .flatMap((r): Omit<DropRow, "start" | "size">[] =>
+      r.type === "group"
+        ? [{ kind: "projectGroup", id: r.group.id }]
+        : [
+            { kind: "project", id: r.project.id, indent: r.group ? 16 : 4 },
+            { kind: "tab", id: `t${r.project.id}` },
+          ],
+    )
+    .map((row, i) => ({ ...row, start: i * SIZE, size: SIZE }));
+  /** Drops at the share `part` of the row `on`, or past the last one. */
+  return (kind: "project" | "projectGroup", id: string, on: string, part = 0.5, cross = 100) => {
+    const row = on === "end" ? rows.at(-1)! : rows.find((r) => r.id === on)!;
+    const main = row.start + (on === "end" ? row.size + 5 : part * row.size);
+    return dropAt(projects, { kind, id }, rows, { main, cross }, groups);
+  };
+}
 
-  it("counts the projects whose middle it has passed", () => {
-    expect(move(projects, "tree", row("p"), tab("c"), 0.8)).toEqual(moved("p", 1));
-    expect(move(projects, "tree", row("p"), "end")).toEqual(moved("p", 2));
-    expect(move(projects, "tree", row("r"), row("p"), 0.1)).toEqual(moved("r", 0));
-    expect(move(projects, "tree", row("q"), tab("b"))).toBeNull();
+describe("dragging a project", () => {
+  const at = grouped("a Gb Gc d He", { collapsed: "H", empty: "E" });
+  const project = (id: string, groupId: string | null, beforeProjectId: string | null) => ({
+    type: "project",
+    id,
+    groupId,
+    beforeProjectId,
+  });
+
+  it.each([
+    ["before a project", "d", "a", 0.2, project("d", null, "a")],
+    ["after a project, counted with its tabs", "a", "d", 0.8, project("a", null, "d")],
+    ["on the lower tab of a project, after it", "a", "td", 0.5, project("a", null, "e")],
+    ["before a grouped project, into its group", "a", "c", 0.2, project("a", "G", "c")],
+    ["after the last of a group, into it", "a", "tc", 0.8, project("a", "G", null)],
+    ["on the start of a group, before it", "d", "G", 0.1, project("d", null, "b")],
+    ["on the rest of a group, into it first", "d", "G", 0.6, project("d", "G", "b")],
+    ["on a collapsed group, to its end", "a", "H", 0.6, project("a", "H", null)],
+    ["on an empty group, into it", "a", "E", 0.1, project("a", "E", null)],
+    ["a member on a project outside, out of the group", "b", "d", 0.2, project("b", null, "d")],
+  ] as const)("%s", (_, id, on, part, expected) => {
+    expect(at("project", id, on, part)?.move).toEqual(expected);
+  });
+
+  it("leaves its group sideways at an end of it, and past the end of the list", () => {
+    expect(at("project", "c", "c", 0.3, 8)?.move).toEqual(project("c", null, "d"));
+    expect(at("project", "b", "b", 0.7, 8)?.move).toEqual(project("b", null, "b"));
+    expect(at("project", "c", "c", 0.3, 100)).toBeNull();
+    expect(at("project", "b", "end")?.move).toEqual(project("b", null, null));
+  });
+
+  it("does nothing where the project already is", () => {
+    expect(at("project", "a", "a")).toBeNull();
+    expect(at("project", "a", "G", 0.1)).toBeNull();
+    expect(at("project", "b", "c", 0.2)).toBeNull();
+  });
+});
+
+describe("dragging a project group", () => {
+  const at = grouped("a Gb Gc d He", { empty: "E" });
+  const moved = (id: string, beforeProjectId: string | null) => ({ type: "projectGroup", id, beforeProjectId });
+
+  it.each([
+    ["before a project", "G", "a", 0.2, moved("G", "a")],
+    ["after a project", "G", "td", 0.8, moved("G", "e")],
+    ["before another group by its row", "H", "G", 0.5, moved("H", "b")],
+    ["on an empty group, to the end", "G", "E", 0.5, moved("G", null)],
+    ["past the end", "G", "end", 0.5, moved("G", null)],
+  ] as const)("%s", (_, id, on, part, expected) => {
+    expect(at("projectGroup", id, on, part)?.move).toEqual(expected);
+  });
+
+  it("does nothing on itself or without projects", () => {
+    expect(at("projectGroup", "G", "c")).toBeNull();
+    expect(at("projectGroup", "E", "a")).toBeNull();
   });
 });

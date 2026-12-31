@@ -25,6 +25,8 @@ export interface ProfileDraft {
   resumeTemplate: string;
   env: EnvRow[];
   color: string | null;
+  /** "Run as the tab's shell"; for a command that is not Claude's. */
+  ownShell: boolean;
   /** How a Claude profile is set up: with the fields below, or with `command` and the templates. */
   setup: "fields" | "command";
   /** The fields; empty means Claude's default. Lists have one entry on a line. */
@@ -37,6 +39,7 @@ export interface ProfileDraft {
   mcpFile: string;
   chrome: "" | "on" | "off";
   interface: "" | "fullscreen" | "classic";
+  commandShell: "" | "bash" | "powershell";
   allowedTools: string;
   disallowedTools: string;
   addDirs: string;
@@ -53,6 +56,7 @@ const NO_FIELDS = {
   mcpFile: "",
   chrome: "" as const,
   interface: "" as const,
+  commandShell: "" as const,
   allowedTools: "",
   disallowedTools: "",
   addDirs: "",
@@ -63,7 +67,7 @@ export function emptyDraft(): ProfileDraft {
   return {
     name: "", command: "", claude: false,
     launchTemplate: DEFAULT_LAUNCH, resumeTemplate: DEFAULT_RESUME, env: [], color: null,
-    setup: "fields", ...NO_FIELDS,
+    ownShell: false, setup: "fields", ...NO_FIELDS,
   };
 }
 
@@ -92,6 +96,7 @@ export function draftFrom(profile: Profile): ProfileDraft {
         : profile.resumeTemplate,
     env: Object.entries(profile.env).map(([name, value]) => ({ name, value })),
     color: profile.color,
+    ownShell: profile.ownShell === true,
     setup: profile.kind === "claude" && profile.claudeOptions ? "fields" : "command",
     ...fieldsFrom(profile),
   };
@@ -109,6 +114,7 @@ function fieldsFrom({ command, claudeOptions: options }: Profile) {
     mcpFile: options.mcp?.file ?? "",
     chrome: options.chrome === true ? "on" as const : options.chrome === false ? "off" as const : "" as const,
     interface: options.interface ?? "" as const,
+    commandShell: options.commandShell ?? "" as const,
     allowedTools: options.allowedTools.join("\n"),
     disallowedTools: options.disallowedTools.join("\n"),
     addDirs: options.addDirs.join("\n"),
@@ -138,6 +144,7 @@ function optionsFrom(draft: ProfileDraft, base: ClaudeOptions | null | undefined
     addDirs: lines(draft.addDirs).map(unquoted),
     extraArgs: draft.extraArgs.trim() || null,
     ...(draft.interface ? { interface: draft.interface } : {}),
+    ...(draft.commandShell ? { commandShell: draft.commandShell } : {}),
   };
 }
 
@@ -156,6 +163,31 @@ function settingsObject(settings: string): Record<string, unknown> | undefined {
   }
 }
 
+const POWERSHELL_TOOL = "CLAUDE_CODE_USE_POWERSHELL_TOOL";
+const isTool = (name: string) => name.trim().toUpperCase() === POWERSHELL_TOOL;
+
+/**
+ * Where the extra settings or the variables say otherwise than "Shell for commands", which wins.
+ * Bash leaves the variable as it is.
+ */
+export function shellOverrides({ commandShell, settings, env }: ProfileDraft): string[] {
+  if (!commandShell) return [];
+  const object = settingsObject(settings);
+  const places: string[] = [];
+  const said = object?.defaultShell;
+  if (said !== undefined && said !== commandShell) places.push("defaultShell in the extra settings");
+  if (commandShell === "powershell") {
+    const inside = Object.entries(Object(object?.env) as Record<string, unknown>);
+    if (inside.some(([name, value]) => isTool(name) && value !== "1")) {
+      places.push(`${POWERSHELL_TOOL} in the extra settings`);
+    }
+    if (env.some((row) => isTool(row.name) && row.value !== "1")) {
+      places.push(`${POWERSHELL_TOOL} in the variables`);
+    }
+  }
+  return places;
+}
+
 export const MASK = "••••";
 
 /** A settings file as it may be shown: the values of its `env` block are hidden. */
@@ -165,8 +197,12 @@ export function maskedSettings(content: string): string {
   if (!object) return MASK;
   if (!("env" in object)) return content;
   const env = object.env;
-  const hidden = env && typeof env === "object" && !Array.isArray(env)
-    ? Object.fromEntries(Object.keys(env).map((name) => [name, MASK]))
+  const block = env && typeof env === "object" && !Array.isArray(env) ? Object.entries(env) : null;
+  // What "Shell for commands" writes is no secret.
+  const plain = ([name, value]: [string, unknown]) => name === POWERSHELL_TOOL && value === "1";
+  if (block?.length && block.every(plain)) return content;
+  const hidden = block
+    ? Object.fromEntries(block.map((entry) => [entry[0], plain(entry) ? entry[1] : MASK]))
     : MASK;
   return JSON.stringify({ ...object, env: hidden }, null, 2);
 }
@@ -263,6 +299,7 @@ export function profileFromDraft(
   const claude = !shell && draft.claude;
   const fields = claude && draft.setup === "fields";
   const own = claude && !fields;
+  const ownShell = !shell && !claude && draft.ownShell && !!draft.command.trim();
   return {
     id,
     name: draft.name.trim(),
@@ -273,6 +310,7 @@ export function profileFromDraft(
     color: draft.color,
     icon: base.icon,
     env: Object.fromEntries(draft.env.filter(filled).map((row) => [row.name.trim(), row.value])),
+    ...(ownShell ? { ownShell } : {}),
     ...(fields
       ? { claudeOptions: optionsFrom(draft, base.claudeOptions) }
       : base.claudeOptions !== undefined ? { claudeOptions: null } : {}),

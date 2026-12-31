@@ -13,9 +13,12 @@
     type SessionsFilter,
     type Sort,
   } from "../lib/state/sessions";
+  import { byProjectGroup, projectGroupsOfTabs } from "../lib/state/projectGroups";
   import { activeProject, activeTab } from "../lib/state/snapshot";
   import { countsOf, idleText } from "../lib/state/status";
+  import { LEGEND_TITLE } from "./legend";
   import StatusDot from "./StatusDot.svelte";
+  import TwinMark from "./TwinMark.svelte";
 
   /** How long after a key in the list its rows stay where they are. */
   const KEY_HOLD_MS = 5000;
@@ -23,7 +26,22 @@
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
   const profiles = $derived($ui.settings?.profiles ?? []);
-  const rows = $derived(sessionRows($ui.snapshot, profiles, $ui, $clock));
+  const all = $derived(sessionRows($ui.snapshot, profiles, $ui, $clock));
+
+  // By project group, offered once there is one; neither choice is saved.
+  const projects = $derived($ui.snapshot?.projects ?? []);
+  const projectGroups = $derived($ui.snapshot?.projectGroups ?? []);
+  const groupOf = $derived(projectGroupsOfTabs(projects, projectGroups));
+  /** "" for every session, "none" for those in no project group, else its id. */
+  let chosen = $state("");
+  let grouping = $state(false);
+  const scope = $derived(chosen === "none" || projectGroups.some((g) => g.id === chosen) ? chosen : "");
+  const grouped = $derived(grouping && projectGroups.length > 0);
+  const rows = $derived(
+    scope && projectGroups.length
+      ? all.filter((r) => (groupOf.get(r.id)?.id ?? "none") === scope)
+      : all,
+  );
   const byId = $derived(new Map(rows.map((r) => [r.id, r])));
   const onScreen = $derived(activeTab(activeProject($ui.snapshot))?.id);
   const counts = $derived(countsOf(rows));
@@ -48,9 +66,21 @@
     // A row the filter no longer takes stays too while the order is held.
     const shown = rows.filter((r) => matches(filter, r.indicator) || (hold && held.includes(r.id)));
     const sorted = sortRows(shown, sort).map((r) => r.id);
-    return (held = hold ? holdOrder(held, sorted) : sorted);
+    held = hold ? holdOrder(held, sorted) : sorted;
+    return grouped ? byProjectGroup(held, projects, projectGroups).flatMap((s) => s.ids) : held;
   });
-  const listed = $derived(order.map((id) => byId.get(id)!));
+  type Line =
+    | { key: string; row: SessionRow; heading?: undefined }
+    | { key: string; row?: undefined; heading: string; color: string | null };
+  /** The rows of the table: sessions, and before those of each project group its name. */
+  const listed = $derived.by((): Line[] => {
+    const line = (id: string): Line => ({ key: id, row: byId.get(id)! });
+    if (!grouped) return order.map(line);
+    return byProjectGroup(order, projects, projectGroups).flatMap(({ group, ids }) => [
+      { key: `group:${group?.id}`, heading: group?.name ?? "No project group", color: group?.color ?? null },
+      ...ids.map(line),
+    ]);
+  });
 
   function release() {
     clearTimeout(keyTimer);
@@ -102,7 +132,7 @@
   // Closing by idle time.
   let hours = $state<number | null>(4);
   const valid = $derived(typeof hours === "number" && hours > 0);
-  const idle = $derived(valid ? idleLonger(rows, hours!, $clock).length : 0);
+  const idle = $derived(valid ? idleLonger(all, hours!, $clock).length : 0);
 
   // Focus: one row is the stop of the Tab key, and it does not get lost when rows move or go.
   let view = $state<HTMLElement>();
@@ -221,13 +251,20 @@
       {/each}
     </div>
     <button
+      class="help"
+      aria-label={LEGEND_TITLE}
+      aria-haspopup="dialog"
+      title={LEGEND_TITLE}
+      onclick={() => app.openLegend()}>?</button
+    >
+    <button
       class="dismiss"
       aria-label="Close the Sessions view"
       title="Back to the terminal (Esc)"
       onclick={() => app.hideSessions()}>×</button
     >
   </header>
-  {#if !rows.length}
+  {#if !all.length}
     <div class="empty">
       <p>No Claude sessions.</p>
       <p>Every tab opened with a Claude profile is listed here, from all projects.</p>
@@ -250,6 +287,28 @@
           {hours === 1 ? "hour" : "hours"}
         </label>
       </span>
+      {#if projectGroups.length}
+        <span class="by-group">
+          <label>
+            Project group
+            <select
+              value={scope}
+              onchange={(e) => {
+                release();
+                held = [];
+                chosen = e.currentTarget.value;
+              }}
+            >
+              <option value="">All</option>
+              {#each projectGroups as group (group.id)}
+                <option value={group.id}>{group.name}</option>
+              {/each}
+              <option value="none">No project group</option>
+            </select>
+          </label>
+          <label><input type="checkbox" bind:checked={grouping} /> Group by project group</label>
+        </span>
+      {/if}
     </div>
     <div class="scroll">
       <table role="grid" aria-multiselectable="true" aria-labelledby="sessions-title">
@@ -283,75 +342,96 @@
           onpointerleave={() => (pointed = false)}
           onfocusout={onListBlur}
         >
-          {#each listed as row (row.id)}
-            <tr
-              data-id={row.id}
-              class={[row.indicator, { picked: picked.has(row.id), current: row.id === onScreen }]}
-              tabindex={row.id === current ? 0 : -1}
-              aria-selected={picked.has(row.id)}
-              onclick={(e) => onRowClick(e, row.id)}
-              onkeydown={(e) => onKeydown(e, row.id)}
-            >
-              <!-- svelte-ignore a11y_click_events_have_key_events (Space on the row does it) -->
-              <td class="pick" onclick={(e) => onPick(e, row.id)}>
-                <input
-                  type="checkbox"
-                  tabindex={row.id === current ? 0 : -1}
-                  aria-label="Select {row.name}"
-                  checked={picked.has(row.id)}
-                  onclick={(e) => onPick(e, row.id)}
-                />
-              </td>
-              <td class="state" title={row.text}>
-                <span class="dot" aria-hidden="true">
-                  <StatusDot indicator={row.indicator} text={row.text} command={row.command} />
-                </span>
-                <span class="label">{row.label}</span>
-              </td>
-              <td class="name" title={[row.name, row.twin].filter(Boolean).join("\n")}>
-                <div>
-                  {#if row.group}
-                    <span
-                      class={["chip", "inline", { none: !row.group.color }]}
-                      style:--group={row.group.color}
-                      title={row.group.name}
-                      aria-hidden="true"
-                    ></span>
-                  {/if}
-                  <span class="text">{row.name}</span>
-                  {#if row.twin}<span class="twin" role="img" aria-label={row.twin}>⧉</span>{/if}
-                </div>
-              </td>
-              <td class="project" title={row.project}>{row.project}</td>
-              <td class="group" title={row.group?.name}>
-                {#if row.group}
+          {#each listed as line (line.key)}
+            {#if !line.row}
+              <tr class="heading">
+                <th colspan="7" scope="colgroup">
+                  <!-- Not `none`, which is the box of an empty list. -->
                   <span
-                    class={["chip", { none: !row.group.color }]}
-                    style:--group={row.group.color}
+                    class={["chip", { plain: !line.color }]}
+                    style:--group={line.color}
                     aria-hidden="true"
                   ></span>
-                  {row.group.name}
-                {/if}
-              </td>
-              <td class={["time", { waits: isWaiting(row.indicator) || row.indicator === "attention" }]}>
-                {time(row, $clock)}
-              </td>
-              <td class="end">
-                <button
-                  tabindex={row.id === current ? 0 : -1}
-                  aria-label="Close {row.name}"
-                  title="Close (Delete)"
-                  onclick={(e) => close(e, row.id)}>×</button
-                >
-              </td>
-            </tr>
+                  {line.heading}
+                </th>
+              </tr>
+            {:else}
+              {const row = $derived(line.row)}
+              <tr
+                data-id={row.id}
+                class={[row.indicator, { picked: picked.has(row.id), current: row.id === onScreen }]}
+                tabindex={row.id === current ? 0 : -1}
+                aria-selected={picked.has(row.id)}
+                onclick={(e) => onRowClick(e, row.id)}
+                onkeydown={(e) => onKeydown(e, row.id)}
+              >
+                <!-- svelte-ignore a11y_click_events_have_key_events (Space on the row does it) -->
+                <td class="pick" onclick={(e) => onPick(e, row.id)}>
+                  <input
+                    type="checkbox"
+                    tabindex={row.id === current ? 0 : -1}
+                    aria-label="Select {row.name}"
+                    checked={picked.has(row.id)}
+                    onclick={(e) => onPick(e, row.id)}
+                  />
+                </td>
+                <td class="state" title={row.text}>
+                  <span class="dot" aria-hidden="true">
+                    <StatusDot indicator={row.indicator} text={row.text} command={row.command} />
+                  </span>
+                  <span class="label">{row.label}</span>
+                </td>
+                <td class="name" title={[row.name, row.twin].filter(Boolean).join("\n")}>
+                  <div>
+                    {#if row.group}
+                      <span
+                        class={["chip", "inline", { plain: !row.group.color }]}
+                        style:--group={row.group.color}
+                        title={row.group.name}
+                        aria-hidden="true"
+                      ></span>
+                    {/if}
+                    <span class="text">{row.name}</span>
+                    {#if row.twin}<TwinMark text={row.twin} />{/if}
+                  </div>
+                </td>
+                <td class="project" title={row.project}>{row.project}</td>
+                <td class="group" title={row.group?.name}>
+                  {#if row.group}
+                    <span
+                      class={["chip", { plain: !row.group.color }]}
+                      style:--group={row.group.color}
+                      aria-hidden="true"
+                    ></span>
+                    {row.group.name}
+                  {/if}
+                </td>
+                <td class={["time", { waits: isWaiting(row.indicator) || row.indicator === "attention" }]}>
+                  {time(row, $clock)}
+                </td>
+                <td class="end">
+                  <button
+                    tabindex={row.id === current ? 0 : -1}
+                    aria-label="Close {row.name}"
+                    title="Close (Delete)"
+                    onclick={(e) => close(e, row.id)}>×</button
+                  >
+                </td>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
       {#if !order.length}
         <div class="none">
-          <p>{NONE[filter]}</p>
-          <button class="action" onclick={() => filterBy("all")}>Show all</button>
+          <p>{scope && !rows.length ? "No session in this project group." : NONE[filter]}</p>
+          <button
+            class="action"
+            onclick={() => {
+              chosen = "";
+              filterBy("all");
+            }}>Show all</button
+          >
         </div>
       {/if}
     </div>
@@ -418,14 +498,18 @@
   .none p {
     margin: 0;
   }
+  .help {
+    margin-left: auto;
+  }
+  .help,
   .dismiss {
     flex: none;
-    margin-left: auto;
     width: 26px;
     height: 24px;
     color: var(--dim);
     font-size: 16px;
   }
+  .help:hover,
   .dismiss:hover,
   .end button:hover {
     color: var(--text);
@@ -448,7 +532,8 @@
   .action:hover:not(:disabled) {
     background: var(--hover);
   }
-  .by-time {
+  .by-time,
+  .by-group {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -462,6 +547,17 @@
     width: 56px;
     margin: 0 2px;
     padding: 2px 6px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+  }
+  select {
+    box-sizing: border-box;
+    max-width: 220px;
+    margin-left: 4px;
+    padding: 2px 4px;
     color: var(--text);
     background: var(--bg);
     border: 1px solid var(--line);
@@ -563,7 +659,23 @@
     cursor: pointer;
     scroll-margin: 28px 0 2px;
   }
-  tbody tr:hover {
+  tbody tr.heading {
+    cursor: default;
+  }
+  .heading th {
+    position: static;
+    height: 28px;
+    padding-left: 12px;
+    overflow: hidden;
+    color: var(--text);
+    box-shadow: 0 1px 0 var(--line);
+    letter-spacing: normal;
+    text-overflow: ellipsis;
+    text-transform: none;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+  tbody tr:not(.heading):hover {
     background: var(--hover);
   }
   tbody tr.attention {
@@ -637,17 +749,13 @@
     background: var(--group);
     border-radius: 2px;
   }
-  .chip.none {
+  .chip.plain {
     box-sizing: border-box;
     border: 1px solid var(--dim);
   }
   .chip.inline {
     display: none;
     margin: 0;
-  }
-  .twin {
-    flex: none;
-    color: var(--warn);
   }
   .empty {
     display: flex;

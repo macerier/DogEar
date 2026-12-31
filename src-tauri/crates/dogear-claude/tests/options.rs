@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use dogear_claude::capabilities::parse_help;
+use dogear_claude::capabilities::{parse_help, Capabilities};
 use dogear_claude::options::*;
 use dogear_claude::profile_files::*;
 use dogear_pty::args::{Dialect, Program, Reason};
@@ -107,7 +107,7 @@ fn the_arguments_come_in_order_with_files_for_long_texts() {
             "two words",
         ]
     );
-    let file_of = |text: &str| files(&options_with_prompt(text))[0].name.clone();
+    let file_of = |text: &str| files(&options_with_prompt(text), None)[0].name.clone();
     assert_eq!(file_of("a"), file_of("a"));
     assert_ne!(file_of("a"), file_of("b"));
     with_id.resume_id = Some("x & y");
@@ -365,7 +365,7 @@ fn the_line_is_written_for_the_shell() {
 fn files_are_written_when_they_differ_and_removed_when_unused() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
-    let first = files(&everything());
+    let first = files(&everything(), None);
     write_files(state, ID, &first).unwrap();
     let folder = profile_dir(state, ID);
     for file in &first {
@@ -383,7 +383,7 @@ fn files_are_written_when_they_differ_and_removed_when_unused() {
     write_files(state, ID, &first).unwrap();
     assert_eq!(fs::read(&prompt).unwrap(), first[0].content.as_bytes());
 
-    let second = files(&options_with_prompt("new"));
+    let second = files(&options_with_prompt("new"), None);
     write_files(state, ID, &second).unwrap();
     write_files(state, "gone", &second).unwrap();
     write_files(state, "gone-but-used", &second).unwrap();
@@ -569,4 +569,92 @@ fn the_interface_is_a_variable_the_profile_can_override() {
         .unwrap()
         .get("interface")
         .is_none());
+}
+
+#[test]
+fn the_shell_for_commands_is_merged_into_the_one_settings_file() {
+    let written = |value: serde_json::Value, version: Option<(u32, u32, u32)>| {
+        let mut known = parse_help(include_str!("fixtures/claude-help.txt")).unwrap();
+        known.version = version;
+        files(&options(value), Some(&known))
+            .into_iter()
+            .map(|file| file.content)
+            .collect::<Vec<_>>()
+    };
+    let parsed = |value: serde_json::Value| -> serde_json::Value {
+        let found = written(value, Some((2, 1, 358)));
+        assert_eq!(found.len(), 1, "{found:?}");
+        serde_json::from_str(&found[0]).unwrap()
+    };
+    assert!(written(json!({}), None).is_empty());
+    let text = "{ \"env\": {\"A\": \"b\"} }";
+    assert_eq!(written(json!({ "settings": text }), None), [text]);
+
+    assert_eq!(
+        parsed(json!({"commandShell": "bash"})),
+        json!({"defaultShell": "bash"})
+    );
+    assert_eq!(
+        parsed(json!({"commandShell": "powershell"})),
+        json!({"defaultShell": "powershell", "env": {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}})
+    );
+    let theirs =
+        r#"{"defaultShell":"bash","x":[1],"env":{"A":"b","claude_code_use_powershell_tool":"0"}}"#;
+    assert_eq!(
+        parsed(json!({"commandShell": "powershell", "settings": theirs})),
+        json!({"defaultShell": "powershell", "x": [1],
+            "env": {"A": "b", "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}})
+    );
+    // Bash leaves the variables as they are.
+    assert_eq!(
+        parsed(json!({"commandShell": "bash", "settings": theirs}))["env"],
+        json!({"A": "b", "claude_code_use_powershell_tool": "0"})
+    );
+
+    for (bad, kind) in [
+        ("[", ProblemKind::SettingsNotObject),
+        (r#"{"env":[1]}"#, ProblemKind::EnvNotObject),
+    ] {
+        for shell in ["bash", "powershell"] {
+            let value = json!({"commandShell": shell, "settings": bad});
+            let found = check(&options(value.clone()));
+            assert_eq!(found.len(), 1, "{bad}: {found:?}");
+            assert_eq!(found[0].kind, kind);
+            assert!(!found[0].is_warning());
+            assert_eq!(written(value.clone(), None), [bad], "nothing is lost");
+            assert!(build(&input(&options(value))).is_err());
+        }
+    }
+    assert!(check(&options(json!({"settings": r#"{"env":[1]}"#}))).is_empty());
+
+    // An older Claude Code is started, without it.
+    let old = Some((2, 1, 357));
+    let odd = options(json!({"commandShell": "bash", "settings": r#"{"env":[1]}"#}));
+    let known = Capabilities {
+        version: old,
+        options: ["--settings", "--plugin-dir"].map(String::from).into(),
+        ..Capabilities::default()
+    };
+    assert!(check_for(&odd, Some(&known)).is_empty());
+    let mut older = input(&odd);
+    older.capabilities = Some(&known);
+    assert!(build(&older).is_ok());
+    assert!(written(json!({"commandShell": "powershell"}), old).is_empty());
+    assert_eq!(
+        written(json!({"commandShell": "powershell", "settings": text}), old),
+        [text]
+    );
+}
+
+#[test]
+fn the_shell_for_commands_is_left_out_when_not_chosen_and_read_from_old_files() {
+    let none = serde_json::to_value(ClaudeOptions::default()).unwrap();
+    assert!(none.get("commandShell").is_none());
+    assert_eq!(options(json!({"model": "opus"})).command_shell, None);
+    assert_eq!(options(json!({"commandShell": "zsh"})).command_shell, None);
+    let given = options(json!({"commandShell": "powershell"}));
+    assert_eq!(
+        serde_json::to_value(&given).unwrap()["commandShell"],
+        "powershell"
+    );
 }

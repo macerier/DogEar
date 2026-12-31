@@ -14,6 +14,7 @@ pub mod owner;
 pub mod profile_files;
 pub mod record;
 pub mod resume_watch;
+pub mod search;
 pub mod session_files;
 pub mod status;
 pub mod transcripts;

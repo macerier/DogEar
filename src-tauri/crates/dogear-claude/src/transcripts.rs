@@ -178,6 +178,34 @@ impl Scan {
     }
 }
 
+impl Scan {
+    /// Whether the session is one that the project at `cwd` lists. `long` says that
+    /// the name of its folder was cut.
+    fn belongs(&self, cwd: &str, long: bool) -> bool {
+        // Two paths can share a folder name (`my app`, `my-app`).
+        let of_another_path = self.first_cwd.as_deref().is_some_and(|first| {
+            let name = |path: &str| encode_folder(path.trim_end_matches(['\\', '/']));
+            name(first).eq_ignore_ascii_case(&name(cwd)) && !same_path(first, cwd)
+        });
+        !(self.hidden() || of_another_path || long && !self.cwds.iter().any(|c| same_path(c, cwd)))
+    }
+}
+
+/// The title and the last activity of a transcript, if the list of the project at
+/// `cwd` would show it.
+pub(crate) fn listed(
+    path: &Path,
+    cwd: &str,
+    long: bool,
+) -> io::Result<Option<(Option<String>, Option<String>)>> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let found = scan(&mut file, size)?;
+    Ok(found
+        .belongs(cwd, long)
+        .then(|| (found.title(), found.timestamp.clone())))
+}
+
 /// The first folder named in a transcript that `accept` takes; only its
 /// beginning is read.
 pub fn first_cwd(path: &Path, accept: impl Fn(&str) -> bool) -> Option<String> {
@@ -487,15 +515,7 @@ pub fn list_sessions(
         }
         let found = &cache.0[&path].2;
         seen.insert(path);
-        // Two paths can share a folder name (`my app`, `my-app`).
-        let of_another_path = found.first_cwd.as_deref().is_some_and(|first| {
-            let name = |path: &str| encode_folder(path.trim_end_matches(['\\', '/']));
-            name(first).eq_ignore_ascii_case(&name(cwd)) && !same_path(first, cwd)
-        });
-        if found.hidden()
-            || of_another_path
-            || long && !found.cwds.iter().any(|c| same_path(c, cwd))
-        {
+        if !found.belongs(cwd, long) {
             continue;
         }
         list.push(SessionSummary {

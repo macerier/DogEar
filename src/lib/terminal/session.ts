@@ -49,6 +49,7 @@ export class TerminalSession {
   private kind: StartKind | undefined;
   /** Something was run here: a new shell that only greets must not replace the saved text. */
   private touched = false;
+  private typed = false;
   /** There is output that is not saved. */
   private dirty = false;
   /** No periodic read before this. */
@@ -81,6 +82,7 @@ export class TerminalSession {
     }
     this.generation = generation;
     this.stopped = false;
+    this.typed = false;
     this.resetAck();
     this.resetResize();
     this.kind = undefined;
@@ -109,6 +111,11 @@ export class TerminalSession {
   /** The shell alone or a command; Claude redraws its conversation by itself. */
   private get savable(): boolean {
     return this.kind === "plain" ? this.touched : this.kind === "command";
+  }
+
+  /** Whether the user has typed anything since the last start. */
+  get used(): boolean {
+    return this.typed;
   }
 
   get unsaved(): boolean {
@@ -196,6 +203,8 @@ export class TerminalSession {
     if (!this.generation) return;
     // Enter: typed or pasted by the user, never part of what the terminal answers by itself.
     if (typeof data === "string" && data.includes("\r")) this.touched = true;
+    // What the terminal answers by itself starts with Escape.
+    if (typeof data === "string" && !data.startsWith("\x1b")) this.typed = true;
     const bytes = typeof data === "string" ? this.encoder.encode(data) : data;
     this.enqueue((ref) => this.backend.ptyWrite(ref, bytes));
   }

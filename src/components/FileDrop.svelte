@@ -94,6 +94,21 @@
     }, 30);
   }
 
+  /** The project group whose rows are under the pointer, and the box around those on screen. */
+  function projectGroupAt(y: number, list: Box): { id: string; box: Box } | null {
+    const rows = [...page().querySelectorAll<HTMLElement>("[data-drop-zone='projects'] [data-project-group]")];
+    const hit = rows.find((row) => {
+      const r = row.getBoundingClientRect();
+      return y >= r.top && y < r.bottom;
+    });
+    if (!hit) return null;
+    const id = hit.dataset.projectGroup!;
+    const own = rows.filter((row) => row.dataset.projectGroup === id).map((row) => row.getBoundingClientRect());
+    const top = Math.max(list.top, own[0].top);
+    const bottom = Math.min(list.bottom, own.at(-1)!.bottom);
+    return { id, box: { left: list.left, right: list.right, top, bottom } };
+  }
+
   interface Found {
     offer: DropOffer;
     box: Box;
@@ -108,14 +123,16 @@
     const folder = zone.kind === "tree" ? folderAt(y, zone.box) : null;
     const menu = !!page().querySelector("[role='menu']");
     const pane = zone.tab ? { tab: zone.tab, header: y < zone.box.top + zone.head! } : undefined;
-    const offer = app.dropOffer(zone.kind, paths.length, menu, { own, kinds, folder: folder?.dir, pane, stage });
+    const group = zone.kind === "projects" ? projectGroupAt(y, zone.box) : null;
+    const extra = { own, kinds, folder: folder?.dir, pane, stage, projectGroup: group?.id };
+    const offer = app.dropOffer(zone.kind, paths.length, menu, extra);
     if (!offer) return null;
     let edge = 0;
     const view = folder && treeScroller()?.getBoundingClientRect();
     if (view && y >= view.top && y < view.bottom) {
       edge = y < view.top + EDGE ? -STEP : y > view.bottom - EDGE ? STEP : 0;
     }
-    return { offer, box: folder?.box ?? zone.box, closed: folder?.closed ?? null, edge };
+    return { offer, box: folder?.box ?? group?.box ?? zone.box, closed: folder?.closed ?? null, edge };
   }
 
   function show(label: string, accepts: boolean, box: Box, corner: boolean) {
@@ -263,6 +280,9 @@
     border-radius: 5px;
     background: var(--raised);
     color: var(--bright);
+    max-width: calc(100% - 8px);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .refused span {

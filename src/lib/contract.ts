@@ -59,6 +59,8 @@ export interface Project {
   tabs: Tab[];
   /** An empty group stays until deleted, and is shown after everything else, in this order. */
   groups: Group[];
+  /** The group of projects it is in. */
+  projectGroupId: string | null;
   lastClaudeProfileId: string | null;
   /** How the main window is split; null: one pane that shows the active tab. */
   panes: PaneNode | null;
@@ -94,8 +96,19 @@ export interface Panels {
   sidebarWidth: number;
   bottomVisible: boolean;
   bottomHeight: number;
-  /** Of the file tree in the sidebar. */
+  /** Of the file tree in the sidebar; equal to the height of the `files` section. */
   filesHeight: number;
+  /** Of the sidebar, in the order shown. */
+  sections: SidebarSection[];
+}
+
+export interface SidebarSection {
+  id: "projects" | "past" | "files";
+  collapsed: boolean;
+  /** Never true for the projects. */
+  hidden: boolean;
+  /** Not used for the projects, which take the room that is left. */
+  height: number;
 }
 
 export interface Snapshot {
@@ -103,6 +116,8 @@ export interface Snapshot {
   revision: number;
   version: number;
   activeProjectId: string | null;
+  /** The projects of a group are next to each other; an empty group stays until deleted. */
+  projectGroups: Group[];
   projects: Project[];
   panels: Panels;
   windows: WorkWindow[];
@@ -123,11 +138,15 @@ export interface Profile {
   env: Record<string, string>;
   /** Claude profiles set up with fields; `command` is then the program. Null or left out: its own command. */
   claudeOptions?: ClaudeOptions | null;
+  /** The program of the command is the tab's own shell. Left out when off; never on a Claude profile. */
+  ownShell?: boolean;
 }
 
 export interface ClaudeOptions {
   /** Left out for Claude's default. */
   interface?: "fullscreen" | "classic" | null;
+  /** The shell of `!`; left out for Claude's default. */
+  commandShell?: "bash" | "powershell" | null;
   model: string | null;
   permissionMode: string | null;
   appendSystemPrompt: string | null;
@@ -149,6 +168,7 @@ export type ProfileField =
   | "model"
   | "permissionMode"
   | "interface"
+  | "commandShell"
   | "appendSystemPrompt"
   | "settings"
   | "mcp"
@@ -192,6 +212,15 @@ export interface ClaudeCapabilities {
   permissionModes: string[];
   /** The first version that is given `CLAUDE_CODE_NO_FLICKER`. */
   noFlickerSince: string;
+  /** The first version that is given `defaultShell`. */
+  defaultShellSince: string;
+}
+
+/** A shell of the machine as a profile that could be added. */
+export interface FoundShell {
+  profile: Profile;
+  /** A profile starts it already. */
+  present: boolean;
 }
 
 export interface ProfilesImport {
@@ -348,6 +377,48 @@ export interface PastSession {
   /** Set when it runs as a background session now. */
   background?: BackgroundActivity | null;
 }
+
+/** Where a search of past sessions looks: the group is that of the project given. */
+export type SearchScope = "project" | "group" | "all";
+
+export interface SearchRequest {
+  query: string;
+  /** The project on screen, which the scope starts from. */
+  projectId: string;
+  scope: SearchScope;
+  toolOutput: boolean;
+}
+
+/** A range of a string, in UTF-16 units. */
+export interface SearchSpan {
+  start: number;
+  end: number;
+}
+
+export interface SearchSnippet {
+  source: "user" | "claude" | "tool";
+  text: string;
+  spans: SearchSpan[];
+}
+
+export interface SearchResult {
+  /** The id of its project. */
+  project: string;
+  session: string;
+  title: string | null;
+  titleSpans: SearchSpan[];
+  lastActivity: string | null;
+  /** At most three. */
+  snippets: SearchSnippet[];
+  /** In the conversation; the title is not counted. */
+  matches: number;
+  background?: BackgroundActivity | null;
+}
+
+/** Every message names its search, so that late ones can be dropped. */
+export type SearchMessage =
+  | { kind: "found"; id: number; result: SearchResult }
+  | { kind: "done"; id: number; unreadable: number; unreadableFolders: number; longLines: number };
 
 /** `asking`: a dialog waits for the user, in the middle of something that is in progress. */
 export type BackgroundActivity = "working" | "waiting" | "asking";
@@ -530,7 +601,8 @@ export interface Backend {
   profilesExport(ids: string[], withVariables: boolean): Promise<string | null>;
   /** Null when cancelled. Saving is a `settingsSave`. */
   profilesImportRead(): Promise<ProfilesImport | null>;
-  projectAdd(path: string): Promise<Snapshot>;
+  /** A new project goes to the end of the group; a listed folder is only activated. */
+  projectAdd(path: string, groupId?: string): Promise<Snapshot>;
   /** For what was dropped on the window; null where nothing is. */
   pathKinds(paths: string[]): Promise<PathKind[]>;
   /** Only of what is on this machine, so it can be asked while the files are still dragged. */
@@ -550,7 +622,14 @@ export interface Backend {
   projectRename(id: string, name: string): Promise<Snapshot>;
   projectRemove(id: string): Promise<Snapshot>;
   projectActivate(id: string): Promise<Snapshot>;
-  projectMove(id: string, toIndex: number): Promise<Snapshot>;
+  /** As `tabMove`, among the projects and their groups. */
+  projectMove(id: string, groupId: string | null, beforeProjectId: string | null): Promise<Snapshot>;
+  projectGroupCreate(name: string, color: string | null, projectIds: string[]): Promise<Snapshot>;
+  projectGroupUpdate(id: string, patch: GroupPatch): Promise<Snapshot>;
+  /** The projects stay where they are, in no group. */
+  projectGroupDelete(id: string): Promise<Snapshot>;
+  /** As `groupMove`: before a project, or before its group; null is the end. */
+  projectGroupMove(id: string, beforeProjectId: string | null): Promise<Snapshot>;
   /** At the end of the group, or of the project. */
   /** `cwd` is an existing folder, instead of the one of the project. */
   tabCreate(
@@ -658,6 +737,7 @@ export interface Backend {
   /** Resolves with the settings as saved; rejects with why they were not. */
   settingsSave(settings: Settings): Promise<Settings>;
   shellsAvailable(): Promise<string[]>;
+  shellsFound(): Promise<FoundShell[]>;
   hookStatus(): Promise<HookStatus>;
   hookPreview(action: HookAction): Promise<HookPreview>;
   hookApply(action: HookAction, fingerprint: string): Promise<HookApplied>;
@@ -669,6 +749,9 @@ export interface Backend {
   sessionsDelete(ids: string[]): Promise<DeleteResult[]>;
   /** Explorer with the transcript selected. */
   sessionReveal(id: string): Promise<void>;
+  /** The most recently changed first. Ids only grow; an older search ends with a newer one. */
+  sessionsSearch(id: number, request: SearchRequest, onMessage: (message: SearchMessage) => void): Promise<void>;
+  sessionsSearchCancel(id: number): Promise<void>;
   /**
    * The page has drawn its first state; the window may be shown. True when it takes another size
    * as it is shown, being maximised.
@@ -748,11 +831,16 @@ export const tauriBackend: Backend = {
   claudeCapabilities: (executable, path) => invoke("claude_capabilities", { executable, path }),
   profilesExport: (ids, withVariables) => invoke("profiles_export", { ids, withVariables }),
   profilesImportRead: () => invoke("profiles_import_read"),
-  projectAdd: (path) => invoke("project_add", { path }),
+  projectAdd: (path, groupId) => invoke("project_add", { path, groupId }),
   projectRename: (id, name) => invoke("project_rename", { id, name }),
   projectRemove: (id) => invoke("project_remove", { id }),
   projectActivate: (id) => invoke("project_activate", { id }),
-  projectMove: (id, toIndex) => invoke("project_move", { id, toIndex }),
+  projectMove: (id, groupId, beforeProjectId) => invoke("project_move", { id, groupId, beforeProjectId }),
+  projectGroupCreate: (name, color, projectIds) =>
+    invoke("project_group_create", { name, color, projectIds }),
+  projectGroupUpdate: (id, patch) => invoke("project_group_update", { id, patch }),
+  projectGroupDelete: (id) => invoke("project_group_delete", { id }),
+  projectGroupMove: (id, beforeProjectId) => invoke("project_group_move", { id, beforeProjectId }),
   tabCreate: (projectId, profileId, groupId, cwd, at) =>
     invoke("tab_create", { projectId, profileId, groupId, cwd, at }),
   tabClose: (id) => invoke("tab_close", { id }),
@@ -809,6 +897,7 @@ export const tauriBackend: Backend = {
   closeCancel: (round) => invoke("close_cancel", { round }),
   settingsSave: (settings) => invoke("settings_save", { settings }),
   shellsAvailable: () => invoke("shells_available"),
+  shellsFound: () => invoke("shells_found"),
   hookStatus: () => invoke("hook_status"),
   hookPreview: (action) => invoke("hook_preview", { action }),
   hookApply: (action, fingerprint) => invoke("hook_apply", { action, fingerprint }),
@@ -818,6 +907,12 @@ export const tauriBackend: Backend = {
   sessionsDeletePlan: (ids) => invoke("sessions_delete_plan", { ids }),
   sessionsDelete: (ids) => invoke("sessions_delete", { ids }),
   sessionReveal: (id) => invoke("session_reveal", { id }),
+  sessionsSearch: (id, request, onMessage) => {
+    const messages = new Channel<SearchMessage>();
+    messages.onmessage = onMessage;
+    return invoke("sessions_search", { id, ...request, messages });
+  },
+  sessionsSearchCancel: (id) => invoke("sessions_search_cancel", { id }),
   historyLoad: (tabId) => invoke("history_load", { tabId }),
   // As the raw body: the text is long and full of escape characters.
   historySave: (tabId, text) =>

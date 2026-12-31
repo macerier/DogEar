@@ -11,6 +11,10 @@ pub const HIDDEN: [&str; 1] = ["--append-system-prompt-file"];
 pub const NO_FLICKER: &str = "CLAUDE_CODE_NO_FLICKER";
 /// The only version it was tried with.
 pub const NO_FLICKER_SINCE: (u32, u32, u32) = (2, 1, 358);
+/// The settings key that chooses the shell of `!`; it goes by the version too.
+pub const DEFAULT_SHELL: &str = "defaultShell";
+/// The only version it was tried with.
+pub const DEFAULT_SHELL_SINCE: (u32, u32, u32) = (2, 1, 358);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -27,9 +31,11 @@ pub struct Capabilities {
 impl Capabilities {
     /// An option nothing could be learned about counts as there.
     pub fn has(&self, name: &str) -> bool {
+        let from = |since| self.version.is_none_or(|version| version >= since);
         if name == NO_FLICKER {
-            self.version
-                .is_none_or(|version| version >= NO_FLICKER_SINCE)
+            from(NO_FLICKER_SINCE)
+        } else if name == DEFAULT_SHELL {
+            from(DEFAULT_SHELL_SINCE)
         } else if HIDDEN.contains(&name) {
             self.options.contains(name) || self.hidden.get(name).copied().unwrap_or(true)
         } else {

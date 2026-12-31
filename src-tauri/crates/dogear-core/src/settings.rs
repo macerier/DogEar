@@ -202,7 +202,8 @@ fn keep_unknown_profile_fields(existing: &Map<String, Value>, known: &mut Map<St
         let old = before.iter().find(|p| p.get("id") == profile.get("id"));
         if let (Some(Value::Object(old)), Value::Object(new)) = (old, profile) {
             // Known, and left out when there is none.
-            for (key, value) in old.iter().filter(|(key, _)| *key != "claudeOptions") {
+            let written_as_is = |key: &str| key != "claudeOptions" && key != "ownShell";
+            for (key, value) in old.iter().filter(|(key, _)| written_as_is(key)) {
                 new.entry(key).or_insert_with(|| value.clone());
             }
             keep_unknown_option_keys(old, new);
@@ -448,6 +449,10 @@ fn validated(settings: &Settings) -> Result<Settings, SettingsError> {
             profile.launch_template = None;
             profile.resume_template = None;
         }
+
+        profile.own_shell &= profile.kind == ProfileKind::Command
+            && profile.command.is_some()
+            && profile.id != SHELL_PROFILE_ID;
 
         if profile.id.is_empty() {
             return invalid("a profile has no id".into());

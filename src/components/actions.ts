@@ -4,6 +4,7 @@ import type { Group, Profile, Project, Tab } from "../lib/contract";
 import type { AppController } from "../lib/state/controller";
 import { otherTabs, tabsAfter } from "../lib/state/closing";
 import { PALETTE, stepGroupMove } from "../lib/state/groups";
+import { stepProjectGroupMove, toProjectGroupMove } from "../lib/state/projectGroups";
 import { titlesOf } from "../lib/state/snapshot";
 import type { Stage } from "../lib/state/stage";
 import { conditions } from "../lib/state/status";
@@ -30,6 +31,8 @@ export function profileItems(profiles: Profile[], run: (id: string) => void): Me
 const then = (app: AppController, done: Promise<unknown>) => void done.then(() => app.focusTerminal());
 
 export async function newGroup(view: View, projectId: string, tabIds: string[]): Promise<void> {
+  // The tree shows no tab groups while it is filtered.
+  if (view.axis === "y") view.app.clearProjectFilter?.();
   const id = await view.app.createGroup(projectId, tabIds);
   if (id) view.rename(id);
 }
@@ -152,6 +155,74 @@ export function tabItems(view: View, project: Project, tab: Tab, withPanes = tru
   return items;
 }
 
+const colorItems = (current: string | null, pick: (color: string | null) => void): MenuItem => ({
+  label: "Colour",
+  choices: [{ name: "No colour", color: null }, ...PALETTE].map(({ name, color }) => ({
+    label: name,
+    color,
+    checked: current === color,
+    run: () => pick(color),
+  })),
+});
+
+export async function newProjectGroup(view: View, projectIds: string[]): Promise<void> {
+  // A new group may match nothing that was typed.
+  view.app.clearProjectFilter?.();
+  const id = await view.app.createProjectGroup(projectIds);
+  if (id) view.rename(id);
+}
+
+/** For the menu of a project: where it can go. */
+export function moveToProjectGroupItem(view: View, project: Project): MenuItem {
+  const { app } = view;
+  const items = (): MenuItem[] => {
+    const projects = get(app.state).snapshot?.projects ?? [];
+    const groups = get(app.state).snapshot?.projectGroups ?? [];
+    const into = (groupId: string | null) => {
+      const move = toProjectGroupMove(projects, project.id, groupId);
+      if (move) then(app, app.move(move));
+    };
+    return [
+      ...groups
+        .filter((g) => g.id !== project.projectGroupId)
+        .map((g) => ({ label: g.name, color: g.color, run: () => into(g.id) })),
+      { label: "No project group", color: null, disabled: !project.projectGroupId, run: () => into(null) },
+      {
+        label: "New project group",
+        color: null,
+        separated: true,
+        run: () => void newProjectGroup(view, [project.id]),
+      },
+    ];
+  };
+  // The list of groups takes the place of this menu.
+  return { label: "Move to project group...", run: () => openAt(items()) };
+}
+
+export function projectGroupItems(view: View, group: Group): MenuItem[] {
+  const { app } = view;
+  const step = (by: -1 | 1, label: string): MenuItem => {
+    const { snapshot } = get(app.state);
+    return {
+      label,
+      disabled: !stepProjectGroupMove(snapshot?.projects ?? [], snapshot?.projectGroups ?? [], group.id, by),
+      run: () => then(app, app.stepProjectGroup(group.id, by)),
+    };
+  };
+  return [
+    { label: "Rename", run: () => view.rename(group.id) },
+    colorItems(group.color, (color) => then(app, app.setProjectGroupColor(group.id, color))),
+    { label: "Add project", separated: true, run: () => void app.addProject(group.id) },
+    {
+      label: group.collapsed ? "Expand" : "Collapse",
+      run: () => then(app, app.setProjectGroupCollapsed(group.id, !group.collapsed)),
+    },
+    step(-1, "Move up"),
+    step(1, "Move down"),
+    { label: "Delete project group", separated: true, run: () => void app.deleteProjectGroup(group.id) },
+  ];
+}
+
 export function groupItems(
   view: View,
   project: Project,
@@ -160,7 +231,6 @@ export function groupItems(
 ): MenuItem[] {
   const { app, axis } = view;
   const [back, forth] = words[axis];
-  const colors = [{ name: "No colour", color: null }, ...PALETTE];
   const step = (by: -1 | 1, label: string): MenuItem => ({
     label,
     disabled: !stepGroupMove(project, group.id, by),
@@ -168,15 +238,7 @@ export function groupItems(
   });
   return [
     { label: "Rename", run: () => view.rename(group.id) },
-    {
-      label: "Colour",
-      choices: colors.map(({ name, color }) => ({
-        label: name,
-        color,
-        checked: group.color === color,
-        run: () => then(app, app.setGroupColor(group.id, color)),
-      })),
-    },
+    colorItems(group.color, (color) => then(app, app.setGroupColor(group.id, color))),
     {
       label: "New tab in group...",
       separated: true,

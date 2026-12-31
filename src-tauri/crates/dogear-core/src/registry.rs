@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use uuid::Uuid;
 
+use crate::grouped::{end_of, gather, move_block, move_item, regroup};
 use crate::model::{FileTab, Group, GroupPatch, Panels, Project, Seen, State, Tab, WindowState};
 use crate::panes::PaneError;
 use crate::paths::{folder_name, normalize_path, parent_folder, path_key};
@@ -20,6 +21,8 @@ pub enum RegistryError {
     NotAFileTab(Uuid),
     #[error("unknown group: {0}")]
     UnknownGroup(Uuid),
+    #[error("unknown project group: {0}")]
+    UnknownProjectGroup(Uuid),
     #[error("the tabs of the group have changed")]
     GroupChanged,
     #[error("the name is empty")]
@@ -39,6 +42,19 @@ pub enum RegistryError {
 impl State {
     /// Adds a project and activates it. A folder already listed is only activated.
     pub fn add_project(&mut self, path: &str) -> Result<Uuid, RegistryError> {
+        self.add_project_in(path, None)
+    }
+
+    /// As [`State::add_project`], a new one at the end of a group of projects. A folder
+    /// already listed stays in the group it is in.
+    pub fn add_project_in(
+        &mut self,
+        path: &str,
+        group_id: Option<Uuid>,
+    ) -> Result<Uuid, RegistryError> {
+        if let Some(group) = group_id {
+            self.project_group_index(group)?;
+        }
         let path =
             normalize_path(path).ok_or_else(|| RegistryError::InvalidPath(path.to_string()))?;
         let key = path_key(&path);
@@ -48,10 +64,12 @@ impl State {
                 let project = Project {
                     name: folder_name(&path),
                     path,
+                    project_group_id: group_id,
                     ..Project::default()
                 };
                 let id = project.id;
-                self.projects.push(project);
+                self.projects
+                    .insert(end_of(&self.projects, group_id), project);
                 id
             }
         };
@@ -83,10 +101,83 @@ impl State {
         Ok(removed)
     }
 
-    pub fn move_project(&mut self, id: Uuid, to_index: usize) -> Result<(), RegistryError> {
+    /// As [`State::move_tab`], among the projects and their groups.
+    pub fn move_project(
+        &mut self,
+        id: Uuid,
+        group_id: Option<Uuid>,
+        before: Option<Uuid>,
+    ) -> Result<(), RegistryError> {
         let index = self.project_index(id)?;
-        move_item(&mut self.projects, index, to_index);
+        if let Some(group) = group_id {
+            self.project_group_index(group)?;
+        }
+        if let Some(before) = before {
+            self.project_index(before)?;
+        }
+        move_item(
+            &mut self.projects,
+            &self.project_groups,
+            index,
+            group_id,
+            before,
+        );
         Ok(())
+    }
+
+    /// The given projects move together to where the first of them is.
+    pub fn create_project_group(
+        &mut self,
+        name: &str,
+        color: Option<&str>,
+        project_ids: &[Uuid],
+    ) -> Result<Uuid, RegistryError> {
+        let group = Group::named(name, color)?;
+        for &project in project_ids {
+            self.project_index(project)?;
+        }
+        let id = group.id;
+        self.project_groups.push(group);
+        gather(&mut self.projects, &self.project_groups, project_ids, id);
+        Ok(id)
+    }
+
+    pub fn update_project_group(
+        &mut self,
+        id: Uuid,
+        patch: GroupPatch,
+    ) -> Result<(), RegistryError> {
+        let index = self.project_group_index(id)?;
+        self.project_groups[index].apply(patch)
+    }
+
+    /// The projects stay where they are, in no group.
+    pub fn delete_project_group(&mut self, id: Uuid) -> Result<(), RegistryError> {
+        let index = self.project_group_index(id)?;
+        self.project_groups.remove(index);
+        regroup(&mut self.projects, &self.project_groups);
+        Ok(())
+    }
+
+    /// As [`State::move_group`]: before a project, or before its group; `None` is the end.
+    pub fn move_project_group(
+        &mut self,
+        id: Uuid,
+        before: Option<Uuid>,
+    ) -> Result<(), RegistryError> {
+        self.project_group_index(id)?;
+        if let Some(before) = before {
+            self.project_index(before)?;
+        }
+        move_block(&mut self.projects, id, before);
+        Ok(())
+    }
+
+    fn project_group_index(&self, id: Uuid) -> Result<usize, RegistryError> {
+        self.project_groups
+            .iter()
+            .position(|g| g.id == id)
+            .ok_or(RegistryError::UnknownProjectGroup(id))
     }
 
     pub fn activate_project(&mut self, id: Uuid) -> Result<(), RegistryError> {
@@ -140,7 +231,7 @@ impl State {
                 ..Tab::default()
             };
             let id = tab.id;
-            project.tabs.insert(project.end_of(group_id), tab);
+            project.tabs.insert(end_of(&project.tabs, group_id), tab);
             state.show_new(project_id, id, at)?;
             Ok(id)
         })
@@ -255,7 +346,7 @@ impl State {
         };
         self.atomically(|state| {
             let project = &mut state.projects[index];
-            project.tabs.insert(project.end_of(group_id), tab);
+            project.tabs.insert(end_of(&project.tabs, group_id), tab);
             if let AreaId::Project(_) = state.show_new(project_id, tab_id, at)? {
                 state.active_project_id = Some(project_id);
             }
@@ -413,25 +504,7 @@ impl State {
         if let Some(before) = before {
             project.tab_index(before)?;
         }
-        // Before itself means where it is.
-        let before = match before {
-            Some(before) if before == id => project.tabs.get(index + 1).map(|t| t.id),
-            before => before,
-        };
-        let mut tab = project.tabs.remove(index);
-        tab.group_id = group_id;
-        let members = group_id.is_some() && project.tabs.iter().any(|t| t.group_id == group_id);
-        let at = match before.map(|before| project.tab_index(before)).transpose()? {
-            // A tab outside a group says nothing about the place inside it.
-            Some(at) if members && project.tabs[at].group_id != group_id => {
-                project.end_of(group_id)
-            }
-            Some(at) if members => at,
-            Some(at) => project.start_of_block(at),
-            None => project.end_of(group_id),
-        };
-        project.tabs.insert(at, tab);
-        project.regroup();
+        move_item(&mut project.tabs, &project.groups, index, group_id, before);
         Ok(())
     }
 
@@ -445,50 +518,19 @@ impl State {
     ) -> Result<Uuid, RegistryError> {
         let index = self.project_index(project_id)?;
         let project = &mut self.projects[index];
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(RegistryError::EmptyName);
-        }
+        let group = Group::named(name, color)?;
         for &tab in tab_ids {
             project.tab_index(tab)?;
         }
-        let group = Group {
-            name: name.to_string(),
-            color: non_blank(color),
-            ..Group::default()
-        };
         let id = group.id;
         project.groups.push(group);
-        let chosen = |tab: &Tab| tab_ids.contains(&tab.id);
-        if let Some(at) = project.tabs.iter().position(chosen) {
-            let (mut block, rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut project.tabs)
-                .into_iter()
-                .partition(chosen);
-            for tab in &mut block {
-                tab.group_id = Some(id);
-            }
-            project.tabs = rest;
-            project.tabs.splice(at..at, block);
-            project.regroup();
-        }
+        gather(&mut project.tabs, &project.groups, tab_ids, id);
         Ok(id)
     }
 
     pub fn update_group(&mut self, id: Uuid, patch: GroupPatch) -> Result<(), RegistryError> {
         let (project, index) = self.group_position(id)?;
-        let group = &mut self.projects[project].groups[index];
-        if let Some(name) = patch.name {
-            let name = name.trim();
-            if name.is_empty() {
-                return Err(RegistryError::EmptyName);
-            }
-            group.name = name.to_string();
-        }
-        if let Some(color) = patch.color {
-            group.color = non_blank(color.as_deref());
-        }
-        group.collapsed = patch.collapsed.unwrap_or(group.collapsed);
-        Ok(())
+        self.projects[project].groups[index].apply(patch)
     }
 
     /// The tabs stay where they are, in no group.
@@ -523,20 +565,9 @@ impl State {
         let (project, _) = self.group_position(id)?;
         let project = &mut self.projects[project];
         if let Some(before) = before {
-            let at = project.tab_index(before)?;
-            if project.tabs[at].group_id == Some(id) {
-                return Ok(());
-            }
+            project.tab_index(before)?;
         }
-        let (block, rest): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut project.tabs)
-            .into_iter()
-            .partition(|tab| tab.group_id == Some(id));
-        project.tabs = rest;
-        let at = match before {
-            Some(before) => project.start_of_block(project.tab_index(before)?),
-            None => project.tabs.len(),
-        };
-        project.tabs.splice(at..at, block);
+        move_block(&mut project.tabs, id, before);
         Ok(())
     }
 
@@ -547,6 +578,7 @@ impl State {
             files_height: panels.files_height.clamp(80, 1200),
             ..panels
         };
+        self.panels.repair_sections();
     }
 
     /// A window without a positive size is not worth restoring.
@@ -582,26 +614,7 @@ impl Project {
     /// Puts the tabs of each group together, where the first of them is, and
     /// takes out of any group the tabs of one that does not exist.
     pub(crate) fn regroup(&mut self) {
-        for tab in &mut self.tabs {
-            if tab
-                .group_id
-                .is_some_and(|id| !self.groups.iter().any(|g| g.id == id))
-            {
-                tab.group_id = None;
-            }
-        }
-        let mut rest = std::mem::take(&mut self.tabs);
-        while !rest.is_empty() {
-            let group = rest[0].group_id;
-            if group.is_none() {
-                self.tabs.push(rest.remove(0));
-                continue;
-            }
-            let (block, others): (Vec<Tab>, Vec<Tab>) =
-                rest.into_iter().partition(|tab| tab.group_id == group);
-            self.tabs.extend(block);
-            rest = others;
-        }
+        regroup(&mut self.tabs, &self.groups);
     }
 
     fn group_index(&self, id: Uuid) -> Result<usize, RegistryError> {
@@ -617,24 +630,34 @@ impl Project {
             .position(|t| t.id == id)
             .ok_or(RegistryError::UnknownTab(id))
     }
+}
 
-    /// Where a tab added to the group goes; the end of the tabs without one.
-    fn end_of(&self, group_id: Option<Uuid>) -> usize {
-        group_id
-            .and_then(|id| self.tabs.iter().rposition(|t| t.group_id == Some(id)))
-            .map_or(self.tabs.len(), |last| last + 1)
+impl Group {
+    fn named(name: &str, color: Option<&str>) -> Result<Self, RegistryError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(RegistryError::EmptyName);
+        }
+        Ok(Self {
+            name: name.to_string(),
+            color: non_blank(color),
+            ..Self::default()
+        })
     }
 
-    /// The first tab of the group that the tab at `at` is in, or `at`.
-    fn start_of_block(&self, at: usize) -> usize {
-        let group = self.tabs[at].group_id;
-        if group.is_none() {
-            return at;
+    fn apply(&mut self, patch: GroupPatch) -> Result<(), RegistryError> {
+        if let Some(name) = patch.name {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(RegistryError::EmptyName);
+            }
+            self.name = name.to_string();
         }
-        self.tabs
-            .iter()
-            .position(|t| t.group_id == group)
-            .unwrap_or(at)
+        if let Some(color) = patch.color {
+            self.color = non_blank(color.as_deref());
+        }
+        self.collapsed = patch.collapsed.unwrap_or(self.collapsed);
+        Ok(())
     }
 }
 
@@ -647,9 +670,4 @@ fn non_blank(text: Option<&str>) -> Option<String> {
 /// The item that takes the place of the one removed at `index`.
 fn neighbour<T>(items: &[T], index: usize) -> Option<&T> {
     items.get(index).or_else(|| items.last())
-}
-
-fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
-    let item = items.remove(from);
-    items.insert(to.min(items.len()), item);
 }

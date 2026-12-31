@@ -1,7 +1,7 @@
 // Drag of projects, groups and tabs, in the tree and in the tab bar. Where a release would go is
 // worked out in `lib/state/drop`; here the rows are measured and the place is shown.
 import type { Attachment } from "svelte/attachments";
-import type { Project } from "../lib/contract";
+import type { Group, Project } from "../lib/contract";
 import { dragPlace, type Place } from "../lib/panes/dragPlace";
 import type { Dragged } from "../lib/panes/zones";
 import { dropAt, type Drop, type DropRow, type Mark, type RowRef } from "../lib/state/drop";
@@ -13,6 +13,8 @@ export interface RowDrag {
   /** `y` for the tree, `x` for the tab bar. */
   axis: "x" | "y";
   projects(): Project[];
+  /** Of the tree. */
+  projectGroups?(): Group[];
   move(move: Move): void;
   /**
    * A tab that leaves as a file: true when it did, which ends this drag; false when it may not;
@@ -24,7 +26,9 @@ export interface RowDrag {
 }
 
 /** Where the line of the tree begins, by how deep the item will lie. As indented in `Tree`. */
-const INDENT: Record<Mark["depth"], number> = { project: 2, root: 22, member: 38 };
+const INDENT: Record<Mark["depth"], number> = { project: 2, grouped: 14, root: 22, member: 38 };
+/** What a project group indents all that is under its projects by. */
+const NEST = 12;
 /**
  * How far outside the container the pointer may stray and still drop. More for the tab bar, which
  * is low and has the terminal right under it.
@@ -40,6 +44,7 @@ const refOf = (element: HTMLElement): RowRef => {
 function carried(elements: HTMLElement[], item: HTMLElement, projects: Project[]): HTMLElement[] {
   const { kind, id } = refOf(item);
   if (kind === "tab") return [item];
+  if (kind === "projectGroup") return elements.filter((e) => e.dataset.projectGroup === id);
   if (kind === "group") {
     const members = new Set(
       projects.flatMap((p) => p.tabs).filter((t) => t.groupId === id).map((t) => t.id),
@@ -47,7 +52,7 @@ function carried(elements: HTMLElement[], item: HTMLElement, projects: Project[]
     return elements.filter((e) => e === item || members.has(refOf(e).id));
   }
   const from = elements.indexOf(item);
-  const to = elements.findIndex((e, i) => i > from && refOf(e).kind === "project");
+  const to = elements.findIndex((e, i) => i > from && ["project", "projectGroup"].includes(refOf(e).kind));
   return elements.slice(from, to < 0 ? elements.length : to);
 }
 
@@ -116,7 +121,8 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
           if (hidden > 0) main = Math.max(main, start);
           if (hidden + shown < all - 1) main = Math.min(main, end - 1);
         }
-        return dropAt(options.projects(), source, rows, { main, cross: vertical ? x : y });
+        const pointer = { main, cross: vertical ? x : y };
+        return dropAt(options.projects(), source, rows, pointer, options.projectGroups?.());
       }
 
       function show(mark: Mark | undefined) {
@@ -133,7 +139,8 @@ export const rowDrag = (options: RowDrag): Attachment<HTMLElement> => {
         const r = row.getBoundingClientRect();
         const edge = mark.edge === "before";
         if (vertical) {
-          const left = r.left + INDENT[mark.depth];
+          const under = mark.depth === "root" || mark.depth === "member";
+          const left = r.left + INDENT[mark.depth] + (under && row.dataset.projectGroup ? NEST : 0);
           line.style.left = `${left}px`;
           line.style.top = `${(edge ? r.top : r.bottom) - 1}px`;
           line.style.width = `${r.right - left - 4}px`;

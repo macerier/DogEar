@@ -10,8 +10,9 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::atomic::{write_atomic, RetryPolicy};
+use crate::grouped::{regroup, Grouped};
 use crate::json::{clamp_integer, parse_object};
-use crate::model::{Project, State, Tab, SHELL_PROFILE_ID, STATE_VERSION};
+use crate::model::{Group, Project, State, Tab, SHELL_PROFILE_ID, STATE_VERSION};
 use crate::notice::Notice;
 use crate::paths::{folder_name, normalize_path, parent_folder};
 
@@ -96,12 +97,15 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
     clamp_numbers(&mut object);
     let files = files_given(&object);
     let areas = areas_given(&object);
-    // Every version that has windows writes the key, also when there is none.
-    let before_windows = !object.contains_key("windows");
+    let grouped = project_groups_given(&object);
+    // Every version since groups of projects writes the key, also when there is none.
+    let before_project_groups = !object.contains_key("projectGroups");
     match serde_json::from_value::<State>(Value::Object(object)) {
         Ok(mut state) => {
+            // Filled in before `normalise` compares: a file without them needs no correction.
+            state.panels.repair_sections();
             // Before `normalise`, which drops and adds some itself.
-            let unread = areas_read(&state) < areas;
+            let unread = areas_read(&state) < areas || project_groups_read(&state) < grouped;
             let repaired =
                 normalise(&mut state) || no_projects || unread || files_read(&state) < files;
             let mut loaded = empty(LoadOutcome::Ok);
@@ -117,7 +121,7 @@ pub fn load_state_with(folder: &Path, options: &LoadOptions) -> LoadedState {
             }
             // Here, before anything can be saved over the file.
             let older = version < u64::from(STATE_VERSION);
-            if older || before_windows {
+            if older || before_project_groups {
                 // Named after the version that wrote it: `state.v1.json`, `state.v2.json`.
                 loaded.converted = older;
                 if let Err(error) = keep_old(folder, version.max(1), &bytes, options) {
@@ -316,6 +320,28 @@ fn areas_read(state: &State) -> usize {
     state.windows.len() + projects + windows
 }
 
+/// The groups of projects of the file and the projects that say they are in one.
+fn project_groups_given(object: &Map<String, Value>) -> usize {
+    let groups = match object.get("projectGroups") {
+        Some(Value::Array(items)) => items.len(),
+        // Something else in place of the list counts as one group that was not read.
+        Some(_) => 1,
+        None => 0,
+    };
+    let projects = object.get("projects").and_then(Value::as_array);
+    let in_one = |project: &&Value| {
+        project
+            .get("projectGroupId")
+            .is_some_and(|id| !id.is_null())
+    };
+    groups + projects.into_iter().flatten().filter(in_one).count()
+}
+
+fn project_groups_read(state: &State) -> usize {
+    let in_one = |p: &&Project| p.project_group_id.is_some();
+    state.project_groups.len() + state.projects.iter().filter(in_one).count()
+}
+
 /// Brings an older layout up to the current one. Versions 2 and 3 only added fields, so
 /// their defaults are all there is to do.
 fn migrate(object: &mut Map<String, Value>) {
@@ -324,7 +350,7 @@ fn migrate(object: &mut Map<String, Value>) {
 
 fn clamp_numbers(object: &mut Map<String, Value>) {
     if let Some(Value::Object(panels)) = object.get_mut("panels") {
-        for key in ["sidebarWidth", "bottomHeight"] {
+        for key in ["sidebarWidth", "bottomHeight", "filesHeight"] {
             clamp_integer(panels, key, i64::MIN, i64::MAX);
         }
     }
@@ -343,12 +369,17 @@ fn clamp_numbers(object: &mut Map<String, Value>) {
     }
 }
 
-/// Gives every group a name and an id of its own, then puts its tabs together.
-fn normalise_groups(project: &mut Project, ids: &mut HashSet<Uuid>) {
+/// Gives every group a name and an id of its own, then puts its members together.
+fn normalise_groups<T: Grouped>(
+    items: &mut Vec<T>,
+    groups: &mut [Group],
+    name: &str,
+    ids: &mut HashSet<Uuid>,
+) {
     let mut own = HashSet::new();
-    for group in &mut project.groups {
+    for group in groups.iter_mut() {
         if group.name.trim().is_empty() {
-            group.name = "Group".into();
+            group.name = name.into();
         }
         let first_here = own.insert(group.id);
         if ids.insert(group.id) {
@@ -357,17 +388,17 @@ fn normalise_groups(project: &mut Project, ids: &mut HashSet<Uuid>) {
         let old = group.id;
         group.id = Uuid::new_v4();
         ids.insert(group.id);
-        // The tabs of a copied project follow their group; within one project
+        // The tabs of a copied project follow their group; within one list
         // they keep meaning the first group that had the id.
         if first_here {
-            for tab in &mut project.tabs {
-                if tab.group_id == Some(old) {
-                    tab.group_id = Some(group.id);
+            for item in items.iter_mut() {
+                if item.group() == Some(old) {
+                    item.set_group(Some(group.id));
                 }
             }
         }
     }
-    project.regroup();
+    regroup(items, groups);
 }
 
 /// A file tab has an absolute path, the folder of it, and nothing of a terminal. One
@@ -399,7 +430,12 @@ fn normalise(state: &mut State) -> bool {
         if project.name.trim().is_empty() {
             project.name = folder_name(&project.path);
         }
-        normalise_groups(project, &mut group_ids);
+        normalise_groups(
+            &mut project.tabs,
+            &mut project.groups,
+            "Group",
+            &mut group_ids,
+        );
         for tab in &mut project.tabs {
             while !tab_ids.insert(tab.id) {
                 // The pointer keeps meaning the first tab that had the id.
@@ -411,6 +447,13 @@ fn normalise(state: &mut State) -> bool {
             }
         }
     }
+    // After those of the tabs, which keep their ids.
+    normalise_groups(
+        &mut state.projects,
+        &mut state.project_groups,
+        "Project group",
+        &mut group_ids,
+    );
     state.repair_areas();
     let projects = &state.projects;
     if !projects

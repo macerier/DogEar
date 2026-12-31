@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "dogear"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dogear-claude",
  "dogear-core",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-claude"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dogear-core",
  "dogear-pty",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-files"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dogear-core",
  "encoding_rs",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "dogear-pty"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dogear-core",
  "portable-pty",

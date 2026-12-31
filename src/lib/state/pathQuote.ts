@@ -90,7 +90,8 @@ const ONE_SHOT: Partial<Record<Shell, RegExp>> = {
 /** The shell a command line, or the setting of the shell, starts; null for none that is known. */
 function shellIn(line: string): Shell | null {
   const text = line.trim().replace(/^&\s*/, "");
-  const first = text.startsWith('"') ? text.slice(1, text.indexOf('"', 1)) : text.split(/\s/)[0];
+  const quote = text[0] === '"' || text[0] === "'" ? text[0] : "";
+  const first = quote ? text.slice(1, text.indexOf(quote, 1)) : text.split(/\s/)[0];
   // An unquoted path with spaces, as the shell setting allows.
   for (const program of [first, text]) {
     const name = program.slice(program.search(/[^\\/]*$/)).toLowerCase().replace(/\.exe$/, "");
@@ -98,6 +99,9 @@ function shellIn(line: string): Shell | null {
   }
   return null;
 }
+
+/** The same for a tab whose own shell is the program of its command: the setting plays no part. */
+export const ownShellOf = (command: string): Shell => shellIn(command) ?? "other";
 
 /**
  * What reads the lines of a tab, told by name: the shell the profile's command stays in, else

@@ -1,9 +1,11 @@
 // Where a key press goes. Runs in the capture phase on the window, before xterm sees it.
 import { isBrowserShortcut, matchShortcut, type PaneShortcut, type Shortcut } from "../terminal/keys";
 import type { AppController } from "./controller";
+import { tick } from "svelte";
 import { get } from "svelte/store";
 import { menu } from "../../components/menu";
 import { tabsInPanes } from "./paneArea";
+import { sectionOpen } from "./sections";
 import type { Stage } from "./stage";
 
 export type Focus = "terminal" | "editor" | "input" | "other";
@@ -33,11 +35,23 @@ export function handleMouseUp(target: EventTarget | null, app: AppController, st
 /** F6: from the tab to the active project, from anywhere else to the tab. */
 function toggleFocus(focus: Focus, app: AppController, stage: Stage): void {
   menu.set(null);
-  const project = app.main.page?.querySelector<HTMLElement>(".sidebar .project[aria-current='true']");
+  const toProject = () => {
+    const row = () => app.main.page?.querySelector<HTMLElement>(".sidebar .project[aria-current='true']");
+    const focus = () => {
+      const active = row();
+      if (active) return active.focus();
+      // The filter hides it.
+      app.clearProjectFilter?.();
+      void tick().then(() => row()?.focus());
+    };
+    // At once when it is there; else the section is opened first.
+    if (sectionOpen(get(app.state).sections, "projects")) focus();
+    else void app.showSection("projects").then(focus);
+  };
   if (stage !== app.main) {
     app.bringToFront();
-    project?.focus();
-  } else if (focus === "terminal" || focus === "editor") project?.focus();
+    toProject();
+  } else if (focus === "terminal" || focus === "editor") toProject();
   else app.focusContent(stage);
 }
 
@@ -86,7 +100,7 @@ export function handleKey(
   // They cover the main window only.
   const settingsOpen = open.settingsOpen && stage === app.main;
   const sessionsOpen = open.sessionsOpen && stage === app.main;
-  if (dialog || settingsOpen) return;
+  if (dialog || settingsOpen || (open.legendOpen && stage === app.main)) return;
 
   const swallow = () => {
     event.preventDefault();
@@ -159,10 +173,16 @@ export function handleKey(
       if (focus === "terminal" && !shortcut.always) {
         if (settings?.ctrlPOpensFiles === false || afterCtrlX || event.repeat) return;
       }
-      // Without a project there is nothing to list, and the key stays where it was going.
+      // With nothing to offer the box stays shut, and the key goes where it was going.
       if (!app.openQuickOpen(stage)) return;
       menu.set(null);
       swallow();
+      return;
+    case "filterProjects":
+      swallow();
+      if (event.repeat) return;
+      menu.set(null);
+      void app.focusProjectFilter();
       return;
     case "toggleFocus":
       swallow();

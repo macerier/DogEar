@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeSettings } from "../testing/fakeBackend";
 import {
-  customTemplates, hasMoreOptions, hasSecrets, MASK, maskedSettings, profileSummary, importRisks, DEFAULT_LAUNCH, DEFAULT_RESUME, draftFrom, emptyDraft, envError, generalFrom, generalToSettings, profileFromDraft, rebase,
+  customTemplates, hasMoreOptions, hasSecrets, MASK, maskedSettings, shellOverrides, profileSummary, importRisks, DEFAULT_LAUNCH, DEFAULT_RESUME, draftFrom, emptyDraft, envError, generalFrom, generalToSettings, profileFromDraft, rebase,
 } from "./profileForm";
 
 const claude = () => makeSettings().profiles[1];
@@ -176,6 +176,45 @@ describe("a profile set up with fields", () => {
     expect(draft.interface).toBe("classic");
     expect(profileFromDraft(stored.id, draft, stored)).toStrictEqual(stored);
     expect(profileFromDraft(stored.id, { ...draft, interface: "" }, stored).claudeOptions).not.toHaveProperty("interface");
+  });
+
+  it("saves the shell for commands only when one is chosen", () => {
+    const stored = { ...structured(), claudeOptions: { ...none, commandShell: "bash" as const } };
+    const draft = draftFrom(stored);
+    expect(draft.commandShell).toBe("bash");
+    expect(profileFromDraft(stored.id, draft, stored)).toStrictEqual(stored);
+    expect(profileFromDraft(stored.id, { ...draft, commandShell: "" }, stored).claudeOptions).not.toHaveProperty("commandShell");
+  });
+
+  it("says where the settings or the variables differ from the shell for commands", () => {
+    const tool = "CLAUDE_CODE_USE_POWERSHELL_TOOL";
+    const draft = { ...emptyDraft(), settings: JSON.stringify({ defaultShell: "bash", env: { [tool]: "0" } }) };
+    expect(shellOverrides(draft)).toEqual([]);
+    expect(shellOverrides({ ...draft, commandShell: "bash" })).toEqual([]);
+    expect(shellOverrides({ ...draft, commandShell: "powershell", env: [{ name: tool, value: "1" }] })).toEqual([
+      "defaultShell in the extra settings",
+      `${tool} in the extra settings`,
+    ]);
+    expect(shellOverrides({ ...draft, commandShell: "powershell", settings: "{", env: [] })).toEqual([]);
+  });
+
+  it("shows the variable that the shell for commands writes", () => {
+    const written = '{\n  "env": {\n    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"\n  }\n}';
+    expect(maskedSettings(written)).toBe(written);
+    const beside = maskedSettings('{"env":{"A":"secret","CLAUDE_CODE_USE_POWERSHELL_TOOL":"1"}}');
+    expect(JSON.parse(beside).env).toEqual({ A: MASK, CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" });
+  });
+
+  it("runs a command as the tab's shell only when ticked, and never a Claude profile", () => {
+    const command = { ...claude(), kind: "command" as const, command: "bash", resumeTemplate: null, ownShell: true };
+    const draft = draftFrom(command);
+    expect(draft.ownShell).toBe(true);
+    expect(profileFromDraft(command.id, draft, command).ownShell).toBe(true);
+    for (const off of [{ ownShell: false }, { claude: true }, { command: " " }]) {
+      expect(profileFromDraft("i", { ...draft, ...off })).not.toHaveProperty("ownShell");
+    }
+    expect(draftFrom(claude()).ownShell).toBe(false);
+    expect(emptyDraft().ownShell).toBe(false);
   });
 
   it("starts from a new draft with the program claude", () => {

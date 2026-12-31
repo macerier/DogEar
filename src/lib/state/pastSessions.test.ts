@@ -21,7 +21,7 @@ describe("PastSessions", () => {
     past.setProject("p1");
     expect(state().open).toBe(false);
     expect(asked).toHaveLength(0);
-    past.toggle();
+    past.setOpen(true);
     expect(asked.map((a) => a.id)).toEqual(["p1"]);
     expect(state().status).toBe("loading");
   });
@@ -29,7 +29,7 @@ describe("PastSessions", () => {
   it("loads again when the project changes while open and on refresh, not otherwise", async () => {
     const { past, asked, state } = setup();
     past.setProject("p1");
-    past.toggle();
+    past.setOpen(true);
     asked[0].resolve([session("a")]);
     await flush();
     past.setProject("p1");
@@ -39,7 +39,7 @@ describe("PastSessions", () => {
     past.setProject("p2");
     expect(state().sessions).toEqual([]);
     expect(asked.map((a) => a.id)).toEqual(["p1", "p1", "p2"]);
-    past.toggle();
+    past.setOpen(false);
     past.setProject("p1");
     expect(asked).toHaveLength(3);
   });
@@ -47,7 +47,7 @@ describe("PastSessions", () => {
   it("ignores a late answer for another project", async () => {
     const { past, asked, state } = setup();
     past.setProject("p1");
-    past.toggle();
+    past.setOpen(true);
     past.setProject("p2");
     asked[1].resolve([session("b")]);
     asked[0].resolve([session("a")]);
@@ -59,7 +59,7 @@ describe("PastSessions", () => {
   it("keeps an error until the next load", async () => {
     const { past, asked, state } = setup();
     past.setProject("p1");
-    past.toggle();
+    past.setOpen(true);
     asked[0].reject("no access");
     await flush();
     expect(state()).toMatchObject({ status: "error", error: "no access" });

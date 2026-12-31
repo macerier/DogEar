@@ -38,7 +38,7 @@ async function shown() {
   for (const component of [PastSessions, Menu, Dialogs]) {
     mounted.push(mount(component, { target: document.body, props: { app } }));
   }
-  app.past.toggle();
+  app.toggleSection("past");
   await flush();
   return { app, backend };
 }

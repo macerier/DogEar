@@ -248,6 +248,7 @@ fn save_normalises() {
         icon: Some(String::new()),
         env: BTreeMap::from([(" KEY ".into(), " v ".into())]),
         claude_options: None,
+        own_shell: false,
     });
     settings.version = 1;
     settings.shell = Some("  ".into());

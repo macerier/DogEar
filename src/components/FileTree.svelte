@@ -247,6 +247,7 @@
   <header>
     <button
       class="heading"
+      data-section-head
       aria-expanded={!collapsed}
       disabled={!ontogglecollapsed}
       onclick={ontogglecollapsed}
@@ -260,9 +261,9 @@
       {#if onfind}
         <button
           class="tool"
-          aria-label="Open a file by name"
+          aria-label="Go to a file, project or tab"
           aria-keyshortcuts="Control+P Control+Shift+P"
-          title="Open a file by name ({findKey})"
+          title="Go to a file, project or tab ({findKey})"
           onclick={onfind}
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -391,7 +392,6 @@
     gap: 2px;
     height: 26px;
     padding-right: 4px;
-    border-top: 1px solid var(--line);
   }
   .heading {
     display: flex;

@@ -11,8 +11,12 @@ export interface KeyLike {
   getModifierState(key: string): boolean;
 }
 
+/** To the project filter of the sidebar, with Ctrl+Shift; xterm sends nothing for such a key. */
+export const FILTER_KEY = { code: "KeyF", label: "Ctrl+Shift+F", aria: "Control+Shift+F" };
+
 export type Shortcut =
   | { type: "newTab" | "closeTab" | "copy" | "copyIfSelection" | "paste" | "shiftEnter" | "toggleFocus" }
+  | { type: "filterProjects" }
   | { type: "stepTab"; by: 1 | -1 }
   | { type: "zoom"; zoom: Zoom }
   | { type: "project"; index: number }
@@ -65,6 +69,7 @@ export function matchShortcut(e: KeyLike): Shortcut | null {
   if (e.code === "KeyP") return { type: "quickOpen", always: e.shiftKey };
   if (e.shiftKey) {
     if (Object.hasOwn(PANES, e.code)) return PANES[e.code];
+    if (e.code === FILTER_KEY.code) return { type: "filterProjects" };
     if (e.code === "KeyT") return { type: "newTab" };
     if (e.code === "KeyW") return { type: "closeTab" };
     if (e.code === "KeyC") return { type: "copy" };
@@ -95,6 +100,8 @@ const WITH_CTRL_SHIFT = new Set(["KeyE", "KeyX", "KeyQ"]);
 export function isBrowserShortcut(e: KeyLike): boolean {
   if (e.getModifierState("AltGraph")) return false;
   if (e.altKey) return !e.ctrlKey && (e.code === "ArrowLeft" || e.code === "ArrowRight");
-  if (e.ctrlKey) return WITH_CTRL.has(e.code) || (e.shiftKey && WITH_CTRL_SHIFT.has(e.code));
+  if (e.ctrlKey) {
+    return WITH_CTRL.has(e.code) || (e.shiftKey && (WITH_CTRL_SHIFT.has(e.code) || e.code === FILTER_KEY.code));
+  }
   return e.code === "F3" || e.code === "F5" || e.code === "F7";
 }

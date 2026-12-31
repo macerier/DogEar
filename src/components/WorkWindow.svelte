@@ -11,6 +11,7 @@
   import QuickOpen from "./QuickOpen.svelte";
   import TabBar from "./TabBar.svelte";
   import TerminalArea from "./TerminalArea.svelte";
+  import { goToPlace } from "../lib/state/quickPlaces";
 
   let { app, stage, files, page }: { app: AppController; stage: Stage; files: FilesBackend; page: Document } =
     $props();
@@ -65,6 +66,9 @@
     {page}
     root={$ui.quickOpen.root}
     recent={$ui.quickOpen.recent}
+    snapshot={$ui.snapshot}
+    profiles={$ui.settings?.profiles}
+    ongo={(place) => void goToPlace(app, place)}
     onopen={({ path, line, column }) =>
       void app.openFile(path, { line: line ?? undefined, column: column ?? undefined }, undefined, stage)}
     onclose={() => app.closeQuickOpen()}

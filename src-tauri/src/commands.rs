@@ -165,8 +165,8 @@ pub async fn path_kinds_local(paths: Vec<PathBuf>) -> Answer<Vec<Option<dogear_f
 }
 
 #[tauri::command]
-pub async fn project_add(app: Store<'_>, path: String) -> Answer<Snapshot> {
-    let snapshot = changed(&app, |s| s.add_project(&path).map(drop))?;
+pub async fn project_add(app: Store<'_>, path: String, group_id: Option<Uuid>) -> Answer<Snapshot> {
+    let snapshot = changed(&app, |s| s.add_project_in(&path, group_id).map(drop))?;
     refresh_active(&app, &snapshot);
     Ok(snapshot)
 }
@@ -199,8 +199,45 @@ pub async fn project_activate(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
 }
 
 #[tauri::command]
-pub async fn project_move(app: Store<'_>, id: Uuid, to_index: usize) -> Answer<Snapshot> {
-    changed(&app, |s| s.move_project(id, to_index))
+pub async fn project_move(
+    app: Store<'_>,
+    id: Uuid,
+    group_id: Option<Uuid>,
+    before_project_id: Option<Uuid>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| s.move_project(id, group_id, before_project_id))
+}
+
+#[tauri::command]
+pub async fn project_group_create(
+    app: Store<'_>,
+    name: String,
+    color: Option<String>,
+    project_ids: Vec<Uuid>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| {
+        s.create_project_group(&name, color.as_deref(), &project_ids)
+            .map(drop)
+    })
+}
+
+#[tauri::command]
+pub async fn project_group_update(app: Store<'_>, id: Uuid, patch: GroupPatch) -> Answer<Snapshot> {
+    changed(&app, |s| s.update_project_group(id, patch))
+}
+
+#[tauri::command]
+pub async fn project_group_delete(app: Store<'_>, id: Uuid) -> Answer<Snapshot> {
+    changed(&app, |s| s.delete_project_group(id))
+}
+
+#[tauri::command]
+pub async fn project_group_move(
+    app: Store<'_>,
+    id: Uuid,
+    before_project_id: Option<Uuid>,
+) -> Answer<Snapshot> {
+    changed(&app, |s| s.move_project_group(id, before_project_id))
 }
 
 fn check_folder(app: &Shared, folder: &str) -> Answer<()> {
@@ -243,6 +280,16 @@ fn may_move(settings: &Settings, understood: bool, tab: &Tab) -> bool {
     match settings.profiles.iter().find(|p| p.id == tab.profile_id) {
         Some(profile) => profile.kind != ProfileKind::Claude,
         None => tab.claude_session_id.is_none() && !tab.had_conversation,
+    }
+}
+
+/// What the page is told a start is, which decides what of the screen is saved.
+/// A tab whose own shell is its profile's program is a shell like any other.
+fn start_kind(claude: bool, command: bool, own_shell: bool) -> &'static str {
+    match (claude, command && !own_shell) {
+        (true, _) => "claude",
+        (false, true) => "command",
+        (false, false) => "plain",
     }
 }
 
@@ -658,11 +705,13 @@ pub async fn pty_start(
                 no_args: plan.launch.no_args,
             },
         };
-        let kind = match (start.claude, &plan.launch.command) {
-            (true, _) => "claude",
-            (false, Some(_)) => "command",
-            (false, None) => "plain",
-        };
+        // Its program is the tab's shell, so the tab is a shell tab like any other.
+        let own_shell = sessions::own_shell(&settings, &tab.profile_id);
+        let kind = start_kind(
+            start.claude,
+            plan.launch.command.is_some(),
+            own_shell.is_some(),
+        );
         if let Some(snapshot) = plan
             .session
             .as_ref()
@@ -683,6 +732,7 @@ pub async fn pty_start(
             cwd: cwd.into(),
             shell: settings.shell.clone(),
             command: plan.launch.command.clone(),
+            own_shell,
             env: plan.env,
             state_dir: app.state_dir.clone(),
             session: resumed_id,
@@ -962,6 +1012,14 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_with_a_shell_of_its_own_saves_its_screen_as_a_shell_tab_does() {
+        assert_eq!(start_kind(false, false, false), "plain");
+        assert_eq!(start_kind(false, true, true), "plain");
+        assert_eq!(start_kind(false, true, false), "command");
+        assert_eq!(start_kind(true, true, false), "claude");
+    }
+
+    #[test]
     fn only_a_tab_known_to_be_no_claude_tab_leaves_its_folder() {
         let tab = |profile: &str, session: Option<&str>, talked: bool| Tab {
             profile_id: profile.into(),
@@ -978,6 +1036,16 @@ mod tests {
         assert!(!moves(tab("gone", Some("s"), false), true));
         assert!(!moves(tab("gone", None, true), true));
         assert!(!moves(tab("claude", None, false), true));
+        // A profile whose program is the tab's shell moves as Shell does.
+        use dogear_core::model::Profile;
+        let mut own = Settings::default();
+        own.profiles.push(Profile {
+            id: "bash".into(),
+            command: Some("bash".into()),
+            own_shell: true,
+            ..Profile::default()
+        });
+        assert!(may_move(&own, true, &tab("bash", None, false)));
         // Not understood: the settings are the defaults and say nothing of the file's profiles.
         assert!(!moves(tab("work", None, false), false));
         assert!(!moves(tab("claude", None, false), false));

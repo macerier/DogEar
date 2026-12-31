@@ -108,6 +108,27 @@ A file in `sessions` that cannot be read or parsed is another matter, because Cl
 
 The test `the_shape_of_the_state_file` in `crates/dogear-claude/tests/background_sessions.rs` reads the two samples in `tests/fixtures/jobs`, taken from 2.1.358. It only shows that DogEar still reads that shape. Whether the installed Claude Code still writes it is what `real-claude-background.mjs` checks. The end-to-end tests use a stand-in that imitates these files.
 
+## What the search reads of Claude Code's transcripts
+
+The search of past sessions reads the transcripts themselves, whose shapes Claude Code does not document either. It was written against 2.1.358. Paths below are under `projects/<folder>/` in Claude's folder.
+
+| Source | What it is searched for |
+|---|---|
+| `<session id>.jsonl` | The conversation |
+| `<session id>/subagents/**/*.jsonl` | The answers and tool calls of subagents |
+| `<session id>/tool-results/*` | Long output that Claude Code saves apart. Read as plain text, only with tool output on |
+| `user` and `assistant` lines: `message.content` as a string or as `text`, `tool_use` and `tool_result` blocks | What was typed and answered, and what tools were given and returned |
+| `isMeta`, `isCompactSummary`, `isSidechain`, `toolUseResult`, `origin.kind`, `origin.body`, `promptSource` | Telling the user's words from tool output, Claude Code's notes, summaries, messages of other sessions and a queued message written twice |
+| `attachment` lines of the types `queued_command` and `file` | A message typed while Claude worked, or one from another session, and a file attached with `@` |
+| `system` lines of the subtype `local_command` | Slash commands that are kept this way |
+| `<command-message>`, `<command-name>`, `<command-args>`, `<bash-input>`, `<bash-stdout>`, `<bash-stderr>` | What was typed as a command, and what a `!` command printed |
+
+`crates/dogear-claude/src/search.rs` finds the files and matches the words. `search/pieces.rs` is the only place that knows the shapes of the lines. Attachments are taken from a list of known types, because most of them are Claude Code's own notes, such as the system prompt and the lists of skills. Which sessions are searched follows `listed` in `transcripts.rs`, the same rule as for the list.
+
+`search/line.rs` looks at the bytes of a line first and parses it only if a word could be in it. Whatever `pieces.rs` joins or rewrites still has to pass that check; the random tests in `search/tests.rs` compare the results with and without it.
+
+The tests in `search/tests.rs` and `tests/search.rs` use invented lines, so they only show that DogEar reads those shapes. No script checks the installed Claude Code. After an update, do it by hand in an [isolated run](#running-the-real-claude-code): type a message, send one while Claude works, use a slash command with text after it and a `!` command, attach a file with `@`, and have a stub answer call a tool with long output and start a subagent. Then search for a word of each, with "Include tool output" off and on. A word that only Claude Code's own notes hold, such as the name of a tool you never used, should not be found.
+
 ## Private fields of xterm.js
 
 A tab can move to another window, and its terminal goes with it. `reopen` in `src/lib/terminal/xtermView.ts` calls `terminal.open` again, which tells xterm.js of the new window. xterm.js still listens for the release of the mouse button in the document where it was first opened, so a program that takes the mouse would get the press and never the release. DogEar therefore sets the private field `_core._document` to the new document.
@@ -125,7 +146,7 @@ The end-to-end test `windows: a program with the mouse` covers the first of thes
 
 ## Code layout
 
-`src/` is the interface, in Svelte 5 and TypeScript. `src-tauri/src` is the Tauri application. The three crates in `src-tauri/crates` do not depend on Tauri: `dogear-core` handles saved state, `dogear-pty` the terminals, and `dogear-claude` the plugin and its hook, Claude's settings file and the transcripts.
+`src/` is the interface, in Svelte 5 and TypeScript. `src-tauri/src` is the Tauri application. The four crates in `src-tauri/crates` do not depend on Tauri: `dogear-core` handles saved state, `dogear-pty` the terminals, `dogear-files` the files of the editor, and `dogear-claude` the plugin and its hook, Claude's settings file and the transcripts.
 
 For split panes and windows:
 
@@ -135,6 +156,15 @@ For split panes and windows:
 - `src-tauri/src/work_windows.rs` makes, places, remembers and destroys the other windows.
 - `src/lib/state/workWindows.ts` keeps the open windows the same as the saved ones, and `src/components/workWindow.ts` draws in them.
 - `src-tauri/src/drop_in.rs` lets dragged files reach windows opened later.
+
+For the sidebar, project groups and search:
+
+- `src/lib/state/sections.ts` and `src-tauri/crates/dogear-core/src/sections.rs` have the same rules for the sections of the sidebar; change both.
+- `src/lib/state/projectGroups.ts` decides which rows of groups and projects the tree shows, and what the filter finds. `src-tauri/crates/dogear-core/src/grouped.rs` keeps the members of a group next to each other, for tabs and for projects.
+- `src/lib/state/nameMatch.ts` matches what is typed in the filter and in Ctrl+P against names.
+- `src-tauri/src/session_search.rs` has the commands and scopes of the search, and `src/lib/state/sessionSearch.ts` decides when it runs.
+- `src-tauri/crates/dogear-pty/src/installed.rs` finds the shells of the computer, and `own_shell.rs` there reads the command of a profile that runs as the tab's shell.
+- `src/lib/state/markWords.ts` has the words of the marks and `src/components/legend.ts` the list of them. `legend.svelte.test.ts` fails when a new state or `*Mark` component is missing from it.
 
 One page draws all the windows. Code that touches the DOM takes the document and window of the element it works on, because the global `document` and `window` are those of the main window.
 

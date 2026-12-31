@@ -10,11 +10,11 @@ use std::time::Duration;
 use std::{convert::Infallible, path::PathBuf};
 
 use dogear_claude::{events, record};
-use dogear_core::model::{Settings, State, Tab};
+use dogear_core::model::{Profile, Settings, State, Tab};
 use dogear_core::{
     clear_history, keep_history_of, load_settings, load_state, save_settings, LoadOutcome,
     LoadedSettings, LoadedState, Notice, SettingsError, Snapshot, StateLock, StateStore,
-    StoreOptions, STATE_FILE,
+    StoreOptions, SETTINGS_FILE, STATE_FILE,
 };
 use dogear_pty::env::Sources;
 use dogear_pty::PtyManager;
@@ -29,6 +29,7 @@ use crate::close::CloseFlow;
 use crate::commands::FOLDER_TIMEOUT;
 use crate::folders::Folders;
 use crate::history::History;
+use crate::profiles;
 use crate::sessions::{self, TabSession};
 use crate::tracker::{self, Tracker};
 use crate::whats_new;
@@ -186,6 +187,7 @@ impl App {
         wt: WtSettings,
         not_copied: Option<Notice>,
     ) -> Shared {
+        let first_start = !state_dir.join(SETTINGS_FILE).exists();
         let mut settings = load_settings(&state_dir);
         // Before the page can ask for the settings.
         import_at_first_start(&state_dir, &wt, &mut settings);
@@ -260,11 +262,32 @@ impl App {
         });
         let early = app.clone();
         thread::spawn(move || early.claude.prepare(&early.ptys.environment(&[])));
+        if first_start {
+            let (app, handle) = (app.clone(), handle.clone());
+            thread::spawn(move || profiles::add_found_shells(&app, &handle));
+        }
         app
     }
 
     pub fn settings(&self) -> Arc<Settings> {
         lock(&self.settings).settings.clone()
+    }
+
+    /// Adds what `make` returns to the profiles, under the lock so that no
+    /// save in between is lost. `None` when nothing was added.
+    pub fn append_profiles(
+        &self,
+        make: impl FnOnce(&Settings) -> Vec<Profile>,
+    ) -> Option<Arc<Settings>> {
+        let mut current = lock(&self.settings);
+        let added = Some(make(&current.settings)).filter(|added| !added.is_empty())?;
+        if !current.understood {
+            return None;
+        }
+        let mut next = (*current.settings).clone();
+        next.profiles.extend(added);
+        save_or_reload(&self.state_dir, &mut current, &next).ok()?;
+        Some(current.settings.clone())
     }
 
     /// The settings, and whether they are what the file says.

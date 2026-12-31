@@ -134,6 +134,11 @@ describe("paths in a terminal", () => {
     );
   });
 
+  it("knows a WSL shell written with quotes or the call operator", () => {
+    expect(startsWsl(String.raw`& 'C:\Windows\System32\wsl.exe' -d X`)).toBe(true);
+    expect(startsWsl("cmd /k wsl")).toBe(false);
+  });
+
   it("knows a WSL shell by its program", () => {
     for (const command of ["wsl", "wsl.exe -d Ubuntu", `"C:\\Windows\\System32\\wsl.exe" ~`, "C:\\x y\\wsl.exe"]) {
       expect(startsWsl(command), command).toBe(true);

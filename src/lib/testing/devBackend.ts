@@ -72,6 +72,10 @@ export function createDevBackend(): { backend: FakeBackend; files: FakeFiles } {
     lastActivity: new Date(Date.now() - i * i * hour).toISOString(),
     tabId: null,
   }));
+  for (let i = 0; i < 300; i += 3) {
+    backend.said[`session-${i}`] =
+      "The coupon field loses its value when the basket is emptied; the ședință notes say to keep it.";
+  }
   backend.notices = [{ code: "state_corrupt", detail: "A copy was kept next to the state file." }];
 
   const start = backend.ptyStart.bind(backend);

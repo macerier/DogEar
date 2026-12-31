@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ClaudeCapabilities, ProfileField, ProfileProblem } from "../lib/contract";
-  import { hasMoreOptions, MORE_FIELDS, type ProfileDraft } from "../lib/state/profileForm";
+  import { hasMoreOptions, MORE_FIELDS, shellOverrides, type ProfileDraft } from "../lib/state/profileForm";
 
   // The fields of a Claude profile that is set up here.
   let {
@@ -50,6 +50,19 @@
   const interfaceHint = $derived(
     "In Fullscreen Claude has the mouse; hold Shift to select text or right-click in DogEar." +
       (typedInterface ? ` ${NO_FLICKER} in this profile's variables wins over this choice.` : ""),
+  );
+  /** A key of the settings file that goes by the version, like the variable above. */
+  const DEFAULT_SHELL = "defaultShell";
+  const noShell = $derived(
+    has(DEFAULT_SHELL)
+      ? ""
+      : `Claude Code ${capabilities?.version} starts without it; DogEar sets it from ${capabilities?.defaultShellSince} on.`,
+  );
+  const overridden = $derived(noShell ? [] : shellOverrides(values));
+  const shellHint = $derived(
+    "The shell that runs ! commands. With PowerShell, Claude also gets the PowerShell tool. " +
+      "Bash needs Git for Windows; without it Claude uses PowerShell." +
+      (overridden.length ? ` This choice wins over ${overridden.join(" and ")}.` : ""),
   );
   const noModel = $derived(lacks("--model"));
   const noMode = $derived(lacks("--permission-mode"));
@@ -177,6 +190,21 @@
   </select>
 </label>
 {@render notes("interface", noInterface, interfaceHint, values.interface ? { interface: "" } : undefined)}
+
+<label class="field">
+  <span>Shell for commands</span>
+  <select
+    value={values.commandShell}
+    onchange={(e) => change({ commandShell: e.currentTarget.value as ProfileDraft["commandShell"] })}
+    disabled={!!noShell}
+    aria-describedby={described("commandShell", !!noShell && "missing", "hint")}
+  >
+    <option value="">Claude's default</option>
+    <option value="bash">Bash</option>
+    <option value="powershell">PowerShell</option>
+  </select>
+</label>
+{@render notes("commandShell", noShell, shellHint, values.commandShell ? { commandShell: "" } : undefined)}
 
 <label class="field tall">
   <span>Added to the system prompt</span>

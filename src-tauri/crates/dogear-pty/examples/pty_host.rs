@@ -16,6 +16,7 @@ fn main() {
         cwd: std::env::temp_dir(),
         shell: Some("cmd".into()),
         command: Some("cmd /c ping -n 40 127.0.0.1 >nul".into()),
+        own_shell: None,
         env: Vec::new(),
         state_dir: std::env::temp_dir(),
         session: None,

@@ -28,6 +28,13 @@
     stopping: { title: "Stopping the background session…", confirm: "" },
   };
 
+  /** The project group a drop adds to, by name. */
+  const intoGroup = $derived(
+    dialog?.type === "addProjects" && dialog.groupId
+      ? $ui.snapshot?.projectGroups.find((g) => g.id === dialog.groupId)?.name
+      : undefined,
+  );
+
   const importing = $derived(dialog?.type === "importProfiles" ? dialog.profiles : []);
   /** How many names of each kind the copy dialog lists. */
   const LISTED = 8;
@@ -102,6 +109,8 @@
               ? "Stopping the background sessions…"
             : dialog.type === "importProfiles" && !importing.length
               ? "Nothing to import"
+            : dialog.type === "addProjects" && intoGroup
+              ? `Add ${dialog.paths.length > 1 ? "these folders" : "this folder"} to ${intoGroup}?`
             : dialog.type === "addProjects" && dialog.paths.length > 1
               ? "Add these folders as projects?"
             : dialog.type === "deletePath" && dialog.kind === "dir"

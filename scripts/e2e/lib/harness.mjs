@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitGone } from "./gone.mjs";
 
 // Started from a terminal of DogEar or from Claude Code, a test must not pass on whose tab or
 // session that was: a hook under test would write into the user's own state.
@@ -99,8 +100,10 @@ export async function tree(pid) {
 export const alive = (processes) =>
   win("alive", 0, processes.map((p) => `${p.pid}:${p.created}`).join(","));
 
-export const gone = (processes, timeout = 15_000) =>
-  until("processes to end", async () => (await alive(processes)).length === 0, timeout, 500);
+export async function gone(processes, timeout = 15_000) {
+  const took = await waitGone(() => alive(processes), timeout, { sleep });
+  if (took > timeout) console.log(`  WebView2 took ${Math.round(took / 1000)} s to end`);
+}
 
 export function launch(exe, { stateDir, appdata, args = [], env = {}, cwd = tmpdir() }) {
   // The one start without --state-dir: the default folder under an %APPDATA% of the test's own.

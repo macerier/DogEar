@@ -10,17 +10,21 @@ use dogear_pty::args::{
 };
 use dogear_pty::shell::{self, ShellKind};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-pub use dogear_core::model::{ClaudeOptions, Interface, Mcp, McpMode};
+pub use dogear_pty::args::split_args;
 
-use crate::capabilities::{Capabilities, NO_FLICKER};
+pub use dogear_core::model::{ClaudeOptions, CommandShell, Interface, Mcp, McpMode};
+
+use crate::capabilities::{Capabilities, DEFAULT_SHELL, NO_FLICKER};
 use crate::launch::is_uuid;
 use crate::profile_files::ProfileFile;
 
 /// The program of a profile that names none.
 pub const EXECUTABLE: &str = "claude";
 const NO_SERVERS: &str = r#"{"mcpServers":{}}"#;
+/// Without it Claude Code takes no notice of PowerShell as the shell of `!`.
+pub const POWERSHELL_TOOL: &str = "CLAUDE_CODE_USE_POWERSHELL_TOOL";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +55,8 @@ pub enum ProblemKind {
         instead: Option<Field>,
     },
     SettingsNotObject,
+    /// "Shell for commands" cannot be written beside an `env` that is no object.
+    EnvNotObject,
     EmptyEntry,
     NoMcpFile,
     /// The warnings.
@@ -149,6 +155,7 @@ impl fmt::Display for Problem {
                 instead: None,
             } => write!(f, "DogEar handles sessions itself, so {argument} cannot be added."),
             ProblemKind::SettingsNotObject => write!(f, "this is not a JSON object."),
+            ProblemKind::EnvNotObject => write!(f, "its \"env\" is not a JSON object."),
             ProblemKind::EmptyEntry => write!(f, "an entry is empty."),
             ProblemKind::NoMcpFile => write!(f, "no file is chosen."),
             ProblemKind::DisableAllHooks => write!(
@@ -190,48 +197,6 @@ impl fmt::Display for Problem {
 }
 
 impl std::error::Error for Problem {}
-
-/// Splits at white space. Double quotes group, `\"` is a quote, and two
-/// backslashes before a quote are one, as Windows programs read them; other
-/// backslashes stay. `None` when a quote is not closed.
-pub fn split_args(text: &str) -> Option<Vec<String>> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let (mut started, mut quoted, mut slashes) = (false, false, 0);
-    for c in text.chars() {
-        if c == '\\' {
-            slashes += 1;
-            started = true;
-            continue;
-        }
-        if c == '"' {
-            current.extend(std::iter::repeat_n('\\', slashes / 2));
-            if slashes % 2 == 1 {
-                current.push('"');
-            } else {
-                quoted = !quoted;
-            }
-            started = true;
-        } else {
-            current.extend(std::iter::repeat_n('\\', slashes));
-            if c.is_whitespace() && !quoted {
-                if started {
-                    args.push(std::mem::take(&mut current));
-                    started = false;
-                }
-            } else {
-                current.push(c);
-                started = true;
-            }
-        }
-        slashes = 0;
-    }
-    current.extend(std::iter::repeat_n('\\', slashes));
-    if started {
-        args.push(current);
-    }
-    (!quoted).then_some(args)
-}
 
 /// The field an extra argument belongs in; `Some(None)` for DogEar's own.
 fn conflict(argument: &str) -> Option<Option<Field>> {
@@ -349,6 +314,12 @@ fn settings_text(options: &ClaudeOptions) -> Option<&str> {
 
 /// Errors and warnings in what was written; see [`Problem::is_warning`].
 pub fn check(options: &ClaudeOptions) -> Vec<Problem> {
+    check_for(options, None)
+}
+
+/// [`check`], knowing which Claude Code is to be started: what is wrong only for a
+/// field it does not have is not named.
+pub fn check_for(options: &ClaudeOptions, capabilities: Option<&Capabilities>) -> Vec<Problem> {
     let mut found = Vec::new();
     let mut add = |field, kind| found.push(Problem::new(field, kind));
     if let Some(text) = settings_text(options) {
@@ -356,6 +327,11 @@ pub fn check(options: &ClaudeOptions) -> Vec<Problem> {
             Ok(Value::Object(settings)) => {
                 if settings.get("disableAllHooks") == Some(&Value::Bool(true)) {
                     add(Field::Settings, ProblemKind::DisableAllHooks);
+                }
+                let env = settings.get("env");
+                let shell = written_shell(options, capabilities);
+                if shell.is_some() && env.is_some_and(|env| !env.is_object()) {
+                    add(Field::Settings, ProblemKind::EnvNotObject);
                 }
             }
             _ => add(Field::Settings, ProblemKind::SettingsNotObject),
@@ -410,14 +386,61 @@ pub fn file_field(name: &str) -> Field {
     }
 }
 
-/// The files the options need, whether or not a command can be built.
-pub fn files(options: &ClaudeOptions) -> Vec<ProfileFile> {
+/// The settings file: the text as written, with the keys of "Shell for commands"
+/// in it when that is chosen. Text that cannot take them stays as it is, and
+/// [`check`] says why.
+fn settings_file(options: &ClaudeOptions, shell: Option<CommandShell>) -> Option<String> {
+    let text = settings_text(options);
+    let as_written = || text.map(String::from);
+    let Some(shell) = shell else {
+        return as_written();
+    };
+    let mut settings = match text.map(serde_json::from_str::<Value>) {
+        None => Map::new(),
+        Some(Ok(Value::Object(settings))) => settings,
+        Some(_) => return as_written(),
+    };
+    let name = match shell {
+        CommandShell::Bash => "bash",
+        CommandShell::Powershell => "powershell",
+    };
+    let env = settings.get("env");
+    if env.is_some_and(|env| !env.is_object()) {
+        return as_written();
+    }
+    settings.insert(DEFAULT_SHELL.into(), name.into());
+    if shell == CommandShell::Powershell {
+        let env = settings
+            .entry("env")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(env) = env {
+            // Windows compares variable names without case.
+            env.retain(|name, _| !name.eq_ignore_ascii_case(POWERSHELL_TOOL));
+            env.insert(POWERSHELL_TOOL.into(), "1".into());
+        }
+    }
+    serde_json::to_string_pretty(&settings).ok()
+}
+
+/// "Shell for commands", unless the Claude Code is known not to have it.
+fn written_shell(
+    options: &ClaudeOptions,
+    capabilities: Option<&Capabilities>,
+) -> Option<CommandShell> {
+    let there = capabilities.is_none_or(|known| known.has(DEFAULT_SHELL));
+    options.command_shell.filter(|_| there)
+}
+
+/// The files the options need, whether or not a command can be built. A Claude
+/// Code that is known not to have "Shell for commands" gets the settings without it.
+pub fn files(options: &ClaudeOptions, capabilities: Option<&Capabilities>) -> Vec<ProfileFile> {
+    let shell = written_shell(options, capabilities);
     let mut files = Vec::new();
     if let Some(prompt) = set(&options.append_system_prompt) {
         files.push(ProfileFile::new(0, prompt));
     }
-    if let Some(settings) = settings_text(options) {
-        files.push(ProfileFile::new(1, settings));
+    if let Some(settings) = settings_file(options, shell) {
+        files.push(ProfileFile::new(1, &settings));
     }
     if options
         .mcp
@@ -534,12 +557,13 @@ fn text_of(path: &Path, field: Field) -> Result<&str, Problem> {
 /// arguments come last, after everything DogEar adds.
 pub fn build(input: &BuildInput) -> Result<Built, Problem> {
     let options = input.options;
-    let (warnings, errors): (Vec<_>, Vec<_>) =
-        check(options).into_iter().partition(Problem::is_warning);
+    let (warnings, errors): (Vec<_>, Vec<_>) = check_for(options, input.capabilities)
+        .into_iter()
+        .partition(Problem::is_warning);
     if let Some(error) = errors.into_iter().next() {
         return Err(error);
     }
-    let files = files(options);
+    let files = files(options, input.capabilities);
     let mut args = Args {
         list: Vec::new(),
         capabilities: input.capabilities,

@@ -1,6 +1,7 @@
 //! Persisted data of the application: model, storage and registry. No UI dependency.
 
 mod atomic;
+mod grouped;
 mod history;
 mod json;
 pub mod jsonc;
@@ -14,6 +15,7 @@ mod paths;
 mod pe;
 mod registry;
 mod schemes;
+mod sections;
 mod settings;
 mod snapshot;
 mod store;

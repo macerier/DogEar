@@ -1,5 +1,6 @@
 import type { Profile, Project, Snapshot, Tab } from "../contract";
 import { nameOf, parentOf } from "../files/paths";
+import { sameSession } from "./markWords";
 
 /** Responses can arrive out of order; an older snapshot must not replace a newer one. */
 export function isNewer(shown: Pick<Snapshot, "revision"> | null, next: Pick<Snapshot, "revision">) {
@@ -38,7 +39,7 @@ export function sharedSessions(snapshot: Snapshot | null, profiles: Profile[]): 
 /** Says which tab has the session that another one holds too. */
 export function twinText(snapshot: Snapshot, profiles: Profile[], holder: string | undefined): string | null {
   const owner = snapshot.projects.find((p) => p.tabs.some((t) => t.id === holder));
-  return owner ? `Same Claude session as ${owner.name}, tab "${tabTitles(owner, profiles)[holder!]}"` : null;
+  return owner ? sameSession(`${owner.name}, tab "${tabTitles(owner, profiles)[holder!]}"`) : null;
 }
 
 /** The titles of tabs that may be of several projects; each project numbers its own. */

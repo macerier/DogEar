@@ -1,9 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { Profile } from "../lib/contract";
+  import type { FoundShell, Profile } from "../lib/contract";
   import type { AppController } from "../lib/state/controller";
   import { profileSummary, SHELL_ID } from "../lib/state/profileForm";
   import { NEW_PROFILE } from "../lib/state/settingsForms";
+  import FoundShells from "./FoundShells.svelte";
   import ProfileForm from "./ProfileForm.svelte";
   import { reorderable } from "./reorderable";
 
@@ -52,6 +53,27 @@
     await app.importProfiles();
     await tick();
     from.focus();
+  }
+
+  /** Null while the list of shells is closed. */
+  let shells = $state.raw<FoundShell[] | null>(null);
+  let searching = $state(false);
+  let findButton = $state<HTMLButtonElement>();
+
+  async function findShells() {
+    searching = true;
+    shells = await app.foundShells();
+    searching = false;
+  }
+
+  async function closeShells() {
+    shells = null;
+    await tick();
+    findButton?.focus();
+  }
+
+  async function addShells(added: Profile[]) {
+    if (await forms.add(added)) await closeShells();
   }
 
   async function save(id: string) {
@@ -136,10 +158,14 @@
     {#if loose === null}
       <button bind:this={addButton} onclick={() => forms.edit(NEW_PROFILE)}>+ Add profile</button>
     {/if}
+      <button bind:this={findButton} disabled={searching} aria-expanded={!!shells} onclick={() => void findShells()}>Find shells…</button>
       <button onclick={(e) => void importAndReturn(e)}>Import…</button>
       <button disabled={!exportable.length} onclick={(e) => void exportAndReturn(exportable, e)}>Export all…</button>
     {#if loose === null && unsaved(NEW_PROFILE)}<span class="warning">A new profile is not saved yet.</span>{/if}
   </div>
+  {#if shells}
+    <FoundShells found={shells} busy={$typed.busy} add={(added) => void addShells(added)} close={() => void closeShells()} />
+  {/if}
   <p class="dim">
     An export holds commands, templates, extra arguments and the added prompt as they are. Keep secrets out of them.
     Without variables, the file is written with no question first.

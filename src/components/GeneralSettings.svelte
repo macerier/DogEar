@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { AppController } from "../lib/state/controller";
+  import { SECTION_NAMES } from "../lib/state/sections";
   import { generalFrom, IDLE_MINUTES_MAX, SCROLLBACK_MAX, type GeneralDraft } from "../lib/state/profileForm";
 
   let { app }: { app: AppController } = $props();
@@ -77,8 +78,8 @@
       </label>
     {/if}
     <p class="dim hint">
-      Used by new terminals; open ones keep their shell. Automatic takes pwsh, powershell or cmd, in
-      that order.
+      Used by new terminals, except those of profiles that run as the tab's shell; open ones keep their
+      shell. Automatic takes pwsh, powershell or cmd, in that order.
     </p>
 
     <label class="field">
@@ -142,4 +143,37 @@
       </span>
     </div>
   </form>
+  <!-- Saved at once, unlike the form above. -->
+  <div class="rows">
+    <div class="field" role="group" aria-label="Sidebar sections">
+      <span>Sidebar sections</span>
+      {#each $ui.sections as section (section.id)}
+        <label class="tick">
+          <input
+            type="checkbox"
+            checked={!section.hidden}
+            disabled={section.id === "projects"}
+            onchange={(e) => app.setSectionHidden(section.id, !e.currentTarget.checked)}
+          />
+          {SECTION_NAMES[section.id]}
+        </label>
+      {/each}
+    </div>
+    <div class="actions">
+      <button type="button" onclick={() => app.restoreSectionOrder()}>Restore the default order</button>
+    </div>
+  </div>
 </section>
+
+<style>
+  .field {
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .tick {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 8px;
+  }
+</style>

@@ -36,7 +36,8 @@ describe("the rows", () => {
     revision: 1,
     version: 2,
     activeProjectId: "web",
-    panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220 },
+    panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220, sections: [] },
+    projectGroups: [],
     windows: [],
     projects: [
       makeProject("web", [claude("a", { title: "alpha", groupId: "g" }), makeTab("sh")], {
@@ -222,7 +223,8 @@ describe("the filter", () => {
     const tab = makeTab("a", { profileId: "claude" });
     const snapshot = {
       ...{ revision: 1, version: 2, activeProjectId: "web" },
-      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220 },
+      panels: { sidebarWidth: 240, bottomVisible: false, bottomHeight: 200, filesHeight: 220, sections: [] },
+      projectGroups: [],
       windows: [],
       projects: [makeProject("web", [tab])],
     };

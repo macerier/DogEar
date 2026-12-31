@@ -107,6 +107,7 @@ describe("what reads the lines of a tab", () => {
       ["tcsh -i", null, "tcsh"],
       ["fish -c make", "cmd", "cmd"],
       [String.raw`"C:\Program Files\Git\bin\bash.exe" -i`, null, "posix"],
+      [String.raw`& 'C:\Program Files\Git\bin\bash.exe' --login -i`, null, "posix"],
       ["wsl -d Ubuntu", "cmd", "posix"],
       ["cmd /k prompt", null, "cmd"],
       ["cmd /c build.bat", null, "powershell"],

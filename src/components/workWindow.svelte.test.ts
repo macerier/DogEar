@@ -126,6 +126,20 @@ describe("without a secondary window", () => {
 });
 
 describe("a secondary window", () => {
+  it("offers every project in its Ctrl+P box, that of the tab shown there too", async () => {
+    const { page, seen } = await setup([windowOf("w", "x")]);
+    seen("w");
+    const inWindow = frames.w.contentWindow as unknown as typeof globalThis;
+    on(page("w"), "[data-tab=x] textarea").dispatchEvent(
+      new inWindow.KeyboardEvent("keydown", { key: "p", code: "KeyP", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    await flush();
+    const input = on(page("w"), "[role=combobox]") as HTMLInputElement;
+    input.value = "q";
+    input.dispatchEvent(new inWindow.Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(texts(page("w"), "[role=option]").some((t) => t.startsWith("q"))).toBe(true));
+  });
+
   it("comes back at the start, after the main one, without taking the keyboard", async () => {
     const { backend, page, of } = await setup([windowOf("w", "x", "b")]);
     const names = backend.calls.map(([n]) => n);
@@ -250,7 +264,7 @@ describe("a secondary window", () => {
     const { page } = await setup([windowOf("w", "x")]);
     const press = (on: Element) =>
       on.dispatchEvent(new KeyboardEvent("keydown", { key: "P", code: "KeyP", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
-    const boxes = () => [document, page("w")].map((d) => d.querySelectorAll("[aria-label='Open a file']").length);
+    const boxes = () => [document, page("w")].map((d) => d.querySelectorAll("[role=dialog][aria-label^='Go to']").length);
     press(made.elements.x.querySelector("textarea")!);
     await flush();
     expect(boxes()).toEqual([0, 1]);

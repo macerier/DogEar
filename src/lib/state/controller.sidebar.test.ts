@@ -4,6 +4,7 @@ import { FakeBackend, makeFileTab, makeProject, makeTab } from "../testing/fakeB
 import { FakeFiles } from "../testing/fakeFiles";
 import { FakeView } from "../testing/fakeView";
 import { AppController, type Environment } from "./controller";
+import { sectionOf, sectionOpen } from "./sections";
 
 const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
@@ -83,6 +84,16 @@ describe("quick open", () => {
     app.openQuickOpen();
     expect(state().quickOpen!.recent).toEqual([one]);
   });
+  it("opens without files for a project whose folder is gone, when there is somewhere to go", async () => {
+    const gone = { ...makeProject("p1", [makeTab("t")]), missing: true };
+    for (const [projects, opens] of [[[gone], false], [[gone, makeProject("p2", [makeTab("u")])], true]] as const) {
+      const app = new AppController(new FakeBackend([...projects]), (_id, events, size) => new FakeView(events, size), new FakeFiles({}));
+      await app.boot();
+      await settle();
+      expect(app.openQuickOpen()).toBe(opens);
+      if (opens) expect(get(app.state).quickOpen).toMatchObject({ root: null, projectId: "p1" });
+    }
+  });
 });
 
 describe("paths in a terminal", () => {
@@ -97,16 +108,17 @@ describe("paths in a terminal", () => {
     expect(open).toHaveBeenCalledWith(two, { line: 3, column: undefined }, undefined, app.main);
     await settle();
     expect(called("tabActivate").at(-1)).toEqual(["tabActivate", B]);
-    expect(state().filesOpen).toBe(true);
+    expect(sectionOpen(state().sections, "files")).toBe(true);
   });
 
   it("reveals a folder in the tree, opening the section, or in Explorer when outside", async () => {
     const { app, files, environments, state } = await setup();
-    app.toggleFiles();
-    expect(state().filesOpen).toBe(false);
+    app.toggleSection("files");
+    app.setSectionHidden("files", true);
+    expect(sectionOpen(state().sections, "files")).toBe(false);
     environments.get("t")!.openPath({ path: `${root}\\src`, kind: "dir", line: null, column: null });
     await settle();
-    expect(state().filesOpen).toBe(true);
+    expect(sectionOpen(state().sections, "files")).toBe(true);
     expect(get(app.tree).selected).toBe(`${root}\\src`);
     environments.get("t")!.openPath({ path: outside, kind: "dir", line: null, column: null });
     await settle();
@@ -139,9 +151,9 @@ describe("the file tree", () => {
     const booted = app.boot();
     await vi.advanceTimersByTimeAsync(10);
     await booted;
-    expect(get(app.state).filesHeight).toBe(220);
-    app.resizeFiles(5);
-    app.resizeFiles(333);
+    expect(sectionOf(get(app.state).sections, "files").height).toBe(220);
+    app.resizeSection("files", 5);
+    app.resizeSection("files", 333);
     app.resizeSidebar(300);
     await vi.advanceTimersByTimeAsync(1000);
     const sent = backend.calls.filter((c) => c[0] === "panelsSet");

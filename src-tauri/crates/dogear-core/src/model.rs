@@ -10,7 +10,10 @@ use uuid::Uuid;
 
 use crate::panes::{panes_or_none, PaneNode};
 use crate::schemes::DEFAULT_SCHEME;
+use crate::sections::{default_sections, readable_sections, repair_sections};
 use crate::windows::{readable_windows, WorkWindow};
+
+pub use crate::sections::{SectionId, SidebarSection};
 
 pub const STATE_VERSION: u32 = 3;
 pub const SETTINGS_VERSION: u32 = 3;
@@ -30,7 +33,11 @@ pub const OLD_DEFAULT_RESUME_TEMPLATE: &str = "{command} --resume {session_id}";
 pub struct State {
     pub version: u32,
     pub active_project_id: Option<Uuid>,
+    /// The projects of a group are always next to each other.
     pub projects: Vec<Project>,
+    /// An empty one stays until deleted.
+    #[serde(deserialize_with = "readable_groups")]
+    pub project_groups: Vec<Group>,
     pub window: Option<WindowState>,
     pub panels: Panels,
     /// The secondary windows.
@@ -44,6 +51,7 @@ impl Default for State {
             version: STATE_VERSION,
             active_project_id: None,
             projects: Vec::new(),
+            project_groups: Vec::new(),
             window: None,
             panels: Panels::default(),
             windows: Vec::new(),
@@ -61,6 +69,9 @@ pub struct Project {
     /// The tabs of a group are always next to each other.
     pub tabs: Vec<Tab>,
     pub groups: Vec<Group>,
+    /// The group of projects that it is in. One that cannot be read counts as not there.
+    #[serde(deserialize_with = "id_or_none")]
+    pub project_group_id: Option<Uuid>,
     /// Preselected when an old session of this project is opened.
     pub last_claude_profile_id: Option<String>,
     /// Of the tabs that are in no window.
@@ -77,10 +88,27 @@ impl Default for Project {
             active_tab_id: None,
             tabs: Vec::new(),
             groups: Vec::new(),
+            project_group_id: None,
             last_claude_profile_id: None,
             panes: None,
         }
     }
+}
+
+/// An entry that cannot be read, or a whole list that cannot, counts as not there.
+fn readable_groups<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Vec<Group>, D::Error> {
+    let serde_json::Value::Array(items) = serde_json::Value::deserialize(value)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
+}
+
+fn id_or_none<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Uuid>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,8 +239,26 @@ pub struct Panels {
     pub sidebar_width: i64,
     pub bottom_visible: bool,
     pub bottom_height: i64,
-    /// Of the file tree in the sidebar.
+    /// Of the file tree in the sidebar. Kept equal to the height of its section, for the
+    /// versions that have no sections.
     pub files_height: i64,
+    #[serde(default, deserialize_with = "readable_sections")]
+    pub sections: Vec<SidebarSection>,
+}
+
+impl Panels {
+    /// A section of files that was there says its height; one that was missing takes it
+    /// from `files_height`.
+    pub(crate) fn repair_sections(&mut self) {
+        let files = |s: &SidebarSection| s.id == SectionId::Files;
+        let given = self.sections.iter().any(files);
+        repair_sections(&mut self.sections, self.files_height);
+        if given {
+            if let Some(section) = self.sections.iter().find(|s| files(s)) {
+                self.files_height = section.height;
+            }
+        }
+    }
 }
 
 impl Default for Panels {
@@ -222,6 +268,7 @@ impl Default for Panels {
             bottom_visible: false,
             bottom_height: 200,
             files_height: 220,
+            sections: default_sections(220),
         }
     }
 }
@@ -417,6 +464,18 @@ pub struct Profile {
     /// Left out when there is none, so that other files stay as they were.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_options: Option<ClaudeOptions>,
+    /// Profiles with a command of their own that are not Claude's: the program
+    /// is the tab's shell, not a command inside the default one. Left out when off.
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "readable_flag"
+    )]
+    pub own_shell: bool,
+}
+
+/// A value that is no boolean counts as off.
+fn readable_flag<'de, D: serde::Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(from)?.as_bool() == Some(true))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -437,6 +496,22 @@ pub struct ClaudeOptions {
     /// Given as a variable of the tab, not as an argument. Left out when not chosen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interface: Option<Interface>,
+    /// The shell of `!`, written into the settings file of the profile. Left out when not chosen.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "readable")]
+    pub command_shell: Option<CommandShell>,
+}
+
+/// A value a later version wrote counts as not chosen.
+fn readable<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<CommandShell>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(CommandShell::deserialize(value).ok())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandShell {
+    Bash,
+    Powershell,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,7 +541,9 @@ pub fn unknown_option_keys(options: &serde_json::Value) -> Vec<String> {
             .into_iter()
             .flat_map(|object| object.keys())
             // Left out of the default when not chosen.
-            .filter(|key| !(prefix.is_empty() && *key == "interface"))
+            .filter(|key| {
+                !(prefix.is_empty() && ["interface", "commandShell"].contains(&key.as_str()))
+            })
             .filter(|key| known.get(key.as_str()).is_none())
             .map(|key| format!("{prefix}{key}"))
             .collect()
@@ -486,6 +563,12 @@ pub enum McpMode {
 }
 
 impl Profile {
+    /// The command whose program is the tab's own shell, when that is so.
+    pub fn own_shell_command(&self) -> Option<&str> {
+        let command = self.command.as_deref().filter(|c| !c.trim().is_empty());
+        command.filter(|_| self.own_shell && self.kind == ProfileKind::Command)
+    }
+
     /// The built-in profile: the configured shell with no command.
     pub fn shell() -> Self {
         Self {

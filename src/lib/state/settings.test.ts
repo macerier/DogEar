@@ -181,7 +181,7 @@ describe("opening a past session", () => {
   it("follows the active project", async () => {
     const backend = new FakeBackend([makeProject("p1"), makeProject("p2")]);
     const { app } = await setup(backend);
-    app.past.toggle();
+    app.toggleSection("past");
     await app.activateProject("p2");
     await flush();
     expect(backend.calls.filter((c) => c[0] === "sessionsList").map((c) => c[1])).toEqual(["p1", "p2"]);

@@ -5,7 +5,7 @@ import { nameOf, parentOf, pathKey, relativeTo } from "../files/paths";
 import type { TreeRow } from "../files/tree";
 import { quotePath, type Claude, type Shell } from "./pathQuote";
 
-export { claudeIn, shellOf } from "./pathQuote";
+export { claudeIn, ownShellOf, shellOf } from "./pathQuote";
 
 /** The parts of the window that say something about a drop; `data-drop-zone` in the markup. */
 export type ZoneKind = "content" | "tabs" | "projects" | "tree";
@@ -43,12 +43,14 @@ export interface DropContext {
   /** The folder of the tree under the pointer, for a drop on the tree. */
   folder: string | null;
   copying: boolean;
+  /** The project group under the pointer, on the list of projects. */
+  projectGroup?: { id: string; name: string } | null;
 }
 
 export type DropOffer = { zone: ZoneKind; label: string } & (
   | { action: "insert"; tabId: string }
   | { action: "open"; pane?: string }
-  | { action: "addProject" }
+  | { action: "addProject"; groupId?: string }
   | { action: "copy"; dir: string }
   | { action: null }
 );
@@ -79,10 +81,13 @@ export function offerFor(zone: ZoneKind, context: DropContext, count: number): D
     case "tabs":
       // A tab back on the bar it came from stays where it was.
       return context.hasProject && own !== "tab" ? open() : null;
-    case "projects":
-      return may("dir")
-        ? { zone, action: "addProject", label: "Add project" }
-        : { zone, action: null, label: "Only folders can be added" };
+    case "projects": {
+      if (!may("dir")) return { zone, action: null, label: "Only folders can be added" };
+      const group = context.projectGroup;
+      return group
+        ? { zone, action: "addProject", groupId: group.id, label: `Add project to ${group.name}` }
+        : { zone, action: "addProject", label: "Add project" };
+    }
     case "tree":
       // Moving inside the tree is not done by dragging.
       if (own || !folder) return null;
@@ -160,8 +165,9 @@ export function terminalPaths(paths: string[], style: PathStyle): string {
 
 /** Whether a command line, or the setting of the shell, starts `wsl.exe`. */
 export function startsWsl(command: string | null | undefined): boolean {
-  const line = command?.trim() ?? "";
-  const program = line.startsWith('"') ? line.slice(1, line.indexOf('"', 1)) : line.split(/\s/)[0];
+  const line = command?.trim().replace(/^&\s*/, "") ?? "";
+  const quote = line[0] === '"' || line[0] === "'" ? line[0] : "";
+  const program = quote ? line.slice(1, line.indexOf(quote, 1)) : line.split(/\s/)[0];
   // An unquoted path with spaces, as the shell setting allows.
   return [program, line].some((text) => /(^|[\\/])wsl(\.exe)?$/i.test(text));
 }

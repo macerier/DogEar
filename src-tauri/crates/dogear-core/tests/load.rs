@@ -164,6 +164,13 @@ fn out_of_range_numbers_are_normalised() {
     assert_eq!(loaded.state.window, None);
 }
 
+#[test]
+fn a_fractional_height_of_the_files_is_rounded() {
+    let (_dir, loaded) = load(br#"{"projects":[],"panels":{"filesHeight":300.6}}"#);
+    assert_eq!(loaded.outcome, LoadOutcome::Ok);
+    assert_eq!(loaded.state.panels.files_height, 301);
+}
+
 #[cfg(windows)]
 #[test]
 fn unreadable_file_disables_saving_and_is_left_alone() {

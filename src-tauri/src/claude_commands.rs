@@ -6,7 +6,7 @@ use dogear_claude::background;
 use dogear_claude::hook_config::{self, HookAction, HookApplied, HookPreview, HookStatus};
 use dogear_claude::launch::is_uuid;
 use dogear_claude::transcripts::{list_sessions, SessionSummary};
-use dogear_core::model::Settings;
+use dogear_core::model::{Profile, Settings};
 use dogear_core::Snapshot;
 use dogear_pty::env::{self, Sources, TabEnv};
 use dogear_pty::shell;
@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::background_tabs;
 use crate::claude::TabNotice;
 use crate::commands::{blocking, refresh_active, Answer, Store};
-use crate::profiles::refused_fields;
+use crate::profiles::{capabilities_of, refused_fields};
 use crate::sessions;
 use crate::state::{lock, SaveFailure, Shared, INVALID_KEPT};
 
@@ -82,28 +82,31 @@ pub async fn settings_save(
     settings: Settings,
 ) -> Answer<Settings> {
     let app = app.inner().clone();
-    if let Some(why) = refused_fields(&settings, &app.settings()) {
-        return Err(why);
-    }
-    blocking(move || match app.save_settings(&settings) {
-        Ok(saved) => Ok(saved),
-        Err(SaveFailure::Reloaded(loaded)) => {
-            // The page first drops what was said about the old file.
-            let broken = loaded.notices.iter().any(|n| n.code == INVALID_KEPT);
-            let _ = handle.emit("settings", loaded.settings);
-            for notice in loaded.notices {
-                let _ = handle.emit("notice", notice);
-            }
-            Err(if broken {
-                "settings.json was changed outside DogEar and contains an error. Correct \
-                 the file, or repeat the change to replace it; a copy is kept."
-            } else {
-                "settings.json was changed outside DogEar. It has been loaded again; \
-                 repeat the change."
-            }
-            .to_string())
+    blocking(move || {
+        let known = |profile: &Profile| capabilities_of(&app, profile);
+        if let Some(why) = refused_fields(&settings, &app.settings(), known) {
+            return Err(why);
         }
-        Err(SaveFailure::Failed(error)) => Err(error.to_string()),
+        match app.save_settings(&settings) {
+            Ok(saved) => Ok(saved),
+            Err(SaveFailure::Reloaded(loaded)) => {
+                // The page first drops what was said about the old file.
+                let broken = loaded.notices.iter().any(|n| n.code == INVALID_KEPT);
+                let _ = handle.emit("settings", loaded.settings);
+                for notice in loaded.notices {
+                    let _ = handle.emit("notice", notice);
+                }
+                Err(if broken {
+                    "settings.json was changed outside DogEar and contains an error. Correct \
+                 the file, or repeat the change to replace it; a copy is kept."
+                } else {
+                    "settings.json was changed outside DogEar. It has been loaded again; \
+                 repeat the change."
+                }
+                .to_string())
+            }
+            Err(SaveFailure::Failed(error)) => Err(error.to_string()),
+        }
     })
     .await?
 }

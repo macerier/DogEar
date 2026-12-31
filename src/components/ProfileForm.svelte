@@ -204,6 +204,17 @@
         <span>Command</span>
         <input value={values.command} oninput={(e) => set({ command: e.currentTarget.value })} spellcheck="false" autocomplete="off" />
       </label>
+      {#if !values.claude}
+        <label class="check indent">
+          <input type="checkbox" checked={values.ownShell} onchange={(e) => set({ ownShell: e.currentTarget.checked })} aria-describedby="profile-ownShell-hint" />
+          Run as the tab's shell
+        </label>
+        <p class="dim indent note" id="profile-ownShell-hint">
+          The tab runs the command's program directly, not inside the default shell, and exit closes the tab. When the
+          program is PowerShell, cmd or Git Bash waiting for commands, closing the tab asks only while something runs in
+          it. With anything else, WSL included, it always asks.
+        </p>
+      {/if}
     {/if}
     {#if values.claude && !fields}
       <details open={advanced}>

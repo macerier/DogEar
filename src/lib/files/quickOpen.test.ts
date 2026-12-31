@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { FakeFiles } from "../testing/fakeFiles";
+import type { Place } from "../state/quickPlaces";
 import { createQuickOpen, parseQuery } from "./quickOpen";
 
 const ROOT = "C:\\work\\app";
@@ -146,5 +147,90 @@ describe("closing while the list is made", () => {
     const next = createQuickOpen(files, ROOT, []);
     await next.ready;
     expect(get(next).items).toHaveLength(4);
+  });
+});
+
+describe("quick open with projects and tabs", () => {
+  const place = (kind: Place["kind"], name: string, ...details: string[]): Place => ({
+    kind,
+    key: `${kind}:${name}`,
+    name,
+    details,
+    projectId: name,
+  });
+  const places = [
+    ...["view shop", "blog", "docs", "notes"].map((name) => place("project", name, `C:\\work\\${name}`)),
+    place("tab", "view server", "view shop"),
+    place("tab", "build", "view shop"),
+  ];
+  const keys = (quick: { places: Place[] }) => quick.places.map((p) => p.key);
+
+  it("shows only the files with nothing typed", async () => {
+    const quick = createQuickOpen(fake(), ROOT, [], places);
+    await quick.ready;
+    expect(get(quick).places).toEqual([]);
+    expect(get(quick).items.length).toBe(4);
+  });
+
+  it("adds a short list under the files, and keeps the best file chosen", async () => {
+    const quick = createQuickOpen(fake(), ROOT, [], places);
+    await quick.setQuery("view");
+    // "build" is of the project that matches, but not by its own name.
+    expect(keys(get(quick))).toEqual(["project:view shop", "tab:view server"]);
+    expect(get(quick).items[0].name).toBe("view.ts");
+    expect(get(quick).active).toBe(0);
+    expect(await quick.accept()).toEqual({ path: at("src/lib/view.ts"), line: null, column: null });
+  });
+
+  it("leaves out projects and tabs when a line is asked for", async () => {
+    const quick = createQuickOpen(fake(), ROOT, [], places);
+    await quick.setQuery("view:4");
+    expect(get(quick).places).toEqual([]);
+    await quick.setQuery("view");
+    expect(get(quick).places.length).toBe(2);
+  });
+
+  it("reaches them by jumping or going round, and takes three of each", async () => {
+    const many = Array.from({ length: 6 }, (_, i) => place("project", `view ${i}`));
+    const quick = createQuickOpen(fake(), ROOT, [], [...many, ...places]);
+    await quick.setQuery("view");
+    const { items, places: found } = get(quick);
+    expect(found.map((p) => p.kind)).toEqual(["project", "project", "project", "tab"]);
+    quick.jump();
+    expect(get(quick).active).toBe(items.length);
+    expect(await quick.accept()).toMatchObject({ key: "project:view 0" });
+    quick.jump();
+    expect(get(quick).active).toBe(0);
+    quick.move(-1);
+    expect(get(quick).active).toBe(items.length + found.length - 1);
+  });
+
+  it("chooses a project when no file matches, and keeps what the user went to when the files arrive", async () => {
+    const quick = createQuickOpen(fake(), ROOT, [], places);
+    await quick.setQuery("blog");
+    expect(await quick.accept()).toMatchObject({ key: "project:blog" });
+    const typing = quick.setQuery("view");
+    quick.setActive(get(quick).items.length + 1);
+    await typing;
+    expect(await quick.accept()).toMatchObject({ key: "tab:view server" });
+  });
+
+  it("follows the places as they change", async () => {
+    const quick = createQuickOpen(fake(), ROOT, [], places);
+    await quick.setQuery("blog");
+    quick.setPlaces(places.filter((p) => p.name !== "blog"));
+    expect(get(quick).places).toEqual([]);
+    expect(await quick.accept()).toBeNull();
+  });
+
+  it("has only places without a folder, all of them at once", async () => {
+    const files = fake();
+    const quick = createQuickOpen(files, null, [], places);
+    expect(get(quick).places.length).toBe(6);
+    expect(get(quick).loading).toBe(false);
+    await quick.setQuery("docs:3");
+    expect(await quick.accept()).toMatchObject({ key: "project:docs" });
+    await quick.close();
+    expect(files.calls).toEqual([]);
   });
 });

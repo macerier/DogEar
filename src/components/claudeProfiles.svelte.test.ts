@@ -108,7 +108,7 @@ describe("how a Claude profile is set up", () => {
 
   it("disables what the installed Claude Code lacks, and keeps the value", async () => {
     await screen((backend) => {
-      backend.capabilities = { version: "2.0.0", options: ["--model", "--permission-mode"], permissionModes: ["plan"], noFlickerSince: "2.1.358" };
+      backend.capabilities = { version: "2.0.0", options: ["--model", "--permission-mode"], permissionModes: ["plan"], noFlickerSince: "2.1.358", defaultShellSince: "2.1.358" };
       backend.settings.profiles[1].claudeOptions = {
         model: null, permissionMode: null, appendSystemPrompt: "Be brief", settings: null, mcp: null, chrome: null,
         allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
@@ -150,7 +150,7 @@ describe("how a Claude profile is set up", () => {
 
   it("disables the interface for an older Claude Code and clears it", async () => {
     await screen((backend) => {
-      backend.capabilities = { version: "2.1.200", options: ["--model"], permissionModes: [], noFlickerSince: "2.1.300" };
+      backend.capabilities = { version: "2.1.200", options: ["--model"], permissionModes: [], noFlickerSince: "2.1.300", defaultShellSince: "2.1.358" };
       backend.settings.profiles[1].claudeOptions = {
         interface: "fullscreen", model: null, permissionMode: null, appendSystemPrompt: null, settings: null, mcp: null,
         chrome: null, allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
@@ -162,6 +162,48 @@ describe("how a Claude profile is set up", () => {
     expect(select.disabled).toBe(true);
     const why = document.getElementById(select.getAttribute("aria-describedby")!.split(" ")[0])!;
     expect(why.textContent).toContain("Claude Code 2.1.200 starts without it; DogEar sets it from 2.1.300 on.");
+    why.querySelector("button")!.click();
+    await flush();
+    expect(select.value).toBe("");
+  });
+
+  it("saves the shell for commands and says what it wins over", async () => {
+    const { saved } = await screen();
+    await newClaude();
+    const select = field<HTMLSelectElement>("Shell for commands");
+    const hint = () => document.getElementById(select.getAttribute("aria-describedby")!.split(" ").at(-1)!)!.textContent!;
+    const choose = async (value: string) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await flush(400);
+    };
+    expect([...select.options].map((o) => o.text)).toEqual(["Claude's default", "Bash", "PowerShell"]);
+    expect(hint()).toContain("Claude also gets the PowerShell tool");
+    await press("+ Add variable");
+    await write(document.querySelector<HTMLInputElement>('form input[aria-label="Name of variable 1"]')!, "claude_code_use_powershell_tool");
+    await write(document.querySelector<HTMLInputElement>('form input[aria-label="Value of variable 1"]')!, "0");
+    await choose("bash");
+    expect(hint()).not.toContain("wins over");
+    await choose("powershell");
+    expect(hint()).toContain("This choice wins over CLAUDE_CODE_USE_POWERSHELL_TOOL in the variables.");
+    await press("Save profile");
+    expect(saved().at(-1)!.claudeOptions!.commandShell).toBe("powershell");
+  });
+
+  it("disables the shell for commands for an older Claude Code", async () => {
+    await screen((backend) => {
+      backend.capabilities = { version: "2.1.200", options: ["--model"], permissionModes: [], noFlickerSince: "2.1.358", defaultShellSince: "2.1.358" };
+      backend.settings.profiles[1].claudeOptions = {
+        commandShell: "powershell", model: null, permissionMode: null, appendSystemPrompt: null, settings: null, mcp: null,
+        chrome: null, allowedTools: [], disallowedTools: [], addDirs: [], extraArgs: null,
+      };
+    });
+    await press("Edit Claude");
+    await flush(400);
+    const select = field<HTMLSelectElement>("Shell for commands");
+    expect(select.disabled).toBe(true);
+    const why = document.getElementById(select.getAttribute("aria-describedby")!.split(" ")[0])!;
+    expect(why.textContent).toContain("Claude Code 2.1.200 starts without it; DogEar sets it from 2.1.358 on.");
     why.querySelector("button")!.click();
     await flush();
     expect(select.value).toBe("");
@@ -227,6 +269,47 @@ describe("the preview", () => {
     answers[0]("old line");
     await flush();
     expect(document.querySelector('[aria-label="Start command"]')!.textContent).toBe("new line");
+  });
+});
+
+describe("the shell of a tab", () => {
+  it("can be the command of any profile but a Claude one, and is off until ticked", async () => {
+    const { saved } = await screen();
+    const box = () =>
+      [...document.querySelectorAll("form label")]
+        .find((l) => l.textContent!.trim() === "Run as the tab's shell")
+        ?.querySelector("input");
+    await press("+ Add profile");
+    await write(field("Name"), "Bash");
+    await write(field("Command"), "bash --login");
+    expect(box()!.checked).toBe(false);
+    box()!.click();
+    await flush();
+    await press("Save profile");
+    expect(saved().at(-1)).toMatchObject({ name: "Bash", ownShell: true });
+    await press("Edit Claude");
+    expect(box()).toBeUndefined();
+  });
+});
+
+describe("the shells of the machine", () => {
+  it("are shown when asked for, and only the ticked ones are added", async () => {
+    const { saved, calls } = await screen((backend) => {
+      backend.settings.profiles.push({ ...backend.found[0], id: "own", name: "Mine" });
+    });
+    const before = structuredClone(saved());
+    expect(calls("shellsFound")).toHaveLength(0);
+    await press("Find shells…");
+    const boxes = () => [...document.querySelectorAll<HTMLInputElement>('[aria-label="Shells on this machine"] input')];
+    expect(boxes().map((b) => [b.disabled, b.checked])).toEqual([[true, false], [false, false]]);
+    expect(document.body.textContent).toContain("Already a profile");
+    expect(button("Add profiles").disabled).toBe(true);
+    boxes()[1].click();
+    await flush();
+    await press("Add profiles");
+    expect(saved().slice(0, -1)).toStrictEqual(before);
+    expect(saved().at(-1)).toMatchObject({ name: "Git Bash", kind: "command" });
+    expect(boxes()).toHaveLength(0);
   });
 });
 

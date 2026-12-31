@@ -22,7 +22,9 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 
 use crate::env::{self, Sources, TabEnv};
 use crate::flow::Flow;
+use crate::installed;
 use crate::job::{Job, Part, ProcessInfo};
+use crate::own_shell::{self, Processes};
 use crate::shell;
 
 const BATCH_MAX: usize = 64 * 1024;
@@ -48,6 +50,9 @@ pub struct StartRequest {
     pub shell: Option<String>,
     /// Command of the profile, run at startup.
     pub command: Option<String>,
+    /// Command of a profile whose program is the tab's own shell: `shell` and
+    /// `command` are then not used.
+    pub own_shell: Option<String>,
     /// Variables of the profile.
     pub env: Vec<(String, String)>,
     pub state_dir: PathBuf,
@@ -61,6 +66,8 @@ pub enum PtyError {
     MissingCwd(PathBuf),
     #[error("shell not found: {0}")]
     ShellNotFound(String),
+    #[error("the shell of this profile does not start: {0}")]
+    OwnShell(String),
     #[error("cannot start the terminal: {0}")]
     Spawn(String),
     #[error("cannot set up the process job: {0}")]
@@ -117,6 +124,7 @@ struct Polled {
 struct Session {
     job: Job,
     root_pid: u32,
+    processes: Processes,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     input: Mutex<Option<Sender<Vec<u8>>>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -163,8 +171,19 @@ impl Session {
     }
 
     fn busy(&self) -> Vec<String> {
-        let found = self.job.busy(self.root_pid);
-        found.into_iter().map(|p| p.name).collect()
+        let shell = match &self.processes {
+            Processes::Behind(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let found = self.job.busy_behind(self.root_pid, shell);
+        let mut names: Vec<String> = found.into_iter().map(|p| p.name).collect();
+        // A program that has ended runs nothing.
+        if let Processes::Itself(name) = &self.processes {
+            if !self.exited.get() {
+                names.insert(0, name.clone());
+            }
+        }
+        names
     }
 
     fn pids(&self) -> Vec<u32> {
@@ -611,12 +630,27 @@ fn spawn(
         .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
         .map(|(_, value)| value.as_os_str())
         .unwrap_or(OsStr::new(""));
-    let shell = shell::resolve(request.shell.as_deref(), path).ok_or_else(|| {
-        PtyError::ShellNotFound(request.shell.clone().unwrap_or_else(|| "pwsh".into()))
-    })?;
-    let launch = shell::launch(shell.kind, request.command.as_deref());
+    let (program, launch, processes) = match &request.own_shell {
+        Some(line) => {
+            let distributions = installed::distributions();
+            let own = own_shell::resolve(line, path, distributions.as_deref())
+                .map_err(PtyError::OwnShell)?;
+            let launch = shell::Launch {
+                args: own.args,
+                input: None,
+            };
+            (own.program, launch, own.processes)
+        }
+        None => {
+            let shell = shell::resolve(request.shell.as_deref(), path).ok_or_else(|| {
+                PtyError::ShellNotFound(request.shell.clone().unwrap_or_else(|| "pwsh".into()))
+            })?;
+            let launch = shell::launch(shell.kind, request.command.as_deref());
+            (shell.path, launch, Processes::Seen)
+        }
+    };
 
-    let mut command = CommandBuilder::new(&shell.path);
+    let mut command = CommandBuilder::new(&program);
     command.args(&launch.args);
     command.cwd(&request.cwd);
     // The builder pre-fills its own merge of the process and registry environment.
@@ -664,6 +698,7 @@ fn spawn(
     let session = Arc::new(Session {
         job,
         root_pid,
+        processes,
         killer: Mutex::new(child.clone_killer()),
         input: Mutex::new(Some(send_input)),
         master: Mutex::new(Some(pair.master)),

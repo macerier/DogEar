@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.1 (2026-12-31)
+
+- The sidebar has three [sections](GUIDE.md#the-sidebar), "Projects", "Past sessions" and "Files", which you can move, collapse, hide and resize, and DogEar remembers how you left them. "Past sessions" now sits between the projects and the files, and the gear has moved next to the Sessions button.
+- Projects can be put in [project groups](GUIDE.md#project-groups) with a name and a colour. A group can be collapsed and counts the sessions inside it, and the Sessions view can filter and group by project group. Ctrl+1 to Ctrl+9 skip the projects hidden in a collapsed group.
+- A [filter](GUIDE.md#finding-a-project) narrows the list of projects by name, path or project group. Ctrl+Shift+F takes you to it.
+- You can [search past sessions](GUIDE.md#searching-past-sessions) for what was said in them, in one project, in a project group or in all projects. DogEar reads the transcripts when you search and builds no index.
+- Ctrl+P also goes to projects, tabs and tab groups.
+- DogEar makes a [profile for each shell on the computer](GUIDE.md#profiles-for-the-shells-on-this-computer), such as Git Bash or a WSL distribution: a new installation at its first start, and after an update through "Find shells…" in Settings. Such a profile [runs as the tab's shell](GUIDE.md#run-as-the-tabs-shell), which you can also choose for your own.
+- A folder dropped from Explorer on a project group, or on a project in it, joins that group.
+- "What the marks mean", in the menu of the sidebar and behind the "?" button of the Sessions view, explains the marks and numbers.
+- A Claude profile set up in the form has a "Shell for commands" field: Claude's default, Bash or PowerShell. With PowerShell, Claude also gets its PowerShell tool. It needs Claude Code 2.1.358 or newer.
+- 0.3.0 and 0.2.x read the list of projects saved by 0.3.1; the project groups and the arrangement of the sidebar are lost. See [Going back from 0.3.1](GUIDE.md#going-back-from-031).
+- Fixed: in the Sessions view, a tab group without a colour had a large empty box in place of its small square.
+- Fixed: a path dropped on a tab whose command starts a shell as `& '...'` was quoted for the default shell.
+
 ## 0.3.0
 
 - The area under the tab bar can be split into panes. Drag a tab onto a pane, use "Split right" or "Split down" in its menu, or press Ctrl+Shift+E or Ctrl+Shift+O. Each project keeps its own split over a restart. [The guide](GUIDE.md#split-panes) has the other keys.

@@ -185,6 +185,152 @@ pub fn msys_keeps(arg: &str) -> bool {
                 || ["~/", "*/", "**/"].iter().any(|s| value.starts_with(s))))
 }
 
+/// Splits at white space. Double quotes group, `\"` is a quote, and two
+/// backslashes before a quote are one, as Windows programs read them; other
+/// backslashes stay. `None` when a quote is not closed.
+pub fn split_args(text: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let (mut started, mut quoted, mut slashes) = (false, false, 0);
+    for c in text.chars() {
+        if c == '\\' {
+            slashes += 1;
+            started = true;
+            continue;
+        }
+        if c == '"' {
+            current.extend(std::iter::repeat_n('\\', slashes / 2));
+            if slashes % 2 == 1 {
+                current.push('"');
+            } else {
+                quoted = !quoted;
+            }
+            started = true;
+        } else {
+            current.extend(std::iter::repeat_n('\\', slashes));
+            if c.is_whitespace() && !quoted {
+                if started {
+                    args.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            } else {
+                current.push(c);
+                started = true;
+            }
+        }
+        slashes = 0;
+    }
+    current.extend(std::iter::repeat_n('\\', slashes));
+    if started {
+        args.push(current);
+    }
+    (!quoted).then_some(args)
+}
+
+/// What a program that reads its command line by rules of its own makes of the
+/// quotes in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineReader {
+    /// `cmd` and `wsl`: every quote means something.
+    Raw,
+    /// The programs of Git, which also take `'` for a quote and expand what no
+    /// quote holds.
+    Msys,
+}
+
+/// Whether the arguments of `rest`, split as [`split_args`] does and quoted
+/// again as a terminal quotes them when it starts a program, still say what is
+/// written. Runs of spaces and tabs between arguments become one space.
+pub fn arrives_as_written(rest: &str, reader: LineReader) -> bool {
+    let Some(args) = split_args(rest) else {
+        return false;
+    };
+    let written = written_args(rest);
+    if reader == LineReader::Msys {
+        let spaced = rest.contains("  ") && rest.contains('\'');
+        return !spaced
+            && written.iter().zip(&args).all(|(written, arg)| {
+                *written == quoted_to_start(arg)
+                    || !arg.contains(['*', '?', '[', ']', '{', '}', '~', '\'', '@'])
+            });
+    }
+    // A line break or an odd kind of space would turn into a plain one.
+    let mut quoted = false;
+    let mut slashes = 0;
+    for c in rest.chars() {
+        if c == '"' && slashes % 2 == 0 {
+            quoted = !quoted;
+        }
+        if !quoted && c.is_whitespace() && !matches!(c, ' ' | '\t') {
+            return false;
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+    }
+    written.len() == args.len()
+        && written
+            .iter()
+            .zip(&args)
+            .all(|(written, arg)| *written == quoted_to_start(arg))
+}
+
+/// The parts of `text` that [`split_args`] makes its arguments of, as written.
+fn written_args(text: &str) -> Vec<&str> {
+    let mut quoted = false;
+    let mut slashes = 0;
+    text.split(|c: char| {
+        if c == '"' && slashes % 2 == 0 {
+            quoted = !quoted;
+        }
+        slashes = if c == '\\' { slashes + 1 } else { 0 };
+        !quoted && c.is_whitespace()
+    })
+    .filter(|part| !part.is_empty())
+    .collect()
+}
+
+/// `arg` as `portable-pty` writes it into the command line of a program.
+fn quoted_to_start(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
+        return arg.into();
+    }
+    let mut out = format!("\"{}", escape_quotes(arg));
+    double_trailing_slashes(&mut out);
+    out.push('"');
+    out
+}
+
+/// The program of a command line and the rest: the first word, or what is in
+/// quotes, after an optional `&` of PowerShell. In single quotes a quote is
+/// written twice, as PowerShell has it, or `'\''`, as POSIX shells do.
+pub fn program_of(line: &str) -> (String, &str) {
+    let line = line.trim();
+    let line = line.strip_prefix('&').unwrap_or(line).trim_start();
+    let single = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}');
+    let Some(quote) = line.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        return (word.into(), rest.trim());
+    };
+    let mut program = String::new();
+    let mut rest = &line[quote.len_utf8()..];
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if quote == '"' && c == '"' {
+            break;
+        }
+        if quote == '\'' && single(c) {
+            if rest.starts_with(c) {
+                rest = &rest[c.len_utf8()..];
+            } else if let Some(after) = rest.strip_prefix("\\''") {
+                rest = after;
+            } else {
+                break;
+            }
+        }
+        program.push(c);
+    }
+    (program, rest.trim())
+}
+
 /// The first word of a line: a plain name as it is, anything else as a path.
 pub fn quote_program(dialect: Dialect, executable: &str) -> Result<String, Refused> {
     if let Some(c) = executable.chars().find(|c| c.is_control() || *c == '"') {

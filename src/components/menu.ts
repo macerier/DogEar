@@ -6,6 +6,8 @@ export interface MenuItem {
   /** Null keeps the place of a swatch, so that the labels line up. */
   color?: string | null;
   disabled?: boolean;
+  /** Makes it an item with a tick, on or off. */
+  checked?: boolean;
   /** A tooltip, such as why it is disabled. */
   title?: string;
   /** A line under the item, such as why it is disabled. */
@@ -36,6 +38,14 @@ export interface MenuState {
 
 export const menu = writable<MenuState | null>(null);
 
+/**
+ * A right click, not the Menu key or Shift+F10. Those come with no button, but with the middle of
+ * the element for a place.
+ */
+export function fromPointer(event: MouseEvent): boolean {
+  return event.button !== -1 && (event.clientX > 0 || event.clientY > 0);
+}
+
 /** Opens at the pointer, or under the element when it came from the keyboard. */
 export function openMenu(event: Event, items: MenuItem[], page?: Document): void {
   event.preventDefault();
@@ -43,7 +53,7 @@ export function openMenu(event: Event, items: MenuItem[], page?: Document): void
   const target = event.currentTarget as HTMLElement | null;
   const rect = target?.getBoundingClientRect();
   const mouse = event as MouseEvent;
-  const byPointer = mouse.clientX > 0 || mouse.clientY > 0;
+  const byPointer = fromPointer(mouse);
   menu.set({
     items,
     page: page ?? target?.ownerDocument ?? document,

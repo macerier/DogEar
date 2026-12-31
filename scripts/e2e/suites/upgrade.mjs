@@ -92,8 +92,8 @@ function transcript({ claude }, cwd, id, title, hours) {
 const KEPT = ["id", "profileId", "cwd", "title", "claudeSessionId", "sessionTitle", "hadConversation"];
 const shape = (snapshot) => ({
   activeProjectId: snapshot.activeProjectId,
-  // An older state has no height for the file tree.
-  panels: { filesHeight: 220, ...snapshot.panels },
+  // An older state has no height for the file tree, and no sections.
+  panels: { filesHeight: 220, ...snapshot.panels, sections: undefined },
   projects: snapshot.projects.map((p) => ({
     id: p.id,
     name: p.name,

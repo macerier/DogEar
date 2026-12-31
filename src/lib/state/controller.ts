@@ -12,6 +12,7 @@ import type {
   BusyTab,
   ClaudeCapabilities,
   CloseRequested,
+  FoundShell,
   DeletePlan,
   ColorScheme,
   FileDrag,
@@ -26,6 +27,7 @@ import type {
   PtyExit,
   Seen,
   Settings,
+  SidebarSection,
   Snapshot,
   Tab,
   TabStatus,
@@ -49,13 +51,30 @@ import { TerminalManager } from "../terminal/manager";
 import { readClipboard } from "../terminal/clipboard";
 import type { FileTarget } from "../terminal/filePaths";
 import type { Shortcut } from "../terminal/keys";
-import { claudeIn, offerFor, shellOf, startsWsl, terminalPaths, type DragSource, type DropOffer, type ZoneKind } from "./fileDrop";
+import { claudeIn, offerFor, ownShellOf, shellOf, startsWsl, terminalPaths, type DragSource, type DropOffer, type ZoneKind } from "./fileDrop";
 import type { CopyCheck, CopyFailure, CopyReport, OnConflict, PathKind } from "../contract";
 import { decidePaste, IMAGE_PASTE, preview, sanitizePaste, trimPaste } from "../terminal/paste";
 import type { Size, TerminalView, ViewEvents } from "../terminal/view";
 import { FontZoom, type Zoom } from "../terminal/zoom";
 import { nextColor, nextGroupName, stepGroupMove, stepTabMove, visibleTabs, type Move } from "./groups";
+import {
+  nextProjectGroupName,
+  stepProjectGroupMove,
+  stepProjectMove,
+  visibleProjects,
+} from "./projectGroups";
 import { HookPanel } from "./hookPanel";
+import {
+  clampHeight,
+  defaultOrder,
+  defaultSections,
+  moveSection,
+  patchSection,
+  sectionOf,
+  sectionOpen,
+  withSections,
+  type SectionId,
+} from "./sections";
 import { describeNotice, PERSISTENT_NOTICES, whyNotStopped } from "./notices";
 import {
   areaOf,
@@ -88,6 +107,7 @@ import { asked, goneTo, inPane, paneNow, PaneFocus, type Aim, type Asked } from 
 import { paneBeside, PaneOrder } from "./paneOrder";
 import { HISTORY_SAVE_MS } from "../terminal/session";
 import { PastSessions } from "./pastSessions";
+import { searchable, SessionSearch } from "./sessionSearch";
 import { focusOf } from "./keyboard";
 import { ChordWatch } from "./quickOpenKey";
 import type { TabRuntime } from "./runtime";
@@ -126,8 +146,11 @@ import { WorkWindows, type WindowOpener } from "./workWindows";
 
 export const SIDEBAR_MIN = 160;
 export const SIDEBAR_MAX = 720;
-export const FILES_MIN = 100;
-export const FILES_MAX = 1200;
+/** Once what was just rendered is on screen. */
+const afterPaint = (run: () => void) =>
+  typeof requestAnimationFrame === "function"
+    ? requestAnimationFrame(() => setTimeout(run))
+    : setTimeout(run);
 /** How many files of a project the Ctrl+P box offers as recent. */
 const RECENT = 20;
 const PANELS_DEBOUNCE_MS = 300;
@@ -211,8 +234,8 @@ export type Dialog =
   /** `hours` when they were picked by their idle time rather than by hand. */
   | { type: "closeSessions"; hours: number | null; items: ListedSession[]; behind?: Behind }
   | { type: "paste"; lines: number; shown: string; hidden: number }
-  /** Folders dropped on the list of projects. */
-  | { type: "addProjects"; paths: string[] }
+  /** Folders dropped on the list of projects, or on a project group there. */
+  | { type: "addProjects"; paths: string[]; groupId?: string }
   /** Names that are taken where files are copied into a tree. */
   | {
       type: "copyInto";
@@ -308,11 +331,10 @@ export interface AppState {
   schemes: ColorScheme[];
   runtime: Record<string, TabRuntime>;
   sidebarWidth: number;
-  /** The file tree section of the sidebar; only the height is kept between runs. */
-  filesOpen: boolean;
-  filesHeight: number;
+  /** Of the sidebar, in the order shown. */
+  sections: SidebarSection[];
   /** The Ctrl+P box, while it is open. */
-  quickOpen: { root: string; recent: string[]; window: string } | null;
+  quickOpen: { root: string | null; projectId: string | null; recent: string[]; window: string } | null;
   dialog: Dialog | null;
   /** The window the dialog belongs to: where it was asked for. */
   dialogIn: string;
@@ -320,6 +342,8 @@ export interface AppState {
   copying: { name: string; files: number } | null;
   notices: Notice[];
   settingsOpen: boolean;
+  /** The legend of the marks, over the main window. */
+  legendOpen: boolean;
   /** The section Settings opens at; null: the top. */
   settingsAt: "about" | null;
   /** The Sessions view lies over the terminals. */
@@ -395,14 +419,14 @@ export class AppController {
     schemes: [],
     runtime: {},
     sidebarWidth: 240,
-    filesOpen: true,
-    filesHeight: 220,
+    sections: defaultSections(),
     quickOpen: null,
     dialog: null,
     dialogIn: MAIN,
     copying: null,
     notices: [],
     settingsOpen: false,
+    legendOpen: false,
     settingsAt: null,
     sessionsOpen: false,
     sessionsFilter: "all",
@@ -419,6 +443,10 @@ export class AppController {
   });
   private planningDelete = false;
   readonly past = new PastSessions((projectId) => this.backend.sessionsList(projectId));
+  readonly search = new SessionSearch({
+    sessionsSearch: (...args) => this.backend.sessionsSearch(...args),
+    sessionsSearchCancel: (id) => this.backend.sessionsSearchCancel(id),
+  });
   readonly settingsForms = new SettingsForms(
     () => this.current.settings!,
     (next) => this.saveSettings(next),
@@ -500,6 +528,10 @@ export class AppController {
   private openingSession = false;
   private hooks?: HookPanel;
   private panelsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Saves not answered yet; until then a snapshot may hold older panels than the page. */
+  private panelsSending = 0;
+  /** The list of past sessions is not read before the first paint. */
+  private pastHeld = true;
   private polling = false;
   /** What the window was last told. */
   private badge = "";
@@ -512,6 +544,10 @@ export class AppController {
     private createView: AppViewFactory,
     private filesBackend: FilesBackend,
   ) {
+    // What the list picks among are its rows, the results while there is a search.
+    this.search.state.subscribe((s) =>
+      this.past.setShown(searchable(s.text) ? s.results.slice(0, s.limit).map((r) => r.session) : null),
+    );
     this.workspace = createWorkspace(filesBackend);
     this.tree = createFileTree(filesBackend);
     this.tree.onShownChanged(() => this.watch());
@@ -815,8 +851,8 @@ export class AppController {
    * another window, and the zone that shows it; null where it does nothing.
    */
   awayDrop(at: { x: number; y: number }, dragged: PaneDragged, stage: Stage): { rect: Box; run(): void } | null {
-    const { dialog, sessionsOpen, settingsOpen, snapshot } = this.current;
-    if (dialog || (stage === this.main && (sessionsOpen || settingsOpen))) return null;
+    const { dialog, sessionsOpen, settingsOpen, legendOpen, snapshot } = this.current;
+    if (dialog || (stage === this.main && (sessionsOpen || settingsOpen || legendOpen))) return null;
     const { tab } = dragged;
     const surface = this.surfaceIn(stage);
     const here = !!surface?.tabs.some((t) => t.id === tab);
@@ -985,7 +1021,7 @@ export class AppController {
         fontSize: settings.fontSize,
         schemes: builtinSchemes,
         sidebarWidth: snapshot.panels.sidebarWidth,
-        filesHeight: snapshot.panels.filesHeight,
+        sections: withSections(snapshot.panels, snapshot.panels.sections).sections,
         statuses: { ...known, ...this.current.statuses },
       });
       for (const notice of notices) this.onNotice(notice);
@@ -995,6 +1031,7 @@ export class AppController {
       this.apply(snapshot);
       if (this.early) this.apply(this.early);
       this.early = null;
+      afterPaint(() => this.releasePast());
       // The clock too: a session becomes idle with nothing happening.
       // An object each time: a store does not repeat a number it has already given.
       derived([this.state, clock], ([, now]) => ({ now })).subscribe(({ now }) => this.showBadge(now));
@@ -1163,9 +1200,12 @@ export class AppController {
     this.syncFiles(snapshot, previous);
     this.patch({ snapshot, maximised: this.stillMaximised(previous, snapshot) });
     this.past.setProject(snapshot.activeProjectId);
-    if (this.panelsTimer === undefined) {
-      const { sidebarWidth, filesHeight } = snapshot.panels;
-      this.patch({ sidebarWidth, filesHeight });
+    this.search.setProject(snapshot);
+    if (this.panelsTimer === undefined && !this.panelsSending) {
+      const { sidebarWidth } = snapshot.panels;
+      const { sections } = withSections(snapshot.panels, snapshot.panels.sections);
+      this.patch({ sidebarWidth, sections });
+      this.syncPast();
     }
     const inMain = (this.current.quickOpen?.window ?? MAIN) === MAIN;
     if (previous?.activeProjectId !== active && inMain) this.patch({ quickOpen: null });
@@ -1909,8 +1949,18 @@ export class AppController {
   private onExit({ tabId, generation, code }: PtyExit): void {
     if (this.current.runtime[tabId]?.generation !== generation) return;
     this.setRuntime(tabId, { status: "exited", generation, code });
-    if (code === 0) void this.closeExited(tabId, generation);
-    else this.terminals?.get(tabId)?.stop(`process exited with code ${code}`);
+    const session = this.terminals?.get(tabId);
+    // A profile's program that ended before anything was typed leaves its output to be read.
+    const unread = !!session && !session.used && this.runsOwnShell(tabId);
+    if (code === 0 && !unread) void this.closeExited(tabId, generation);
+    else session?.stop(`process exited with code ${code}`);
+  }
+
+  private runsOwnShell(tabId: string): boolean {
+    const { snapshot, settings } = this.current;
+    const tab = snapshot?.projects.flatMap((p) => p.tabs).find((t) => t.id === tabId);
+    const profile = tab && settings ? profileOf(settings.profiles, tab.profileId) : undefined;
+    return !!profile?.ownShell && profile.kind !== "claude";
   }
 
   /** `exit` in the shell closes the tab; a background session at work goes on, which is said. */
@@ -2142,18 +2192,22 @@ export class AppController {
 
   /** False when there is nothing to open it on. */
   openQuickOpen(stage = this.keyboard): boolean {
-    const { dialog, settingsOpen, quickOpen } = this.current;
+    const { dialog, settingsOpen, legendOpen, quickOpen } = this.current;
     const project = this.projectIn(stage);
     if (quickOpen?.window === stage.window) return true;
-    if (!project || project.missing || dialog || (settingsOpen && stage === this.main)) return false;
+    // Without files the box still leads to other projects, and to their tabs.
+    const root = project && !project.missing ? project.path : null;
+    const elsewhere = this.current.snapshot?.projects.some((p) => p.id !== project?.id);
+    if ((root === null && !elsewhere) || dialog || ((settingsOpen || legendOpen) && stage === this.main)) return false;
     if (quickOpen) {
       // The backend keeps one list: that of the other window ends first.
       this.patch({ quickOpen: null });
       void tick().then(() => this.openQuickOpen(stage));
       return true;
     }
-    const recent = this.recent.get(project.id) ?? [];
-    this.patch({ quickOpen: { root: project.path, recent, window: stage.window } });
+    const projectId = project?.id ?? null;
+    const recent = this.recent.get(projectId ?? "") ?? [];
+    this.patch({ quickOpen: { root, projectId, recent, window: stage.window } });
     return true;
   }
 
@@ -2166,8 +2220,74 @@ export class AppController {
     });
   }
 
-  toggleFiles(): void {
-    this.patch({ filesOpen: !this.current.filesOpen });
+  // Sidebar sections
+
+  toggleSection(id: SectionId): void {
+    const { collapsed } = sectionOf(this.current.sections, id);
+    this.pastHeld = false;
+    this.setSections(patchSection(this.current.sections, id, { collapsed: !collapsed }));
+  }
+
+  /** Set by the sidebar: puts the keyboard in its project filter. */
+  filterField: (() => void) | null = null;
+  /** Set by the sidebar too: empties the filter, so that every row is there again. */
+  clearProjectFilter: (() => void) | null = null;
+
+  /** From any window, to the one with the sidebar. */
+  async focusProjectFilter(): Promise<void> {
+    const { dialog, settingsOpen } = this.current;
+    if (dialog || settingsOpen) return;
+    this.bringToFront();
+    this.hideSessions();
+    await this.showSection("projects");
+    this.filterField?.();
+  }
+
+  /** For whatever takes the keyboard into a section: resolves once it is on screen. */
+  async showSection(id: SectionId): Promise<void> {
+    if (!sectionOpen(this.current.sections, id)) {
+      this.pastHeld = false;
+      this.setSections(patchSection(this.current.sections, id, { collapsed: false, hidden: false }));
+    }
+    await tick();
+  }
+
+  setSectionHidden(id: SectionId, hidden: boolean): void {
+    if (id === "projects") return;
+    this.pastHeld = false;
+    this.setSections(patchSection(this.current.sections, id, { hidden }));
+  }
+
+  moveSection(id: SectionId, target: SectionId, side: "before" | "after"): void {
+    this.setSections(moveSection(this.current.sections, id, target, side));
+  }
+
+  restoreSectionOrder(): void {
+    this.setSections(defaultOrder(this.current.sections));
+  }
+
+  resizeSection(id: SectionId, height: number): void {
+    this.patch({ sections: patchSection(this.current.sections, id, { height: clampHeight(height) }) });
+    this.savePanels();
+  }
+
+  private setSections(sections: SidebarSection[]): void {
+    this.patch({ sections });
+    this.syncPast();
+    this.savePanels(true);
+  }
+
+  private releasePast(): void {
+    this.pastHeld = false;
+    this.syncPast();
+  }
+
+  /** The past sessions are read only while their list is on screen. */
+  private syncPast(): void {
+    const open = !this.pastHeld && sectionOpen(this.current.sections, "past");
+    this.past.setOpen(open);
+    // A list that is put away takes its search with it.
+    if (!open) this.search.close();
   }
 
   private async resolvePaths(tabId: string, candidates: string[]): Promise<(ResolvedPath | null)[]> {
@@ -2213,8 +2333,7 @@ export class AppController {
     const project = activeProject(this.current.snapshot);
     const top = project && pathKey(path) === pathKey(project.path);
     if (!project || project.missing || !(top || isInside(path, project.path))) return this.revealFile(path);
-    this.patch({ filesOpen: true });
-    await tick();
+    await this.showSection("files");
     if (!top) await this.tree.reveal(path);
   }
 
@@ -2339,9 +2458,11 @@ export class AppController {
       pane?: { tab: string; header: boolean };
       /** The window they are over; the main one unless told. */
       stage?: Stage;
+      /** The project group under the pointer, on the list of projects. */
+      projectGroup?: string;
     } = {},
   ): DropOffer | null {
-    const { dialog, settingsOpen, quickOpen, sessionsOpen, runtime } = this.current;
+    const { dialog, settingsOpen, legendOpen, quickOpen, sessionsOpen, runtime } = this.current;
     const { pane, stage = this.main } = drag;
     const project = this.projectIn(stage);
     const surface = this.surfaceIn(stage);
@@ -2356,7 +2477,7 @@ export class AppController {
             running: runtime[tab.id]?.status === "running" && !this.terminals?.get(tab.id)?.stopped,
           };
     const context = {
-      blocked: menuOpen || !!dialog || (settingsOpen && stage === this.main) || quickOpen?.window === stage.window,
+      blocked: menuOpen || !!dialog || ((settingsOpen || legendOpen) && stage === this.main) || quickOpen?.window === stage.window,
       contentCovered: sessionsOpen && stage === this.main,
       hasProject: !!project,
       active,
@@ -2364,6 +2485,7 @@ export class AppController {
       kinds: drag.kinds ?? null,
       folder: project && !project.missing ? (drag.folder ?? null) : null,
       copying: this.copyRunning,
+      projectGroup: this.current.snapshot?.projectGroups.find((g) => g.id === drag.projectGroup) ?? null,
     };
     const offer = offerFor(zone, context, count);
     return pane && offer?.action === "open" ? { ...offer, pane: pane.tab } : offer;
@@ -2398,7 +2520,7 @@ export class AppController {
       const folders = of("dir");
       if (!folders.length) return "Only folders can be added";
       // Something else may have asked meanwhile.
-      if (!this.current.dialog) this.askToAddProjects(folders);
+      if (!this.current.dialog) this.askToAddProjects(folders, offer.groupId);
     }
     return null;
   }
@@ -2408,9 +2530,10 @@ export class AppController {
     const { settings } = this.current;
     if (!tab || !settings) return;
     const profile = profileOf(settings.profiles, tab.profileId);
-    const wsl = profile?.kind !== "claude" && (startsWsl(profile?.command) || startsWsl(settings.shell));
     const claudeTab = profile?.kind === "claude";
-    const shell = shellOf(claudeTab ? null : profile?.command, settings.shell);
+    const program = !claudeTab && profile?.ownShell ? profile.command : null;
+    const wsl = !claudeTab && (startsWsl(profile?.command) || (!program && startsWsl(settings.shell)));
+    const shell = program ? ownShellOf(program) : shellOf(claudeTab ? null : profile?.command, settings.shell);
     const claude = claudeIn(claudeTab, this.current.statuses[tabId]?.state, this.current.busy[tabId]);
     const style = { wsl, from: own ? tab.cwd : null, shell, claude, wholeImages: claude !== "no" };
     this.onPaste(tabId, terminalPaths(paths, style), false);
@@ -2504,14 +2627,14 @@ export class AppController {
     if (first) await this.tree.reveal(first.to);
   }
 
-  private askToAddProjects(paths: string[]): void {
+  private askToAddProjects(paths: string[], groupId?: string): void {
     this.ask({
-      dialog: { type: "addProjects", paths },
+      dialog: { type: "addProjects", paths, ...(groupId && { groupId }) },
       confirm: async () => {
         // A drop switches no tab: the project that was on screen stays.
         const shown = this.current.snapshot?.activeProjectId;
         let next: Snapshot | undefined;
-        for (const path of paths) next = (await this.guard(this.backend.projectAdd(path))) ?? next;
+        for (const path of paths) next = (await this.guard(this.backend.projectAdd(path, groupId))) ?? next;
         if (next && shown) next = (await this.guard(this.backend.projectActivate(shown))) ?? next;
         if (next) this.apply(next);
         this.focusTerminal();
@@ -2522,11 +2645,11 @@ export class AppController {
 
   // Projects
 
-  async addProject(): Promise<void> {
+  async addProject(groupId?: string): Promise<void> {
     const path = await this.guard(this.backend.pickFolder());
     if (path) {
       this.hideSessions();
-      await this.command(this.backend.projectAdd(path));
+      await this.command(this.backend.projectAdd(path, groupId));
     }
     this.focusTerminal();
   }
@@ -2547,9 +2670,53 @@ export class AppController {
     if (trimmed) await this.command(this.backend.projectRename(id, trimmed));
   }
 
-  async moveProject(id: string, toIndex: number): Promise<void> {
-    const count = this.current.snapshot?.projects.length ?? 0;
-    if (toIndex >= 0 && toIndex < count) await this.command(this.backend.projectMove(id, toIndex));
+  /** One step up or down in the tree, into or out of a project group on the way. */
+  async stepProject(id: string, by: -1 | 1): Promise<void> {
+    const { projects, groups } = this.projectList();
+    const move = stepProjectMove(projects, groups, id, by);
+    if (move) await this.move(move);
+  }
+
+  // Project groups
+
+  private projectList() {
+    const { snapshot } = this.current;
+    return { projects: snapshot?.projects ?? [], groups: snapshot?.projectGroups ?? [] };
+  }
+
+  /** With a name and a colour of its own, to be renamed right away. Resolves with its id. */
+  async createProjectGroup(projectIds: string[]): Promise<string | null> {
+    const { groups } = this.projectList();
+    const known = new Set(groups.map((g) => g.id));
+    await this.command(
+      this.backend.projectGroupCreate(nextProjectGroupName(groups), nextColor(groups), projectIds),
+    );
+    return this.projectList().groups.find((g) => !known.has(g.id))?.id ?? null;
+  }
+
+  async renameProjectGroup(id: string, name: string): Promise<void> {
+    const trimmed = name.trim();
+    if (trimmed) await this.command(this.backend.projectGroupUpdate(id, { name: trimmed }));
+  }
+
+  async setProjectGroupColor(id: string, color: string | null): Promise<void> {
+    await this.command(this.backend.projectGroupUpdate(id, { color }));
+  }
+
+  async setProjectGroupCollapsed(id: string, collapsed: boolean): Promise<void> {
+    await this.command(this.backend.projectGroupUpdate(id, { collapsed }));
+  }
+
+  /** The projects stay, in no group, and nothing closes. */
+  async deleteProjectGroup(id: string): Promise<void> {
+    await this.command(this.backend.projectGroupDelete(id));
+    this.focusTerminal();
+  }
+
+  async stepProjectGroup(id: string, by: -1 | 1): Promise<void> {
+    const { projects, groups } = this.projectList();
+    const move = stepProjectGroupMove(projects, groups, id, by);
+    if (move) await this.move(move);
   }
 
   async removeProject(id: string): Promise<void> {
@@ -2651,7 +2818,12 @@ export class AppController {
   }
 
   async move(move: Move): Promise<void> {
-    if (move.type === "project") return this.moveProject(move.id, move.toIndex);
+    if (move.type === "project") {
+      return this.command(this.backend.projectMove(move.id, move.groupId, move.beforeProjectId));
+    }
+    if (move.type === "projectGroup") {
+      return this.command(this.backend.projectGroupMove(move.id, move.beforeProjectId));
+    }
     if (move.type === "group") return this.command(this.backend.groupMove(move.id, move.beforeTabId));
     await this.command(this.backend.tabMove(move.id, move.groupId, move.beforeTabId));
   }
@@ -2700,7 +2872,7 @@ export class AppController {
     if (!before) return null;
     const known = new Set(before.groups.map((g) => g.id));
     await this.command(
-      this.backend.groupCreate(projectId, nextGroupName(before), nextColor(before), tabIds),
+      this.backend.groupCreate(projectId, nextGroupName(before), nextColor(before.groups), tabIds),
     );
     this.setProjectOpen(projectId, true);
     return project()?.groups.find((g) => !known.has(g.id))?.id ?? null;
@@ -3146,6 +3318,7 @@ export class AppController {
 
   private async onCloseRequested({ round, busy, behind = [] }: CloseRequested): Promise<void> {
     this.closeRound = round;
+    this.search.stop();
     void this.guard(this.backend.closeAck(round));
     await this.askToClose(round, busy, false, behind);
   }
@@ -3364,7 +3537,7 @@ export class AppController {
     const { page } = stage;
     // An open menu keeps the keyboard until it is closed.
     if (page?.querySelector("[role='menu']")) return false;
-    const { dialog, settingsOpen, sessionsOpen, quickOpen } = this.current;
+    const { dialog, settingsOpen, legendOpen, sessionsOpen, quickOpen } = this.current;
     const active = page?.activeElement;
     const surface = this.surfaceIn(stage);
     const tab = activeTab(surface);
@@ -3372,7 +3545,7 @@ export class AppController {
     const editor = active?.closest<HTMLElement>(".editing");
     const left = editor && (!tab?.file || (surface?.panes && editor.dataset.tab !== tab.id));
     const typing = !!active?.matches("input, select") && !left;
-    const covered = stage === this.main && (settingsOpen || sessionsOpen);
+    const covered = stage === this.main && (settingsOpen || legendOpen || sessionsOpen);
     return !this.carried && !typing && !dialog && !covered && quickOpen?.window !== stage.window;
   }
 
@@ -3405,6 +3578,14 @@ export class AppController {
     if (!this.current.settingsOpen) return;
     this.patch({ settingsOpen: false });
     this.focusTerminal();
+  }
+
+  openLegend(): void {
+    this.patch({ legendOpen: true, quickOpen: null });
+  }
+
+  closeLegend(): void {
+    this.patch({ legendOpen: false });
   }
 
   // About
@@ -3520,6 +3701,11 @@ export class AppController {
     });
   }
 
+  /** The shells of the machine, for Settings to offer as profiles. */
+  async foundShells(): Promise<FoundShell[]> {
+    return (await this.guard(this.backend.shellsFound())) ?? [];
+  }
+
   async shellsAvailable(): Promise<string[]> {
     return (await this.guard(this.backend.shellsAvailable())) ?? [];
   }
@@ -3576,7 +3762,7 @@ export class AppController {
   }
 
   private rowOf(id: string): number {
-    return Math.max(0, get(this.past.state).sessions.findIndex((s) => s.id === id));
+    return Math.max(0, this.past.rows().indexOf(id));
   }
 
   private async removeSessions(plans: DeletePlan[]): Promise<void> {
@@ -3588,9 +3774,10 @@ export class AppController {
       const title = plans.find((p) => p.id === id)?.title ?? "Untitled session";
       if (error) this.notify(`Could not delete "${title}": ${error}`);
     }
+    this.search.forget((results ?? []).filter((r) => !r.error).map((r) => r.id));
     this.past.clearSelection();
     await this.past.load();
-    this.past.focusRow(Math.min(row, get(this.past.state).sessions.length - 1));
+    this.past.focusRow(Math.min(row, this.past.rows().length - 1));
   }
 
   /** Of the window with the keyboard: only that one may use it. */
@@ -3687,7 +3874,9 @@ export class AppController {
       const next = shown[(shown.findIndex((t) => t.id === tab.id) + shortcut.by + count) % count];
       await this.activateTab(next.id);
     } else if (shortcut.type === "project") {
-      const target = snapshot?.projects[shortcut.index];
+      // Those on screen: a collapsed project group hides all but the active one.
+      const { projects, groups } = this.projectList();
+      const target = visibleProjects(projects, groups, snapshot?.activeProjectId ?? null)[shortcut.index];
       if (target) await this.activateProject(target.id);
     } else if (shortcut.type === "splitPane" && tab) await this.splitFrom(tab.id, shortcut.side);
     else if (shortcut.type === "focusPane") {
@@ -3707,19 +3896,18 @@ export class AppController {
     this.savePanels();
   }
 
-  resizeFiles(height: number): void {
-    const filesHeight = Math.round(Math.min(FILES_MAX, Math.max(FILES_MIN, height)));
-    this.patch({ filesHeight });
-    this.savePanels();
-  }
-
-  private savePanels(): void {
+  /** At once for what is done in one step; a drag is saved when it rests. */
+  private savePanels(now = false): void {
     clearTimeout(this.panelsTimer);
-    this.panelsTimer = setTimeout(() => {
+    const send = () => {
       this.panelsTimer = undefined;
-      const { snapshot, sidebarWidth, filesHeight } = this.current;
-      const panels = snapshot?.panels;
-      if (panels) void this.command(this.backend.panelsSet({ ...panels, sidebarWidth, filesHeight }));
-    }, PANELS_DEBOUNCE_MS);
+      const { snapshot, sidebarWidth, sections } = this.current;
+      if (!snapshot?.panels) return;
+      const panels = withSections({ ...snapshot.panels, sidebarWidth }, sections);
+      this.panelsSending += 1;
+      void this.command(this.backend.panelsSet(panels)).finally(() => (this.panelsSending -= 1));
+    };
+    if (now) send();
+    else this.panelsTimer = setTimeout(send, PANELS_DEBOUNCE_MS);
   }
 }

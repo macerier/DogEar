@@ -99,11 +99,11 @@ fn removing_another_project_keeps_the_active_one() {
 }
 
 #[test]
-fn move_project_clamps_the_index() {
+fn move_projects() {
     let (mut state, [a, b, c]) = three_projects();
-    state.move_project(a, 99).unwrap();
+    state.move_project(a, None, None).unwrap();
     assert_eq!(order(&state), [b, c, a]);
-    state.move_project(a, 0).unwrap();
+    state.move_project(a, None, Some(b)).unwrap();
     assert_eq!(order(&state), [a, b, c]);
 }
 
@@ -172,6 +172,7 @@ fn panels_and_window_are_normalised() {
         bottom_visible: true,
         bottom_height: 99_999,
         files_height: 1,
+        sections: Vec::new(),
     });
     assert_eq!(
         (state.panels.sidebar_width, state.panels.bottom_height),
@@ -184,6 +185,7 @@ fn panels_and_window_are_normalised() {
         bottom_visible: true,
         bottom_height: 200,
         files_height: 10_000,
+        sections: Vec::new(),
     });
     assert_eq!(state.panels.sidebar_width, 720);
     assert_eq!(state.panels.files_height, 1200);
@@ -215,6 +217,7 @@ fn snapshot_matches_the_contract() {
         [
             "activeProjectId",
             "panels",
+            "projectGroups",
             "projects",
             "revision",
             "version",
@@ -232,6 +235,7 @@ fn snapshot_matches_the_contract() {
             "name",
             "panes",
             "path",
+            "projectGroupId",
             "tabs"
         ]
     );

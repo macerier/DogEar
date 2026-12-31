@@ -30,6 +30,12 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key("Enter", { shiftKey: true }))).toEqual({ type: "shiftEnter" });
   });
 
+  it("takes Ctrl+Shift+F for the project filter, and leaves Ctrl+F to the program", () => {
+    expect(matchShortcut(key("KeyF", ctrlShift))).toEqual({ type: "filterProjects" });
+    expect(isBrowserShortcut(key("KeyF", ctrlShift))).toBe(true);
+    expect(matchShortcut(key("KeyF", ctrl))).toBeNull();
+  });
+
   it("zooms with Ctrl and plus, minus or zero, on both sets of keys", () => {
     for (const code of ["Equal", "NumpadAdd"]) {
       expect(matchShortcut(key(code, ctrl))).toEqual({ type: "zoom", zoom: "in" });

@@ -1,6 +1,8 @@
 // What a tab is doing, as one thing to draw and one sentence to say. Pure: the clock is passed in.
 import type { Background, BackgroundActivity, Profile, Seen, Tab, TabStatus } from "../contract";
 import type { TabRuntime } from "./runtime";
+import { activityText } from "./background";
+import { answerCount, exitedWith, idleFor, running, waitingCount, workingCount, WORDS } from "./markWords";
 import { hasSeen } from "./seen";
 import { profileOf } from "./snapshot";
 
@@ -70,49 +72,49 @@ export function conditionOf(subject: Subject, now: number): Condition {
   if (runtime?.status !== "running" || !background) return tabCondition(subject, now);
   const { activity, attached } = background;
   if (attached) return { ...tabCondition(subject, now), behind: activity };
-  const said = activity === "working" ? "working" : "waiting for you";
-  return { indicator: "away", text: `Running as a background session, ${said}`, since: null, behind: activity };
+  const said = activityText(activity);
+  return { indicator: "away", text: `${WORDS.away}, ${said}`, since: null, behind: activity };
 }
 
 function tabCondition(subject: Subject, now: number): Condition {
   const { claude, resumed, runtime, status, processes } = subject;
   const is = (indicator: Indicator, text: string, since: number | null = null) => ({ indicator, text, since });
 
-  if (!runtime) return is("off", "Not started");
-  if (runtime.status === "failed") return is("failed", "Failed to start");
-  if (runtime.status === "exited") return is("failed", `Exited with code ${runtime.code}`);
-  if (runtime.status === "starting") return is("starting", "Starting");
+  if (!runtime) return is("off", WORDS.off);
+  if (runtime.status === "failed") return is("failed", WORDS.failedToStart);
+  if (runtime.status === "exited") return is("failed", exitedWith(runtime.code));
+  if (runtime.status === "starting") return is("starting", WORDS.starting);
   if (!claude) {
-    if (!processes) return is("prompt", "Terminal running");
-    return processes.length ? is("running", `Running ${processes.join(", ")}`) : is("prompt", "At the prompt");
+    if (!processes) return is("prompt", WORDS.terminal);
+    return processes.length ? is("running", running(processes.join(", "))) : is("prompt", WORDS.prompt);
   }
 
   if (!status || status.state === "unknown") {
-    return is("unknown", resumed ? "Resumed, state not known yet" : "State not known yet");
+    return is("unknown", resumed ? WORDS.resumedUnknown : WORDS.unknown);
   }
-  if (status.state === "ended") return is("ended", "Claude has exited, the shell remains");
+  if (status.state === "ended") return is("ended", WORDS.ended);
   // The clock ticks slower than events arrive.
   const waited = status.since === null ? 0 : Math.max(0, now - status.since);
   const time = status.since === null ? "" : `, ${idleText(waited)}`;
   const seen = !!subject.seen?.(status.since);
-  const said = seen ? `, seen${time}` : time;
+  const said = seen ? `, ${WORDS.seen}${time}` : time;
   // It stays marked as a question: the session is blocked, seen or not.
-  if (status.attention) return { ...is("attention", `Needs your answer${said}`, status.since), seen };
-  if (status.background) return is("background", "Working in the background");
-  if (status.state === "working") return is("working", "Working");
+  if (status.attention) return { ...is("attention", `${WORDS.attention}${said}`, status.since), seen };
+  if (status.background) return is("background", WORDS.background);
+  if (status.state === "working") return is("working", WORDS.working);
   const { commandSince } = status;
   const command = commandSince !== undefined;
   const left = command
-    ? `. A background command is still running, started ${idleText(Math.max(0, now - commandSince))} ago`
+    ? `. ${WORDS.command}, started ${idleText(Math.max(0, now - commandSince))} ago`
     : "";
   const waits = (indicator: Indicator, text: string) => ({
     ...is(indicator, text + left, status.since),
     ...(command && { command }),
   });
-  if (seen) return { ...waits("seen", `Waiting for you${said}`), seen };
+  if (seen) return { ...waits("seen", `${WORDS.waiting}${said}`), seen };
   return waited >= (subject.idleAfterMinutes ?? IDLE_AFTER_MINUTES) * 60_000
-    ? waits("idle", `Idle for ${idleText(waited)}`)
-    : waits("waiting", `Waiting for you${time}`);
+    ? waits("idle", idleFor(idleText(waited)))
+    : waits("waiting", `${WORDS.waiting}${time}`);
 }
 
 export interface TabSources {
@@ -180,7 +182,7 @@ export function countsOf(all: { indicator: Indicator; seen?: boolean }[]): Count
 
 /** Empty when nothing waits or works. */
 export function countText({ waiting, asking, working }: Counts): string {
-  const answers = asking ? ` (${asking} ${asking === 1 ? "needs" : "need"} your answer)` : "";
-  const parts = [working && `${working} working`, waiting && `${waiting} waiting for you${answers}`];
+  const answers = asking ? ` ${answerCount(asking)}` : "";
+  const parts = [working && workingCount(working), waiting && `${waitingCount(waiting)}${answers}`];
   return parts.filter(Boolean).join(", ");
 }

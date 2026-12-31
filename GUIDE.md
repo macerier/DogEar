@@ -2,13 +2,43 @@
 
 The [README](README.md) says what DogEar is and how to install it. This guide covers each feature and setting in detail.
 
+## The sidebar
+
+At the top of the sidebar are the Sessions button and the gear that opens [Settings](#settings), and at the bottom the version. Between them are three sections: "Projects", with the [tree](#groups) of projects and tabs, ["Past sessions"](#past-sessions) and ["Files"](#the-file-tree). That is their order at the start, with "Past sessions" collapsed.
+
+- A click on a heading collapses or expands its section.
+- Drag a heading to move its section, or use "Move up" and "Move down" in the heading's menu, which a right click or the Menu key opens.
+- "Hide" in that menu takes a section away. "Projects" cannot be hidden. To bring a section back, right-click the gear or an empty part of the sidebar and tick it, or tick it under "Sidebar sections" under General in Settings, where "Restore the default order" is too.
+- Drag the line between two sections to change their heights, or give it the keyboard and use the Up and Down arrows. "Projects" takes the height that is left, and when it is collapsed, the last expanded section does.
+
+The order, the heights and what is collapsed or hidden are kept over a restart. "Files" shows only while the active project's folder exists, and keeps its place meanwhile. F6, Ctrl+Shift+F and Ctrl+click on a folder of the project in a terminal expand or bring back the section they lead to.
+
+### Finding a project
+
+With eight or more projects, a "Filter projects" field sits under the "Projects" heading. With fewer, Ctrl+Shift+F brings it up, and it goes away when you leave it empty. Ctrl+Shift+F works from a terminal and from other windows too: it brings the main window to the front, closes the Sessions view and expands the section. It does nothing while a dialog or Settings is open.
+
+Type some letters of a project's name in order, or part of its path or of the name of its [project group](#project-groups). Case and accents are ignored, and several words must all match. The list narrows to the projects that match, without their tabs and with their groups expanded. A group whose own name matches shows all its projects. The Up and Down arrows choose a project, and Enter or a click opens it and empties the field. Esc empties the field, and a second Esc returns the keyboard to the terminal. While the field has text, projects and project groups cannot be moved.
+
 ## Groups
 
-The sidebar is a tree of projects, their groups and their tabs, which are terminals or [open files](#files). The tab bar shows the tabs of the active project, with each group's tabs after its label. A group belongs to one project and has a name and an optional colour.
+The "Projects" section of the [sidebar](#the-sidebar) is a tree of projects, their groups and their tabs, which are terminals or [open files](#files). The tab bar shows the tabs of the active project, with each group's tabs after its label. A group holds tabs of one project and has a name and an optional colour. Projects have groups of their own, the [project groups](#project-groups).
 
 To make one, use "New group with this tab" in a tab's menu, "New group" in a project's menu, or right-click the empty part of the tab bar. Drag tabs into and out of groups, or use "Move to" in a tab's menu. A group's menu renames it, sets its colour, opens a tab in it, collapses it, ungroups it (the tabs stay) or closes all its tabs. A collapsed group hides its tabs, except the active one. Ctrl+Shift with the arrow keys moves the focused tab or group, up and down in the tree and left and right in the bar.
 
 A group shows as one tinted block with a line in its colour, under it in the tab bar and at its left in the tree, with a gap before and after. A tab released in the gap next to a group stays outside it.
+
+## Project groups
+
+A long list of projects can be put in named groups with a colour. A project is in one project group at most, and a project group does not hold other groups. Unlike the tab groups described above, it holds projects and does not show in the tab bar. It is only for order: its projects use the same settings and profiles as the rest, and the Sessions view, Ctrl+P and the search of past sessions reach all projects.
+
+- "New project group" in a project's menu makes a group with that project in it. The same entry in the menu of the "Projects" heading, or of the empty space under the list, makes an empty one. "Move to project group..." in a project's menu moves it into a group or, with "No project group", out of its group.
+- Drag a project into or out of a group. At either end of a group, moving the pointer to the left of its projects takes the project out without moving it past another one. Dragging a group's row moves the group with its projects. Ctrl+Shift with the Up and Down arrows moves the focused project or group.
+- "Add project" in a group's menu adds a folder to that group, and so does a folder [dropped from Explorer](#from-explorer) on the group or on one of its projects. A folder that is already a project only becomes the active one and stays where it is.
+- A group's menu also renames it, as F2 or a double click does, sets its colour, collapses it, moves it and deletes it. "Delete project group", or the Delete key, does not ask first: the projects stay in the list, in no group, and nothing is closed.
+
+A click on a group's row collapses or expands it. A collapsed group hides its projects except the active one, and going to a hidden project does not expand the group. The row shows how many projects the group has and, collapsed or not, the [counts of their sessions](#the-state-of-a-session). Empty groups are at the end of the list.
+
+Ctrl+1 to Ctrl+9 switch to one of the first nine projects in the tree, counting from the top. Projects hidden in a collapsed group are skipped, and the [filter](#finding-a-project) does not change the numbers.
 
 ## Split panes
 
@@ -68,7 +98,7 @@ In the main window, a tab that is in another window stays in the tree and in the
 
 ### Working in another window
 
-Shortcuts act on the window you are in. Ctrl+Shift+T opens the new tab there, in the project of the active tab, and Ctrl+P searches that project's files. Ctrl+1 to Ctrl+9, Ctrl+Shift+A, F6 and Settings bring the main window to the front. Files can be dropped onto the other windows as onto the main one. A question appears in the window where you asked for it, and the other windows take no input until you answer. While Settings or the Sessions view are open, the other windows go on working.
+Shortcuts act on the window you are in. Ctrl+Shift+T opens the new tab there, in the project of the active tab, and Ctrl+P searches that project's files and [leads to projects and tabs](#opening-a-file-by-name). Ctrl+1 to Ctrl+9, Ctrl+Shift+A, Ctrl+Shift+F, F6 and Settings bring the main window to the front. Files can be dropped onto the other windows as onto the main one. A question appears in the window where you asked for it, and the other windows take no input until you answer. While Settings or the Sessions view are open, the other windows go on working.
 
 ### Closing windows and restarting
 
@@ -126,22 +156,40 @@ The last row also matters for [saved terminal history](#saved-terminal-history).
 
 ### The state of a session
 
-Each tab has a mark in the tree, in the tab bar and, when the area is split, in the header of its pane. Hovering it says the same in words. These are the marks of Claude tabs; the last two can show on any tab:
+Each tab has a mark in the tree, in the tab bar and, when the area is split, in the header of its pane. Hovering it says the same in words. These are the marks of Claude tabs; the blue dashed ring, the grey dash and the red cross can show on any tab:
 
 | Mark | Meaning |
 |---|---|
 | Orange disc with an exclamation mark | Claude needs your answer to a permission or a question |
 | Amber dot | Claude waits for your next message |
-| Dimmer amber disc, half filled | The same, and you have already looked at it |
+| Dimmer amber ring, half filled | The same, and you have already looked at it |
 | Small, dim amber dot | It has been idle: waiting for 60 minutes or more without you looking at it, a time you can change in Settings |
 | Blue ring that turns | Working |
 | Blue ring that turns around a dot | Its turn is over, and subagents, or commands they wait for, are still running |
 | Small grey square at the lower right of an amber mark | Claude waits, and a command is still running in the background |
 | Grey dashed ring | State not known yet |
+| Blue dashed ring | The terminal is starting |
 | Grey diamond | The session runs as a [background session](#background-sessions) that the tab does not show, whether it is working there or waiting for you |
 | Grey square | Claude has exited and the shell remains |
 | Grey dash | The terminal is not started yet |
 | Red cross | The terminal failed to start or has exited |
+
+Other marks can stand next to a name:
+
+| Mark | Meaning |
+|---|---|
+| "bg", blue while it works | The session is a background session |
+| Small arrow out of a square | The tab is in another window |
+| Two overlapping squares | Another tab runs the same Claude session |
+| "exit 1" or "failed" | The program in the terminal has exited, or did not start |
+| "missing" after a project | Its folder was not found |
+| Small coloured square, in a window other than the main one | The tab is in a group of that colour |
+| Dot before a past session | It is open in a tab |
+| Dot on a file | Unsaved changes |
+| Yellow disc with an exclamation mark on a file | The file changed on disk and you have unsaved edits |
+| Red cross on a file | The file was deleted on disk |
+
+"What the marks mean" lists the marks and numbers in the app. It is in the menu that a right click opens on the gear, on an empty part of the sidebar or on a section heading, and behind the "?" button of the Sessions view.
 
 The tree also shows how long a session has been waiting for you.
 
@@ -151,19 +199,21 @@ While a session waits and a command is still running, its mark has a small grey 
 
 The rings stand still when animation effects are turned off in Windows.
 
-Projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions, and those you have already looked at, are not counted as waiting.
+Project groups, projects and groups in the tree, and group labels in the tab bar, count the sessions inside them: a blue ring for those working, an amber mark for those waiting for you, which turns orange with a "!" when one needs an answer. A number appears when there is more than one. Idle sessions, and those you have already looked at, are not counted as waiting.
 
-The same two counts stand on the Sessions button at the top of the sidebar. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the title of the main window, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
+The same two counts stand on the Sessions button at the top of the sidebar, always with their numbers. When one session is waiting and it is not on screen, clicking the button goes to it. Otherwise the button opens the Sessions view, showing only the waiting sessions if there are any. The number waiting is also put in the title of the main window, as in `(2) DogEar`, and over the taskbar icon, orange when a session needs an answer and `9+` above nine.
 
 A waiting session counts as looked at after its tab has been on screen for about a second, with its window in front. In a split area this goes for every pane, not only the focused one. Going past it with Ctrl+Tab does not count. If it finishes while its tab is on screen, it is never counted. A session that needs an answer leaves the counts in the same way but keeps its orange mark, because it is still blocked. Once Claude works again and stops, or asks something new, the session is counted again. The exception is a second question from a subagent that arrives while one you have seen is still open. A restart of DogEar changes nothing here.
 
 "Mark as unread" in a tab's menu puts the session back in the counts. If its tab is on screen, it stays there until you hide the tab or leave the window, and then come back.
 
-A terminal tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt.
+A terminal tab that does not run Claude shows a green triangle while a program runs in it and a chevron at the prompt. In a tab that [runs as the tab's shell](#run-as-the-tabs-shell), the triangle stays for as long as the profile's program runs, unless that program is PowerShell 7, Windows PowerShell, `cmd` or Git Bash waiting for commands.
 
 ### The Sessions view
 
 Ctrl+Shift+A, or the Sessions button, lists the Claude tabs of all projects with their state, name, project, group and how long they have been in that state. You can show all of them, only those waiting or only those working, and sort by state or by idle time. Waiting sessions you have looked at are marked "seen" and listed after the others; the filter shows their number separately. Click a row to go to its tab, in whichever window it is; Escape goes back to the terminal.
+
+Once there is a [project group](#project-groups), the view has a "Project group" list, which narrows it to the sessions of one group or of the projects in none, and "Group by project group", which puts the sessions under the names of their groups. The numbers on "All", "Waiting" and "Working" follow the list. Neither choice is saved.
 
 The × on a row, or Delete, closes one session. A session that only waits for your next message closes without a question, unless Claude left a shell command running; its conversation stays in Past sessions. One that works or needs an answer asks first.
 
@@ -179,7 +229,7 @@ A Claude tab that has a session starts with the profile's resume command, by def
 
 If Claude has run in a tab for about 30 seconds and the hook has not reported a session, the app says that the tab may not return to it, and why. The usual cause is a launcher that does not pass its arguments on to Claude Code.
 
-The app reads Claude Code's transcripts for titles, for Past sessions and, when you sent a message while Claude was working, to see whether it is still waiting to run. It does not change them.
+The app reads Claude Code's transcripts for titles, for Past sessions and [its search](#searching-past-sessions) and, when you sent a message while Claude was working, to see whether it is still waiting to run. It does not change them.
 
 ### Sessions started by hand
 
@@ -195,13 +245,38 @@ A Shell tab always comes back as a shell. A Claude session you ran in one is lis
 
 ### Past sessions
 
-The section at the bottom of the sidebar lists the sessions of the active project, newest first. Clicking one opens it in a new tab with the profile chosen under "Open with", by default the last one used in that project. A session that is already in a tab is shown instead of being opened twice. Sessions without messages and runs made only through the SDK are not listed.
+The "Past sessions" section of the [sidebar](#the-sidebar) lists the sessions of the active project, newest first. It starts collapsed. Clicking a session opens it in a new tab with the profile chosen under "Open with", by default the last one used in that project. A session that is already in a tab is shown instead of being opened twice. Sessions without messages and runs made only through the SDK are not listed.
 
 A right click on a session, or the Menu key, opens a menu: open it, open it with a profile you choose, copy its ID, show its transcript in Explorer, or delete it. Ctrl+click and Shift+click select several sessions, as do Ctrl+Space and Shift with the arrow keys. Escape clears the selection, and the Delete key deletes what is selected.
 
 DogEar shows the title, the date and the file of what it is about to delete, and asks first. The transcript goes to the Recycle Bin together with the other files that carry the session's ID in Claude's folder: subagent transcripts and saved tool results, copies of edited files, the task list, the session's environment, its debug log and unsent telemetry. If the Recycle Bin cannot take a file, it stays where it is. Prompt history, plans, shell snapshots and the project's memory are shared between sessions, so they are left alone.
 
 A session that is running, in a tab, in another terminal or in the background, cannot be deleted; for one in a tab, the menu offers to go there. DogEar also refuses to delete a session that a background copy still depends on: one that was moved from it and that is running or that a tab holds. A tab that still holds a deleted session, but does not run it, says at its next start that the session was not found and begins a new one.
+
+#### Searching past sessions
+
+While the section is expanded, a "Search sessions" field sits above the list. Once you have typed two characters or more, not counting spaces and quotes, the list gives way to the sessions that contain what you typed. Each word has to be somewhere in a session, not necessarily in the same message. Put words in quotes to find them together and in that order. Case and accents are ignored, so `sedinta` finds `ședință`, and a word is also found inside a longer one.
+
+The search looks at:
+
+- the title of a session;
+- what you typed: your messages, also those sent while Claude was working, slash commands with what followed them, and `!` commands;
+- Claude's answers, and those of its subagents.
+
+"Include tool output" adds:
+
+- what tools were given and what they returned, such as the commands Claude ran and what they printed;
+- the files you attached with `@`, their names and contents;
+- the output of your `!` commands;
+- messages from other Claude Code sessions.
+
+It never looks at Claude's thinking, the summaries made when a conversation is compacted, images, the notes Claude Code writes into a transcript for itself, or lines longer than 8 MB. It goes through the same sessions as the list, so sessions without messages and runs made only through the SDK are left out.
+
+Once there is text in the field, you can choose where to search: "This project", "This project group" when the project is in one, or "All projects", which is every project in DogEar. The most recently changed sessions come first, each with up to three passages, and "Tool:" marks a passage that "Include tool output" added. The list shows the first 200, and "Show more" under them brings the next 200. A result of another project shows that project's name and opens there. A result of a project whose folder is missing cannot be opened. Otherwise results work like the rows of the list, with the same menu, selection and Delete key. Enter in the field opens the first one, and the Down arrow moves into them. Esc in the field empties it, and a second Esc returns the keyboard to the terminal.
+
+When you switch to another project, a search in "All projects" goes on and keeps its results. So does one in "This project group" if the new project is in the same group. Any other search is closed. Collapsing or hiding the section closes it too. Where to search and "Include tool output" are remembered until DogEar closes.
+
+DogEar reads the transcripts for a search only while you search. It builds no index, and writes neither what you type nor what it finds to disk or to a log. The search was written against Claude Code 2.1.358. Claude Code does not document how it writes transcripts, so another version may store things differently, and the search may then miss them.
 
 ### Background sessions
 
@@ -284,7 +359,7 @@ Claude Code gets no such moment if DogEar crashes, is ended from Task Manager or
 
 ### Closing several tabs at once
 
-"Close all tabs" closes the tabs of a project or of a group. It is in their menus, and it is a button on their rows in the tree and on a group's label in the tab bar. The button appears when you point at the row or the label. In the tree it also stays visible for the project on screen and for the group of the active tab. Delete on a group does the same. A tab's menu also has "Close other tabs" and "Close tabs to the right", which the tree calls "Close tabs below". These two follow the order of the tab bar, tabs hidden in collapsed groups included, and in another window they go by the bar of that window. "Close all tabs" covers the tabs of the project or group in every window.
+"Close all tabs" closes the tabs of a project or of a tab group. It is in their menus, and it is a button on their rows in the tree and on a group's label in the tab bar. The button appears when you point at the row or the label. In the tree it also stays visible for the project on screen and for the group of the active tab. Delete on a tab group does the same. A tab's menu also has "Close other tabs" and "Close tabs to the right", which the tree calls "Close tabs below". These two follow the order of the tab bar, tabs hidden in collapsed groups included, and in another window they go by the bar of that window. "Close all tabs" covers the tabs of the project or group in every window.
 
 The project stays, no file is deleted from disk, and the Claude conversations stay in Past sessions.
 
@@ -298,7 +373,7 @@ The editor is for reading code and changing a few lines. It has no language serv
 
 ### The file tree
 
-The "Files" section of the sidebar shows the folder of the active project, and a click on a file opens it. The heading collapses the section. Drag its top edge to change the height, which is kept between runs. The tree follows changes on disk, and the refresh button reads it again.
+The "Files" section of the sidebar shows the folder of the active project, and a click on a file opens it. Like the [other sections](#the-sidebar), it can be collapsed, moved, resized and hidden. The tree follows changes on disk, and the refresh button reads it again.
 
 Files that Git ignores, and the `.git` folder, are dimmed. The eye button hides them. DogEar reads the `.gitignore` files and `.git/info/exclude`, but not your global ignore file.
 
@@ -317,6 +392,8 @@ A Shell tab, or a tab of another profile that does not start Claude, starts in t
 ### Opening a file by name
 
 Ctrl+P, or the magnifying glass in the "Files" heading, opens a box that searches the files of the project by name and path. Type some of the letters in order; they do not have to be next to each other. Words separated by spaces must all match. End with `:42` or `:42:7` to go to that line and column. Before you type anything, the files you looked at since DogEar started come first. Ignored files are not listed, links to folders are not followed, and only the first 100,000 files are searched.
+
+The same box leads to projects, tabs and tab groups. Once you type, up to three matching projects and up to three matching tabs or tab groups are listed under the files. The Tab key jumps to them, and the arrows go through the whole list. A project is found by its name, its path or the name of its project group. A tab or tab group is found by its name, to which you can add words of its project's name. Choosing a tab group expands it and goes to the active tab if that is in it, or else to its first. The project you are in is not offered, except in a window other than the main one. After a line number, as in `:42`, only files are listed. Where there are no files to list, because there is no project or its folder is missing, the box offers projects and tabs, as long as there is another project.
 
 Ctrl+P opens the box from a terminal too, so the program in the terminal does not get the key. Ctrl+Shift+P opens the box as well and is never sent to a program. There is one exception for Ctrl+P: pressed within three seconds after Ctrl+X in the same terminal, with no other key between them, it goes to the program.
 
@@ -424,7 +501,7 @@ Drag files or folders from Explorer onto DogEar. While you drag, DogEar labels t
 | A running terminal | Their paths are inserted, without pressing Enter |
 | A terminal that has stopped or not started | Nothing |
 | The editor or the tab bar | Files open in tabs. Folders are not opened |
-| The project list | DogEar asks, then adds the folders as projects. The project on screen stays |
+| The project list, or the "Projects" heading while that section is collapsed | DogEar asks, then adds the folders as projects. The project on screen stays. Dropped on a [project group](#project-groups) or on one of its projects, they join that group |
 | The file tree | The files and folders are [copied there](#copying-into-the-file-tree) |
 | A dialog, Settings, the Ctrl+P box or a menu | Nothing |
 
@@ -438,7 +515,7 @@ A network path is looked at only once you drop it.
 
 A path is quoted by the rules of the tab's shell, such as PowerShell, cmd or Git Bash, or for Claude Code when it runs there, so that characters such as `&`, `$` or `%` in a name are not taken as commands or expanded. Several paths are separated by spaces. DogEar tells the shell by the name of the program the tab starts. A shell that you start by hand inside it gets the quoting of the outer one, and a shell that DogEar does not know gets plain double quotes, so read the line before you press Enter.
 
-In a tab that runs WSL, because the profile's command or the `shell` setting starts `wsl`, paths are written as `'/mnt/c/...'`, always in single quotes. Claude tabs are never treated this way.
+In a tab that runs WSL, because the profile's command starts `wsl`, or because the `shell` setting does and the tab has no [shell of its own](#run-as-the-tabs-shell), paths are written as `'/mnt/c/...'`, always in single quotes. Claude tabs are never treated this way.
 
 Paths from Explorer are written in full. A file or folder dragged from DogEar's own file tree or tab bar is written relative to the folder the tab started in, if it is inside that folder. After `cd` to another folder, such a path may not point to the file.
 
@@ -512,13 +589,48 @@ In its fullscreen interface Claude Code takes the mouse and copies by itself, so
 
 ## Settings
 
-The gear above the project list opens the settings screen: the launch profiles, the general options, the appearance, copying and pasting, the optional tracking of sessions started by hand and About. What is typed there and not saved is kept until you save or cancel it, or close the app.
+The gear next to the Sessions button, at the top of the sidebar, opens the settings screen: the launch profiles, the general options, the appearance, copying and pasting, the optional tracking of sessions started by hand and About. What is typed there and not saved is kept until you save or cancel it, or close the app.
 
 ### Launch profiles
 
-Profiles can be added, edited, deleted and reordered; their order is the order of the + menu. Each has a name, a command, whether it starts Claude Code, environment variables and an optional colour. The Shell profile cannot be deleted and has no command. A changed profile is used the next time a tab starts. Tabs of a deleted profile keep running and come back as Shell.
+Profiles can be added, edited, deleted and reordered; their order is the order of the + menu. Each has a name, a command, whether it starts Claude Code, environment variables and an optional colour. The Shell profile cannot be deleted and has no command. A changed profile is used the next time a tab starts. Tabs of a deleted profile go on running what they run, and at their next start they are Shell tabs, with the default shell.
 
 Environment variables are stored unencrypted in DogEar's settings file, and so are the extra settings described below. Keep that in mind before you put a key there.
+
+#### Profiles for the shells on this computer
+
+When DogEar starts without a settings file, as at its first start, it adds a profile for each shell it finds: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and each WSL distribution. It looks at the `PATH`, the usual install folders and the registry, and starts none of them. Docker's own distributions (`docker-desktop`) are left out, and so is a distribution whose name has a space or another character besides letters, digits, `.`, `_` and `-`. The default shell is left out too, because the Shell profile starts it.
+
+An update from an earlier version adds nothing by itself. "Find shells…" under "Launch profiles" in Settings lists the shells with the command each profile would have, and "Add profiles" adds those you tick. Your other profiles are not changed.
+
+A shell that a profile already starts is marked "Already a profile". What counts is the program the command runs, whatever its arguments: any `pwsh`, `powershell` or `cmd`, the `bash.exe` or `git-bash.exe` of a Git installation, or `wsl` for the same distribution, where `wsl` alone means the default one. So a profile `cmd /c npm start` counts as Command Prompt. Claude profiles do not count.
+
+#### Run as the tab's shell
+
+A profile with a command normally runs it inside the default shell, which stays when the command ends. For a command that starts a shell, that means two shells: closing the tab asks even when the inner one is idle, and `exit` brings you back to the outer one. "Run as the tab's shell" avoids this. The tab runs the command's program itself, and the default shell plays no part. The profiles that DogEar makes for shells have it ticked. It is not ticked on profiles you already had, and Claude profiles do not have it.
+
+When the program is PowerShell 7, Windows PowerShell, `cmd` or Git Bash waiting for commands, such a tab behaves like a Shell tab: it shows a chevron when it is free and a triangle while something runs in it, and closing it asks only then. With any other program, or with one of these shells given something to run and then end, as in `cmd /c`, the tab always counts as busy, and closing it asks.
+
+`exit` closes the tab if the program ends with exit code 0, and otherwise the tab stays with its text. A program that ends with code 0 before you have typed anything also leaves the tab and its text, so you can read what it wrote. A dropped path is quoted for the program of the command.
+
+The command is read like this:
+
+- The program comes first, in quotes if its path has a space, with or without a `&` before it. A name without a folder is looked for on the `PATH`. A path has to be a full one.
+- The rest is split into arguments as Windows programs split a command line: double quotes keep words together. Single quotes do not, except for Git Bash, which reads the command line itself.
+- Variables such as `%USERPROFILE%` or `$env:USERPROFILE` are not expanded.
+
+The tab does not start, and says why after "could not start:", when:
+
+- the program is not found, or its path is not a full one;
+- the file is a script, such as `.cmd`, `.bat` or `.ps1`, because only a program can be a tab's shell;
+- the program opens a window of its own, as `git-bash.exe` does;
+- a double quote is not closed;
+- `cmd`, `wsl` or Git Bash would not get the command as it is written. Keeping quotes only around a part that has a space avoids this;
+- `wsl -d` names a distribution that is not installed.
+
+The tab keeps its profile, and uses the corrected command the next time it starts.
+
+What runs inside WSL, and in which folder, cannot be seen from Windows. A WSL tab that runs as the tab's shell therefore always counts as busy: closing it, or DogEar, asks and names `wsl.exe`. Links on paths are read from the folder the tab started in, and dropped paths are written as `/mnt/c/...`. A launcher from the Store, such as `ubuntu.exe`, is not recognised as WSL.
 
 ### Claude profiles set up in the form
 
@@ -530,6 +642,7 @@ A profile that starts Claude Code can use a command of your own, as described un
 | Model | `--model`: an alias such as `opus` or `sonnet`, or a full name |
 | Permission mode | `--permission-mode`, with the modes your version knows |
 | Interface | `CLAUDE_CODE_NO_FLICKER` in the tab's environment: "Claude's default", "Fullscreen" or "Classic". See [The mouse in Claude Code](#the-mouse-in-claude-code) |
+| Shell for commands | `defaultShell` in `--settings`: "Claude's default", "Bash" or "PowerShell", described below |
 | Added to the system prompt | Text of any length, added after Claude's own system prompt |
 | Extra settings (JSON) | `--settings`: used on top of your own Claude settings, for this profile only |
 | MCP servers | Your usual ones, only those in a file you choose, or none. The last two also leave out the claude.ai connectors |
@@ -540,13 +653,17 @@ A profile that starts Claude Code can use a command of your own, as described un
 
 For example, a "Reviewer" profile could use the `plan` permission mode, disallow `Write` and `Edit`, and add "Review the changes. Report problems, do not fix them." to the system prompt. A "Docs" profile could use a cheaper model and no MCP servers.
 
+"Shell for commands" chooses the shell Claude Code uses for your `!` commands. "Claude's default" adds nothing. "Bash" and "PowerShell" are written as `defaultShell` into the profile's settings file, together with your "Extra settings (JSON)". "PowerShell" also sets `CLAUDE_CODE_USE_POWERSHELL_TOOL` to `1` there, because without it Claude Code goes on using Bash. That variable also gives Claude its PowerShell tool, so Claude's own commands can run in PowerShell too. The shell is PowerShell 7 if that is installed, and Windows PowerShell otherwise.
+
+The field wins over a `defaultShell` in your extra settings and, with "PowerShell", over that variable in the extra settings and among the profile's variables. It needs Claude Code 2.1.358 or newer. "Bash" means Git Bash: without Git for Windows, Claude Code uses PowerShell and does not say so.
+
 The form shows the exact commands that will start and resume Claude, the files they point to and the variable that "Interface" sets. The system prompt and the extra settings are written to files in `%APPDATA%\DogEar\profiles\`, so quotes, line breaks and `$` reach Claude as you typed them. Values of variables are hidden in the preview until you click "Show values".
 
 Every option is given again when a session is resumed. A [background session](#options-and-environment) that you open keeps the ones it was started with. The system prompt is another exception, on Claude's side: Claude Code keeps the one a conversation began with, so changed text applies to new conversations, and to existing ones only after they are compacted.
 
 DogEar adds its own plugin option and `--resume`, so extra arguments cannot contain `--resume`, `--continue`, `--session-id` and similar options, or one that has its own field. `--bare`, `--safe-mode` and `"disableAllHooks": true` are accepted with a warning: they turn off the hooks that DogEar uses to follow the session.
 
-Claude is never started with an option left out. If your version of Claude Code does not have one, or a value contains characters that the shell cannot pass on, the tab opens as a plain shell and says which field is the cause. The session is kept, and the tab resumes it once the profile is corrected. "Interface" is the exception: with a Claude Code older than 2.1.358 the field is greyed out, and Claude starts without the variable. Git Bash and programs that are `.cmd` or `.ps1` launchers refuse more values than PowerShell or cmd do with an `.exe`.
+Claude is never started with an option left out. If your version of Claude Code does not have one, or a value contains characters that the shell cannot pass on, the tab opens as a plain shell and says which field is the cause. The session is kept, and the tab resumes it once the profile is corrected. "Interface" and "Shell for commands" are the exceptions: with a Claude Code older than 2.1.358 the two fields are greyed out, and Claude starts without them. Git Bash and programs that are `.cmd` or `.ps1` launchers refuse more values than PowerShell or cmd do with an `.exe`.
 
 DogEar learns what your version of Claude Code has by asking the program itself, if its name starts with `claude` and it is an `.exe` or a `.cmd`. Fields it lacks are greyed out in the form. For any other program, all options are assumed to be there.
 
@@ -563,7 +680,7 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | Field | Default | Meaning |
 |---|---|---|
 | `version` | `3` | Format of the file. A file of a newer version is read as far as possible and not changed. |
-| `shell` | `null` | Name or full path of the shell. `null` picks `pwsh`, `powershell` or `cmd`, in that order. Used by new terminals. |
+| `shell` | `null` | Name or full path of the shell. `null` picks `pwsh`, `powershell` or `cmd`, in that order. Used by new terminals, except those of a profile that runs as the tab's shell. |
 | `defaultProfileId` | `"shell"` | Profile of a new tab opened without choosing one. |
 | `scrollback` | `5000` | Lines kept per terminal, 0 to 100000. Applies at once when saved on the settings screen. This has the largest effect on memory use. |
 | `webglLimit` | `8` | How many terminals may use the GPU renderer at once. The most recently used ones get it. File only. |
@@ -581,11 +698,11 @@ The same settings are in `%APPDATA%\DogEar\settings.json`, created on first star
 | `ctrlPOpensFiles` | `true` | Ctrl+P in a terminal opens the file box. With `false` it goes to the program in the terminal. |
 | `openFilesBeside` | `true` | In a split area, a file opened from a terminal goes to another pane. |
 | `idleAfterMinutes` | `60` | Minutes of waiting after which a Claude session is idle, 1 to 10080. |
-| `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`, and `claudeOptions` for a Claude profile set up with fields. |
+| `profiles` | Shell, Claude | Launch profiles: `id`, `name`, `command`, `kind` (`command` or `claude`), `launchTemplate`, `resumeTemplate`, `color` (`#rrggbb`), `env`, `ownShell` (`true` for a profile that runs as the tab's shell), and `claudeOptions` for a Claude profile set up with fields, where `commandShell` is `bash` or `powershell`. |
 
 A version 1 file gets the Claude profile added when it is first read. Before a file of an older version is rewritten, a copy is kept as `settings.v2.json`. If the file contains a mistake, the app says so, uses the defaults and leaves the file alone; saving from the settings screen then keeps a copy of it first. Until the file is corrected and DogEar restarted, or settings are saved, tabs with a Claude profile open as plain shells and keep their sessions, because the options of their profiles are not known. If the file was changed by something else while the app was open, a save is refused, the file is loaded again, and you can save once more.
 
-Projects, groups and tabs are stored in `state.json` in the same folder, with the split of each project and the other windows. A file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten, and a list saved by 0.2.x to `state.v3.json`. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
+Projects, groups and tabs are stored in `state.json` in the same folder, with the project groups (`projectGroups`, and `projectGroupId` on a project), the split of each project, the sections of the sidebar (`panels.sections`) and the other windows. A file of an older format is copied to `state.v1.json` or `state.v2.json` before it is rewritten, and a list saved by 0.2.x or 0.3.0 to `state.v3.json`. For a file tab it holds the path, the cursor position and the first line on screen. For Claude tabs it also holds the session ID (`claudeSessionId`), the session's name (`sessionTitle`), whether the session has had messages (`hadConversation`) and whether you have looked at it while it waited (`seen`); each project remembers `lastClaudeProfileId`. If that file is damaged, the app makes a copy of it before starting with an empty list. To use another folder, start the app with `--state-dir <path>`; `--claude-dir <path>` names another Claude Code folder.
 
 Every terminal gets three environment variables: `DOGEAR_TAB_ID`, which stays the same across restarts, `DOGEAR_STATE_DIR`, and `DOGEAR_PID`, the process ID of the app. In a [background session](#background-sessions) they can be those of another tab, so your own scripts should not rely on them there. A Claude profile with "Interface" set adds `CLAUDE_CODE_NO_FLICKER`. Profile variables cannot start with `DOGEAR_` or with `ORGANISATOR_`, the prefix of the old name.
 
@@ -614,9 +731,21 @@ An older version does not always understand what a newer one saved:
 
 - A `state.json` in a newer format is copied to `state.v<number>-<time>.json`, and DogEar starts with no projects and says why.
 - A `settings.json` in a newer format is read as far as possible and not changed.
-- In a format it knows, an older version ignores the fields it does not know and drops them when it next saves the file. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
+- In a format it knows, an older version ignores the fields it does not know. It drops those of `state.json` when it next saves that file, and keeps those of `settings.json`. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores and drops when it next saves the settings. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab. 0.3.0 keeps the formats of 0.2.x. Its `state.json` has new fields for the split panes and the windows, and its `settings.json` has one, `openFilesBeside`. Older versions ignore them and drop them when they next save.
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab. 0.3.0 keeps the formats of 0.2.x. Its `state.json` has new fields for the split panes and the windows, and its `settings.json` has one, `openFilesBeside`. Older versions ignore them. 0.3.1 keeps the formats of 0.3.0. Its `state.json` has new fields for the project groups and the sidebar's sections. In `settings.json`, a profile can have `ownShell`, and a Claude profile has a field for "Shell for commands".
+
+### Going back from 0.3.1
+
+0.3.0 and 0.2.x read the list of projects that 0.3.1 saves as it is, so you do not have to touch any file. Uninstall DogEar and run the older installer, or with the portable zip unpack the older version in place of 0.3.1. Projects, tab groups and tabs stay. You lose the project groups and the arrangement of the sidebar: the order of its sections, which of them were collapsed or hidden, and the height of "Past sessions". The height of the file tree stays. 0.2.x also loses the split panes and the windows.
+
+The older version drops these when it next saves the list, and 0.3.1 does not get them back by itself. If you may want the project groups again, copy `%APPDATA%\DogEar` somewhere safe before you go back. Putting the `state.json` from that copy back under 0.3.1, with DogEar closed, returns the groups, and loses what you changed in the list since.
+
+The first time 0.3.1 reads a list saved by 0.3.0 or 0.2.x, it keeps a copy beside it as `state.v3.json`, or as `state.v3-<time>.json` if a different file of that name is there. Going back does not need this copy.
+
+Older versions run the command of a profile with "Run as the tab's shell" inside the default shell, so closing such a tab asks even when its shell is idle, and `exit` returns to the default shell. They keep the setting in `settings.json`, and 0.3.1 finds it ticked again, even if you changed the command in between. The commands of the profiles that DogEar made are written for the default shell you had then. `pwsh`, `powershell` and `cmd` work under PowerShell and cmd alike. A command with a full path, such as the one for Git Bash, stops working there if the default shell has since changed between PowerShell and cmd. 0.3.1 runs it either way. A profile exported by an older version does not carry the setting.
+
+A choice made in "Shell for commands" stays in `settings.json`. 0.3.0 and 0.2.x ignore it, so Claude uses its own default shell there, and they show a notice that a Claude profile has options they do not know. To go back to 0.1.x, follow [Going back from 0.2.0](#going-back-from-020) as well.
 
 ### Going back from 0.3.0
 
@@ -649,11 +778,12 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 - If DogEar crashes or is killed, or the computer loses power, Claude Code gets no chance to leave. A fullscreen session that had just started may then count as a failed start.
 - A console window opened from a tab, for example with `start cmd`, closes with the tab. So does a Java program with a window that was started with `java -jar`.
 - A browser started without a window by a script may keep running after its tab is closed.
-- A command that runs inside the shell itself, such as `Start-Sleep`, does not count as a running program, so closing the tab does not ask first.
+- A command that runs inside the tab's shell itself, such as `Start-Sleep` in PowerShell or a batch file in `cmd`, does not count as a running program. This goes for Shell tabs too: the tab shows the chevron, and closing it does not ask first.
 - If the WebView2 page crashes, the app reloads it and all terminals start again. Windows of their own close and come back.
 - When the window gets narrower, a program that redraws a block of lines in place can leave repeated rows in the scrollback. The terminal rewraps the old lines into more rows, but the program moves up only as many lines as it printed, so the top of the old block stays.
 - Files copied in Explorer cannot be pasted into a terminal as paths. Drag them onto it instead.
 - Text and links dragged from another program are not accepted.
+- Closing a tab that [runs as the tab's shell](#run-as-the-tabs-shell) asks even when its program is idle, unless that is PowerShell, `cmd` or Git Bash waiting for commands. This includes WSL, inside which DogEar cannot see.
 - A dropped path can be quoted for the wrong program. A shell started by hand inside a tab gets the quoting of the outer one, and DogEar does not always know whether Claude is running in a tab. A shell that DogEar does not know gets double quotes, which do not protect every character. The quoting for fish and tcsh has not been tried in those shells.
 - In cmd with delayed expansion turned on, `!name!` in a dropped path is still expanded. A path with two `%` signs is written with carets, which work at a cmd prompt and not when a running program reads the line. In PowerShell, a file named `--%` does not reach the program.
 - A selection is lost when a tab moves to a window of another size.
@@ -679,7 +809,7 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 - If you send a `!` command while Claude is working, the tab shows Claude as waiting for you while that command runs.
 - Some emoji made of several characters put the cursor in the wrong column.
 - A URL that a program breaks across two lines may open incomplete.
-- Past sessions lists only the default Claude folder, not the one of a profile that sets its own `CLAUDE_CONFIG_DIR`.
+- Past sessions and its search cover only the default Claude folder, not the one of a profile that sets its own `CLAUDE_CONFIG_DIR`.
 - Sessions are not recorded while Claude's settings turn all hooks off (`disableAllHooks`).
 - If the path of the app's folder contains `&` but no space, a Claude profile that runs a `.cmd` launcher from PowerShell does not start. Use `--state-dir` to choose another folder.
 - Two tabs can end up in the same Claude session, for example after `/resume` inside Claude. The tab bar marks them, and after a restart only the first resumes it; the other opens as a shell.

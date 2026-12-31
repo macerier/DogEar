@@ -32,6 +32,8 @@ export class PastSessions {
   });
   /** Only the answer to the latest question counts. */
   private asked = 0;
+  /** The sessions of the rows when search results are shown instead of the list. */
+  private shown: string[] | null = null;
 
   constructor(private list: (projectId: string) => Promise<PastSession[]>) {}
 
@@ -48,10 +50,26 @@ export class PastSessions {
     if (get(this.state).open) void this.load();
   }
 
-  toggle(): void {
-    const open = !get(this.state).open;
+  /** Whether the list is on screen; it is read each time it comes there. */
+  setOpen(open: boolean): void {
+    if (open === get(this.state).open) return;
     this.patch({ open });
     if (open) void this.load();
+  }
+
+  /** What the rows are, top to bottom. */
+  rows(): string[] {
+    return this.shown ?? get(this.state).sessions.map((s) => s.id);
+  }
+
+  /** Null: the list again. What is no longer a row leaves the selection. */
+  setShown(shown: string[] | null): void {
+    if (!shown && !this.shown) return;
+    this.shown = shown;
+    const { selected } = get(this.state);
+    const rows = new Set(this.rows());
+    const kept = selected.filter((id) => rows.has(id));
+    if (kept.length !== selected.length) this.patch({ selected: kept });
   }
 
   clearSelection(): void {
@@ -67,10 +85,11 @@ export class PastSessions {
 
   /** Shift+click: everything from the anchor, or from `from` when there is none, to the row. */
   pickTo(id: string, from: string = id): void {
-    const { sessions, anchor } = get(this.state);
-    const start = sessions.some((s) => s.id === anchor) ? anchor! : from;
-    const ends = [start, id].map((end) => sessions.findIndex((s) => s.id === end));
-    const range = sessions.slice(Math.min(...ends), Math.max(...ends) + 1).map((s) => s.id);
+    const { anchor } = get(this.state);
+    const rows = this.rows();
+    const start = anchor !== null && rows.includes(anchor) ? anchor : from;
+    const ends = [start, id].map((end) => rows.indexOf(end));
+    const range = rows.slice(Math.min(...ends), Math.max(...ends) + 1);
     this.patch({ selected: range, anchor: start });
   }
 
@@ -91,7 +110,8 @@ export class PastSessions {
         status: "ready",
         sessions,
         loadedAt: Date.now(),
-        selected: get(this.state).selected.filter((id) => listed.has(id)),
+        // Search results are not of this list alone.
+        selected: get(this.state).selected.filter((id) => !!this.shown || listed.has(id)),
       });
     } catch (error) {
       if (asked === this.asked) this.patch({ status: "error", sessions: [], error: String(error) });
@@ -126,8 +146,11 @@ export function relativeDate(iso: string | null, now: number): string {
   return unit ? `${Math.floor(seconds / unit[0])} ${unit[1]} ago` : "just now";
 }
 
+/** Made once: making one costs far more than using it. */
+const EXACT = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
 export function exactDate(iso: string | null): string {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return "";
-  return new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return EXACT.format(at);
 }

@@ -412,6 +412,10 @@ async function shoot() {
         await app.sees(one, /localhost:5173/, 30_000);
       }
     }
+    // [group of projects, colour, its projects, by their place in the demo]
+    for (const [name, color, members] of [["Web shop", "#5fbf87", [0, 1]], ["Side projects", "#b490ea", [2]]]) {
+      await app.command(one, "projectGroupCreate", name, color, members.map((i) => projects[i]));
+    }
     await app.command(one, "projectActivate", projects[0]);
     await app.command(one, "tabActivate", tabs[0].tab);
     await app.sees(one, /Do you want to proceed/, 30_000);
@@ -421,7 +425,7 @@ async function shoot() {
       const status = { tabId: tab, state: name, attention: false, background: false, ...more };
       await app.evaluate(one, `__dogear.applyStatus({ ...${JSON.stringify(status)}, since: Date.now() - ${minutes * 60_000 + 5000} })`);
     }
-    await app.evaluate(one, "__dogear.past.toggle()");
+    await app.evaluate(one, "__dogear.toggleSection('past')");
     await until("the past sessions", () => app.evaluate(one, `document.body.textContent.includes(${JSON.stringify(past.at(-1)[0])})`));
 
     // The native scrollbar under xterm's own one shows an arrow in the corner.
@@ -441,8 +445,8 @@ async function shoot() {
     await app.evaluate(one, "__dogear.focusTerminal()");
     await capture("screenshot-main.png");
 
-    await app.evaluate(one, "__dogear.past.toggle()");
-    await viewport(1280, 780);
+    await app.evaluate(one, "__dogear.toggleSection('past')");
+    await viewport(1280, 900);
     await app.press(one, "A", "KeyA", 65, { modifiers: 2 | 8 });
     await until("the Sessions view", async () => (await app.ui(one)).sessionsOpen);
     await app.evaluate(one, "document.activeElement?.blur()");

@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { PaneInfo } from "../lib/panes/header";
   import BackgroundMark from "./BackgroundMark.svelte";
+  import ExitMark from "./ExitMark.svelte";
   import FileIcon from "./FileIcon.svelte";
   import FileMark from "./FileMark.svelte";
   import StatusDot from "./StatusDot.svelte";
+  import TwinMark from "./TwinMark.svelte";
 
   let {
     tab,
@@ -49,8 +51,8 @@
     <span class="text">{info.title}</span>
     {#if info.behind}<BackgroundMark activity={info.behind} />{/if}
     {#if info.file}<FileMark info={info.file.info} />{/if}
-    {#if info.twin}<span class="twin" role="img" aria-label={info.twin}>⧉</span>{/if}
-    {#if info.code}<span class="code">{info.code}</span>{/if}
+    {#if info.twin}<TwinMark text={info.twin} />{/if}
+    {#if info.code}<ExitMark text={info.code} />{/if}
   </button>
   <button
     class="action maximise"
@@ -116,15 +118,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .twin {
-    flex: none;
-    color: var(--warn);
-  }
-  .code {
-    flex: none;
-    color: var(--error);
-    font-size: 11px;
   }
   .action {
     display: inline-flex;

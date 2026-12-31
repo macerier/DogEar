@@ -258,6 +258,60 @@ async function fromTheTerminal(dir) {
   await quit(one);
 }
 
+async function projectsAndTabs(dir) {
+  const world = setUp(dir);
+  const [other] = folders(dir, "notebook");
+  put(join(other, "page.txt"), "page\n");
+  const one = await start(world);
+  const notebook = await addProject(one, other, 1);
+  const far = notebook.activeTabId;
+  await js(one, `__dogear.renameTab(${json(far)}, "shop server")`);
+  const shop = await addProject(one, world.project, 1);
+  await app.sees(one, />/);
+
+  const chosen = () => js(one, `document.querySelector("[role=option][aria-selected=true]")?.textContent ?? ""`);
+  const groups = () => js(one, `[...document.querySelectorAll("#quick-open-list [role=group]")].map((g) => g.getAttribute("aria-label"))`);
+  const project = async () => (await app.ui(one)).snapshot.activeProjectId;
+  const box = async (typed) => {
+    await ctrl(one, "p");
+    await until("the Ctrl+P box", () => js(one, `document.activeElement?.getAttribute("role") === "combobox"`));
+    if (typed) await insert(one, typed);
+  };
+
+  // Nothing typed: only the files.
+  await box();
+  await until("the files", async () => /\.(txt|php)/.test(await chosen()));
+  check(json(await groups()) === json(["Files"]), `with nothing typed: ${json(await groups())}`);
+
+  // The best file stays first; Tab jumps to the projects.
+  await insert(one, "o");
+  await until("the projects under the files", async () => (await groups()).includes("Projects"));
+  await until("the file", async () => (await chosen()).includes("old.txt"));
+  await key(one, "Tab", 9);
+  await until("the jump", async () => (await chosen()).includes("notebook"));
+  await escape(one);
+
+  // A tab of the other project, by its name; Enter goes there.
+  await box("shop server");
+  await until("the tab of the other project", async () => (await chosen()).includes("shop server"));
+  await enter(one);
+  await until("that tab", async () => (await project()) === notebook.id && (await activeTab(one)).id === far);
+
+  // A project by its name, from the terminal of another one.
+  await app.sees(one, />/);
+  await box("shop");
+  await until("the projects", async () => (await groups()).includes("Projects"));
+  await js(one, `[...document.querySelectorAll("[role=group][aria-label=Projects] [role=option]")][0].click()`);
+  await until("the project", async () => (await project()) === shop.id);
+
+  // And back, with the keyboard only.
+  await box("notebook");
+  await until("the other project", async () => (await chosen()).includes("notebook"));
+  await enter(one);
+  await until("the other project to be active", async () => (await project()) === notebook.id);
+  await quit(one);
+}
+
 async function restart(dir) {
   const world = setUp(dir);
   const { at } = world;
@@ -573,6 +627,7 @@ async function upgradeFrom011(dir) {
 export default [
   ["editor: open from the tree, completion, save byte for byte, changes on disk", filesAndSaving],
   ["editor: Ctrl+P and Ctrl+click from a real shell", fromTheTerminal],
+  ["editor: Ctrl+P goes to a project or a tab", projectsAndTabs],
   ["editor: file tabs, view and unsaved text across restarts", restart],
   ["editor: closing tabs and groups with unsaved text", closingAndGroups],
   ["editor: rename, delete and terminals from the tree", throughTheTree],

@@ -62,6 +62,14 @@ fn profile_of<'a>(settings: &'a Settings, id: &str) -> Option<&'a Profile> {
     settings.profiles.iter().find(|p| p.id == id)
 }
 
+/// The command of a profile whose program is the tab's own shell. Never for a
+/// Claude profile.
+pub fn own_shell(settings: &Settings, profile_id: &str) -> Option<String> {
+    profile_of(settings, profile_id)
+        .and_then(Profile::own_shell_command)
+        .map(String::from)
+}
+
 pub fn is_claude(settings: &Settings, profile_id: &str) -> bool {
     profile_of(settings, profile_id).is_some_and(|p| p.kind == ProfileKind::Claude)
 }
@@ -171,7 +179,16 @@ pub fn clean_up_files(state_dir: &Path, settings: &Settings) -> std::io::Result<
         .profiles
         .iter()
         .filter_map(Fields::of)
-        .map(|fields| (fields.id, options::files(fields.options)))
+        .map(|fields| {
+            // With and without "Shell for commands": an older Claude Code gets the latter.
+            let without = ClaudeOptions {
+                command_shell: None,
+                ..fields.options.clone()
+            };
+            let mut files = options::files(fields.options, None);
+            files.extend(options::files(&without, None));
+            (fields.id, files)
+        })
         .collect();
     let current: Vec<(&str, &[ProfileFile])> = current
         .iter()
@@ -899,6 +916,35 @@ mod tests {
         let shell = plan(dir.path(), &settings, &tab("shell", None), None, "");
         assert_eq!((shell.launch.command, shell.launch.notice), (None, None));
         assert_eq!(shell.session, None);
+    }
+
+    #[test]
+    fn a_claude_tab_is_never_given_a_shell_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.profiles.push(Profile {
+            id: "bash".into(),
+            command: Some("bash --login".into()),
+            own_shell: true,
+            ..Profile::default()
+        });
+        assert_eq!(
+            own_shell(&settings, "bash").as_deref(),
+            Some("bash --login")
+        );
+        assert_eq!(own_shell(&settings, SHELL_PROFILE_ID), None);
+        assert_eq!(own_shell(&settings, "gone"), None);
+        // A flag written into a Claude profile by hand changes nothing of its start.
+        let tab = tab("claude", Some(ONE));
+        let before = plan(dir.path(), &settings, &tab, None, "--plugin-dir p");
+        for profile in &mut settings.profiles {
+            profile.own_shell = true;
+        }
+        assert_eq!(own_shell(&settings, "claude"), None);
+        assert_eq!(
+            plan(dir.path(), &settings, &tab, None, "--plugin-dir p"),
+            before
+        );
     }
 
     #[test]

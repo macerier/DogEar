@@ -5,7 +5,8 @@ import type { Group, Project, Tab } from "../contract";
 export type Move =
   | { type: "tab"; id: string; groupId: string | null; beforeTabId: string | null }
   | { type: "group"; id: string; beforeTabId: string | null }
-  | { type: "project"; id: string; toIndex: number };
+  | { type: "project"; id: string; groupId: string | null; beforeProjectId: string | null }
+  | { type: "projectGroup"; id: string; beforeProjectId: string | null };
 
 export const PALETTE = [
   { name: "Blue", color: "#6c95e0" },
@@ -107,8 +108,8 @@ export function nextGroupName(project: Project): string {
   }
 }
 
-/** The first colour of the palette that the project does not use yet, so that groups differ. */
-export function nextColor(project: Project): string {
-  const free = PALETTE.find((c) => !project.groups.some((g) => g.color === c.color));
-  return (free ?? PALETTE[project.groups.length % PALETTE.length]).color;
+/** The first colour of the palette that is not used yet, so that groups differ. */
+export function nextColor(groups: Group[]): string {
+  const free = PALETTE.find((c) => !groups.some((g) => g.color === c.color));
+  return (free ?? PALETTE[groups.length % PALETTE.length]).color;
 }

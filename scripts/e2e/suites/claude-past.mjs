@@ -38,7 +38,9 @@ const rows = (one, expected) =>
     throw new Error(`listed: ${titles.join(", ")}`);
   });
 
-const openPast = (one) => app.evaluate(one, `${SECTION}.querySelector("h2 button").click()`);
+// The section is kept open over a restart, so a click would close it then.
+const openPast = (one) =>
+  app.evaluate(one, `void ${SECTION}.querySelector("h2 button[aria-expanded=false]")?.click()`);
 
 const openRow = (one, title) =>
   app.evaluate(

@@ -22,6 +22,7 @@ mod profiles;
 mod recycle;
 mod same_project;
 mod session_delete;
+mod session_search;
 mod sessions;
 mod state;
 mod tracker;
@@ -99,6 +100,7 @@ pub fn run() {
             profiles::pick_file,
             profiles::profile_preview,
             profiles::claude_capabilities,
+            profiles::shells_found,
             profiles::profiles_export,
             profiles::profiles_import_read,
             commands::path_kinds,
@@ -117,6 +119,10 @@ pub fn run() {
             commands::project_remove,
             commands::project_activate,
             commands::project_move,
+            commands::project_group_create,
+            commands::project_group_update,
+            commands::project_group_delete,
+            commands::project_group_move,
             commands::tab_create,
             commands::tab_close,
             commands::file_tab_open,
@@ -180,6 +186,8 @@ pub fn run() {
             session_delete::sessions_delete_plan,
             session_delete::sessions_delete,
             session_delete::session_reveal,
+            session_search::sessions_search,
+            session_search::sessions_search_cancel,
             files::dir_list,
             files::file_open,
             files::file_stamp,
@@ -214,6 +222,7 @@ pub fn run() {
             tracker::spawn(state.clone(), app.handle().clone());
             app.manage(state);
             app.manage(work_windows::Shown::default());
+            app.manage(session_search::Searches::default());
             app.manage(files::Files::new(app.handle(), &location.dir));
             window::create(app.handle(), &location)?;
             if let Some(window) = app.get_webview_window(window::LABEL) {
@@ -231,6 +240,7 @@ pub fn run() {
                     app.shutdown();
                 }
                 files::close(handle);
+                session_search::close(handle);
                 // The single-instance guard is let go by now; the new process waits for the
                 // state folder.
                 if let Some(app) = handle.try_state::<state::Shared>() {
