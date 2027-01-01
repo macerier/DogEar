@@ -30,7 +30,7 @@ pub(crate) fn string(path: &Path) -> String {
 
 /// Absolute, `.` and `..` worked out as Windows does when it opens the path, and each part
 /// spelled as its folder has it; links keep their own names.
-pub(crate) fn on_disk(path: &Path) -> PathBuf {
+pub fn on_disk(path: &Path) -> PathBuf {
     let path = plain(path);
     let path = std::path::absolute(&path).unwrap_or(path);
     let mut built = PathBuf::new();

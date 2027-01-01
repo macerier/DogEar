@@ -18,6 +18,7 @@ mod geometry;
 mod history;
 mod instance;
 mod links;
+mod open_default;
 mod profiles;
 mod recycle;
 mod same_project;
@@ -190,12 +191,14 @@ pub fn run() {
             session_search::sessions_search_cancel,
             files::dir_list,
             files::file_open,
+            files::image_read,
             files::file_stamp,
             files::file_save,
             files::file_create,
             files::path_rename,
             files::path_recycle,
             files::path_reveal,
+            open_default::path_open_default,
             files::files_watch,
             files::quick_open_start,
             files::quick_open_query,

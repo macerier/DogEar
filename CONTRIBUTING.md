@@ -59,6 +59,10 @@ npm run e2e -- "F6"
 
 A test, a probe or a script stops only processes it started, through a handle it holds or a Job Object. Never stop one by name, never run `taskkill /T`, and never stop a tree put together from parent PIDs alone. Windows reuses PIDs, so such a kill can land on someone else's process.
 
+### Opening files through Windows
+
+Opening a file through the Windows associations is tested only through a seam: the tests check what would have gone to Windows, and the e2e build records the path and opens nothing. Do not test it with a real call. Windows starts the associated app, its "Pick an app" list and the default terminal on the interactive desktop, whatever desktop the test runs on.
+
 ### Running the real Claude Code
 
 Anything that starts the real Claude Code, whether a script, a build of DogEar under test or a quick experiment of your own, has to run on a configuration folder used for nothing else. Never run it on your own.
@@ -165,6 +169,16 @@ For the sidebar, project groups and search:
 - `src-tauri/src/session_search.rs` has the commands and scopes of the search, and `src/lib/state/sessionSearch.ts` decides when it runs.
 - `src-tauri/crates/dogear-pty/src/installed.rs` finds the shells of the computer, and `own_shell.rs` there reads the command of a profile that runs as the tab's shell.
 - `src/lib/state/markWords.ts` has the words of the marks and `src/components/legend.ts` the list of them. `legend.svelte.test.ts` fails when a new state or `*Mark` component is missing from it.
+
+For images, "Open in default app" and the questions:
+
+- `src-tauri/crates/dogear-files/src/image.rs` tells pictures by their content and reads the bytes of one.
+- `src/components/ImageView.svelte` draws a picture, fitted or zoomed. It is loaded with the first one.
+- `src-tauri/src/open_default.rs` opens a file as Explorer does, and says which types Windows would run. The e2e build starts nothing: it appends the verb and the path to the file that `DOGEAR_E2E_OPENED` names.
+- `src/components/FileElsewhere.svelte` has the buttons "Open in default app" and "Reveal in Explorer".
+- `src/lib/files/shownName.ts` writes out the characters of a name that cannot be seen or that turn text around.
+- `src/lib/state/dialogDefault.ts` says which button of a question has the focus.
+- `src/components/dialogKeys.ts` ignores an Enter or Space held or pressed as a question appears.
 
 One page draws all the windows. Code that touches the DOM takes the document and window of the element it works on, because the global `document` and `window` are those of the main window.
 

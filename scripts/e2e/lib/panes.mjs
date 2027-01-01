@@ -43,7 +43,7 @@ export const layoutOf = (one) =>
       const editors = {};
       for (const e of document.querySelectorAll(".editing:not(.off)")) editors[e.dataset.tab] = plain(e);
       const headers = {};
-      for (const e of document.querySelectorAll(".frame:not([hidden])")) headers[e.dataset.pane] = plain(e);
+      for (const e of document.querySelectorAll(".frame[data-pane]:not([hidden])")) headers[e.dataset.pane] = plain(e);
       const separators = [...document.querySelectorAll("[role=separator]")].map(plain);
       const keys = document.activeElement;
       return { area: plain(document.querySelector("[data-pane-area]")), terminals, editors, headers, separators,

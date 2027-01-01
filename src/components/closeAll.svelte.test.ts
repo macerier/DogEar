@@ -186,7 +186,7 @@ describe("the menus", () => {
 });
 
 describe("the question", () => {
-  it("says how many, lists by kind, and Enter is on Cancel", async () => {
+  it("says how many, lists by kind, and Enter closes them", async () => {
     const all = await shown();
     all.backend.busy = { a: ["node.exe"], c: ["git.exe"] };
     await all.app.closeOtherTabs("d");
@@ -197,7 +197,7 @@ describe("the question", () => {
     expect(text).toContain("These processes are still running and will be stopped:");
     expect(text).toContain("node.exe");
     expect(text).not.toContain("Past sessions");
-    expect(document.activeElement!.textContent).toBe("Cancel");
+    expect(document.activeElement!.textContent!.trim()).toBe("Close 3 tabs");
     expect(document.querySelector("dialog .primary")!.textContent).toBe("Close 3 tabs");
   });
 

@@ -228,8 +228,10 @@
           tabId={slot.tab}
           {look}
           active={slot.tab === tab?.id}
+          shown={!off}
           root={project && !project.missing ? project.path : null}
           copy={(text) => app.copyText(text)}
+          openDefault={(path) => void app.openInDefaultApp(path)}
         />
       </div>
     {/each}

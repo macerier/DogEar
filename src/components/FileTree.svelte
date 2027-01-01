@@ -17,6 +17,7 @@
     confirmDelete,
     copy,
     onterminal,
+    onopendefault,
     onrenamed,
     ondeleted,
     onfind,
@@ -33,6 +34,8 @@
     confirmDelete: (path: string, kind: "dir" | "file") => boolean | Promise<boolean>;
     copy: (text: string) => void;
     onterminal: (dir: string) => void;
+    /** With the program Windows has for the file. */
+    onopendefault: (path: string) => void;
     onrenamed?: (from: string, to: string) => void;
     ondeleted?: (path: string) => void;
     /** Adds the button of the Ctrl+P box. */
@@ -186,7 +189,10 @@
       { label: "New file…", run: () => void tree.startNew(folder) },
       { label: "Rename…", run: () => tree.startRename(row.path) },
       { label: "Delete", run: () => void remove(row) },
-      { label: "Reveal in Explorer", separated: true, run: () => void tree.showInExplorer(row.path) },
+      ...(row.kind === "file"
+        ? [{ label: "Open in default app", separated: true, run: () => onopendefault(row.path) }]
+        : []),
+      { label: "Reveal in Explorer", separated: row.kind !== "file", run: () => void tree.showInExplorer(row.path) },
       { label: "Copy path", run: () => copy(row.path) },
       { label: "Copy relative path", run: () => copy(relativeTo(root, row.path)) },
       { label: "Open terminal here", separated: true, run: () => onterminal(folder) },

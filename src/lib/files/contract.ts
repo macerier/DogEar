@@ -35,6 +35,8 @@ export interface OpenedText {
 export type Opened =
   | OpenedText
   | { kind: "binary"; path: string; size: number }
+  /** A picture by its content; `imageRead` gives its bytes. */
+  | { kind: "image"; path: string; size: number; modified: number; mime: string }
   | { kind: "tooLarge"; path: string; size: number }
   | { kind: "missing"; path: string };
 
@@ -44,6 +46,12 @@ export type SaveResult =
   | { kind: "changed" }
   /** The encoding of the file lacks this character; nothing was written. */
   | { kind: "unencodable"; character: string };
+
+/**
+ * `runs`: Windows would run the file and that was not agreed to; nothing was started. `path` is the
+ * one that would be opened, spelled as on disk.
+ */
+export type OpenedDefault = { kind: "opened" | "missing" | "noApp" } | { kind: "runs"; path: string };
 
 export interface DirEntry {
   name: string;
@@ -92,6 +100,8 @@ export interface FilesBackend {
   /** Folders first, then by name. Of one folder, not of what is under it. */
   dirList(root: string, dir: string): Promise<DirEntry[]>;
   fileOpen(path: string): Promise<Opened>;
+  /** The bytes of one picture; fails for anything else. */
+  imageRead(path: string): Promise<ArrayBuffer>;
   /** Null when there is no such file. `readOnly` is the flag, which changes no stamp. */
   fileStamp(path: string): Promise<(DiskStamp & { readOnly?: boolean }) | null>;
   /** `expected` is the file the edits were made on; null: there must be none, else `changed`. */
@@ -102,6 +112,8 @@ export interface FilesBackend {
   /** To the Recycle Bin. */
   pathRecycle(path: string): Promise<void>;
   pathReveal(path: string): Promise<void>;
+  /** With the program Windows has for it, as a double click does. A file, never a folder. */
+  pathOpenDefault(path: string, run: boolean): Promise<OpenedDefault>;
   /**
    * Replaces what was watched. Changes are told of `files` (all the open ones, inside `root` or not)
    * and of what is directly in the folders `shown`; the rest of `root` stays silent.

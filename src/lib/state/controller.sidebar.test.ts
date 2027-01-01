@@ -126,6 +126,82 @@ describe("paths in a terminal", () => {
   });
 });
 
+describe("the program Windows has for a file", () => {
+  it("is never reached by a link in a terminal, whatever the file is", async () => {
+    const { app, files, environments, state } = await setup();
+    const script = `${root}\\run.cmd`;
+    await files.fileCreate(root, "run.cmd");
+    const open = vi.spyOn(app, "openInDefaultApp");
+    for (const path of [script, two, `${outside}\\n.md`]) {
+      environments.get("t")!.openPath({ path, kind: "file", line: null, column: null });
+      await settle();
+    }
+    environments.get("t")!.openPath({ path: outside, kind: "dir", line: null, column: null });
+    await settle();
+    expect(open).not.toHaveBeenCalled();
+    expect(files.calls.filter((c) => c[0] === "pathOpenDefault")).toEqual([]);
+    expect(state().dialog).toBeNull();
+  });
+
+  it("gets a file at once, and one that would run only after a yes", async () => {
+    const { app, files, state } = await setup();
+    const script = `${root}\\run.cmd`;
+    await files.fileCreate(root, "run.cmd");
+    await app.openInDefaultApp(one);
+    expect(files.openedDefault).toEqual([one]);
+    expect(state().dialog).toBeNull();
+    expect(state().notices).toEqual([]);
+
+    await app.openInDefaultApp(script);
+    expect(state().dialog).toEqual({ type: "runFile", path: script });
+    app.cancelDialog();
+    await settle();
+    expect(files.openedDefault).toEqual([one]);
+
+    await app.openInDefaultApp(script);
+    await app.confirmDialog();
+    await settle();
+    expect(files.openedDefault).toEqual([one, script]);
+  });
+
+  it("asks about the path that will be opened, and opens that one", async () => {
+    const { app, files, state } = await setup();
+    const script = `${root}\\a-long-name.cmd`;
+    await files.fileCreate(root, "a-long-name.cmd");
+    vi.spyOn(files, "pathOpenDefault").mockResolvedValueOnce({ kind: "runs", path: script });
+    await app.openInDefaultApp(`${root}\\A-LONG~1.CMD`);
+    expect(state().dialog).toEqual({ type: "runFile", path: script });
+    await app.confirmDialog();
+    await settle();
+    expect(files.openedDefault).toEqual([script]);
+  });
+
+  it("says that the file on disk is opened when its tab has unsaved text", async () => {
+    const { app, files, state } = await setup();
+    await app.openFile(one);
+    await settle();
+    const doc = app.workspace.document(app.workspace.find(one)!)!;
+    doc.buffer!.apply([{ from: 0, to: 0, insert: "new " }], []);
+    doc.edited();
+    await app.openInDefaultApp(one);
+    expect(state().notices.map((n) => n.message)).toEqual([
+      expect.stringMatching(/ has unsaved changes: what is opened is the file on disk\.$/),
+    ]);
+    expect(files.openedDefault).toEqual([one]);
+  });
+
+  it("says when the file is gone or no app is set for it", async () => {
+    const { app, files, state } = await setup();
+    const said = () => state().notices.map((n) => n.message);
+    await app.openInDefaultApp(`${root}\\gone.txt`);
+    expect(said()).toContain("gone.txt does not exist anymore.");
+    files.noApp.add("ts");
+    await app.openInDefaultApp(one);
+    expect(said()).toContain("No app is set for this type of file.");
+    expect(files.openedDefault).toEqual([]);
+  });
+});
+
 describe("the file tree", () => {
   it("selects the file of the active tab only where its folders are expanded", async () => {
     const { app } = await setup();

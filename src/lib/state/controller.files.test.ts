@@ -4,6 +4,7 @@ import { FakeBackend, makeFileTab, makeGroup, makeProject, makeTab } from "../te
 import { FakeFiles, makeFormat } from "../testing/fakeFiles";
 import { FakeView } from "../testing/fakeView";
 import { AppController } from "./controller";
+import { defaultButton } from "./dialogDefault";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => {
@@ -816,6 +817,79 @@ describe("the only copy of a deleted file", () => {
     await run.app.workspace.flush();
     return files;
   }
+
+  describe("is never what Enter gives up", () => {
+    const button = (all: Awaited<ReturnType<typeof gone>>) => defaultButton(all.state().dialog!);
+
+    it.each([
+      ["closing a group", (app: AppController) => app.closeGroup("g")],
+      ["closing several tabs", (app: AppController) => app.closeOtherTabs(B)],
+      ["removing a project", (app: AppController) => app.removeProject("p1")],
+      ["closing the app with the state not saved", null],
+    ])("%s", async (_, close) => {
+      const all = await gone();
+      if (close) await close(all.app);
+      else {
+        all.backend.failing.add("statePersist");
+        all.backend.emitClose({ busy: [] });
+      }
+      await settle();
+      expect(button(all)).toBe("cancel");
+    });
+
+    it.each([
+      ["closing a group", (app: AppController) => app.closeGroup("g")],
+      ["removing a project", (app: AppController) => app.removeProject("p1")],
+    ])("also when %s has unsaved files to save", async (_, close) => {
+      const all = await gone();
+      await edit(all, B);
+      await close(all.app);
+      expect(button(all)).toBe("cancel");
+    });
+
+    it("is Save for its tab alone once edited, which writes the file back", async () => {
+      const all = await gone();
+      await edit(all, A);
+      await all.app.closeTab(A);
+      expect(button(all)).toBe("confirm");
+      await all.app.confirmDialog();
+      await settle();
+      expect(all.files.text(one)).toBe("edited\n");
+      expect(all.tabs()).toEqual([B]);
+    });
+
+    it("stays in its tab when that Save fails", async () => {
+      const all = await gone();
+      await edit(all, A);
+      await all.app.closeTab(A);
+      all.files.fail("fileSave", new Error("access denied"));
+      await all.app.confirmDialog();
+      await settle();
+      expect(all.tabs()).toEqual([A, B]);
+      expect(all.app.workspace.document(A)!.text()).toBe("edited\n");
+    });
+  });
+
+  it("is not lost by removing its project when it was deleted while the question was up", async () => {
+    const all = await setup(backendWith([makeTab("t"), makeFileTab(A, one)]));
+    all.backend.busy.t = ["node.exe"];
+    await all.app.activateTab(A);
+    await settle();
+    await all.app.removeProject("p1");
+    expect(all.state().dialog).toMatchObject({ type: "removeProject" });
+    expect(defaultButton(all.state().dialog!)).toBe("confirm");
+    all.files.remove(one);
+    await settle();
+    await all.app.confirmDialog();
+    await settle();
+    expect(all.called("projectRemove")).toEqual([]);
+    expect(all.app.workspace.document(A)!.text()).toBe("1\n");
+    expect(all.state().dialog).toMatchObject({ type: "removeProject", gone: ["p1: one.ts"] });
+    expect(defaultButton(all.state().dialog!)).toBe("cancel");
+    await all.app.confirmDialog();
+    await settle();
+    expect(all.called("projectRemove")).toHaveLength(1);
+  });
 
   it("goes without a question when its tab alone is closed", async () => {
     const all = await gone();

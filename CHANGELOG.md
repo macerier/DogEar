@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 (2027-01-01)
+
+- [Images](GUIDE.md#images) show as pictures: PNG, JPEG, GIF, WebP, BMP, ICO and AVIF, fitted into the pane or at actual size, with zoom. They reload when the file changes on disk. Before, their tab said that it was a binary file.
+- An SVG still opens as text, and now has a "Preview" button that draws it.
+- [Open in default app](GUIDE.md#open-in-default-app) opens a file as a double click in Explorer does. It is in the menus of files and file tabs and on the screens of files that DogEar does not open, and it asks first when Windows would run the file.
+- Changed: in a [question](GUIDE.md#answering-questions), Enter now does what you asked for and Esc cancels. Until 0.3.1, Enter meant "Cancel" on purpose. It still does when you close DogEar while programs run in its tabs or background sessions are listed, when a file would be run, when files or a profile would be deleted or files replaced, and when the question names a deleted file whose text exists only in DogEar. Otherwise, with unsaved changes Enter saves, and when you paste several lines it pastes.
+- 0.3.2 keeps the formats of 0.3.1, so you can go back without touching any file. 0.3.1 shows an image tab as a binary file.
+
 ## 0.3.1 (2026-12-31)
 
 - The sidebar has three [sections](GUIDE.md#the-sidebar), "Projects", "Past sessions" and "Files", which you can move, collapse, hide and resize, and DogEar remembers how you left them. "Past sessions" now sits between the projects and the files, and the gear has moved next to the Sessions button.

@@ -576,7 +576,7 @@ async function deletedInGroup(dir) {
   };
   await close();
   check((await dialog(one)).kinds.find((k) => k.kind === "gone")?.rows.length === 1, json(await dialog(one)));
-  check(await js(one, `document.querySelector("dialog").textContent.includes("is deleted on disk, the text is only here")`), "not said");
+  check(await js(one, `document.querySelector("dialog").textContent.includes("was deleted on disk. Its text exists only here")`), "not said");
   await answer(one, "Cancel");
   check((await allTabs(one)).length === 2 && (await text(one, ids[0])) === "a.txt\n", "Cancel did not keep the text");
   await close();

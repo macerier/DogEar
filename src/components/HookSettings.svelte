@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import type { AppController } from "../lib/state/controller";
   import { describeHook, withContext } from "../lib/state/hookPanel";
+  import { freshKeysOnly } from "./dialogKeys";
 
   let { app }: { app: AppController } = $props();
   // svelte-ignore state_referenced_locally
@@ -86,11 +87,12 @@
         {/each}
       </div>
     {/if}
-    <div class="actions">
-      <button class="primary" disabled={$hook.busy} onclick={() => void then(panel.confirm())}>
+    <!-- Enter confirms what was just asked for, but not a press that asked for the preview. -->
+    <div class="actions confirm" {@attach freshKeysOnly}>
+      <button data-next class="primary" disabled={$hook.busy} onclick={() => void then(panel.confirm())}>
         Confirm {preview.action === "install" ? "installation" : "removal"}
       </button>
-      <button data-next disabled={$hook.busy} onclick={() => void then(Promise.resolve(panel.cancel()))}>
+      <button disabled={$hook.busy} onclick={() => void then(Promise.resolve(panel.cancel()))}>
         Cancel
       </button>
     </div>
@@ -121,6 +123,11 @@
 <style>
   section:focus {
     outline: none;
+  }
+  /* The focus is put there after a click, where `:focus-visible` does not show. */
+  .confirm button:focus {
+    outline: 2px solid var(--bright);
+    outline-offset: 2px;
   }
   .diff {
     max-height: 260px;

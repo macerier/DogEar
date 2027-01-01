@@ -22,6 +22,10 @@ export interface FileInfo {
   mixedEol: boolean;
   problem: Problem | null;
   size: number;
+  /** Of a picture. */
+  image: { mime: string; modified: number } | null;
+  /** Grows when the text is taken from the disk. */
+  revision: number;
   /** Grows with every request to show a line. */
   reveal: number;
 }
@@ -131,6 +135,8 @@ export function createWorkspace(backend: FilesBackend, options: WorkspaceOptions
       mixedEol: !!doc.format?.oddBreaks.length,
       problem: doc.problem,
       size: doc.size,
+      image: doc.image,
+      revision: doc.revision,
       reveal,
     };
   }
@@ -233,6 +239,7 @@ export function createWorkspace(backend: FilesBackend, options: WorkspaceOptions
     clearTimeout(entry.timer);
     clearTimeout(entry.moved);
     clearTimeout(entry.retry);
+    entry.doc.dispose();
     failed(entry, false);
     entries.delete(entry.id);
     const { [entry.id]: _, ...files } = current.files;

@@ -30,6 +30,7 @@ async function show(files: Record<string, string>, confirm = true) {
     confirmDelete: vi.fn(() => confirm),
     copy: vi.fn(),
     onterminal: vi.fn(),
+    onopendefault: vi.fn(),
     onrenamed: vi.fn(),
     ondeleted: vi.fn(),
   };
@@ -93,11 +94,14 @@ describe("FileTree", () => {
       "New file…",
       "Rename…",
       "Delete",
+      "Open in default app",
       "Reveal in Explorer",
       "Copy path",
       "Copy relative path",
       "Open terminal here",
     ]);
+    offered.find((item) => item.label === "Open in default app")!.run!();
+    expect(props.onopendefault).toHaveBeenCalledWith(`${ROOT}\\b.md`);
     offered.find((item) => item.label === "Copy relative path")!.run!();
     offered.find((item) => item.label === "Open terminal here")!.run!();
     expect(props.copy).toHaveBeenCalledWith("b.md");

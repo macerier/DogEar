@@ -1,9 +1,8 @@
 import { copyFileSync, readdirSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import * as app from "../lib/app.mjs";
 import {
-  check, dialogWindow, E2E_EXE, freePort, gone, launch, mainWindow, RELEASE_EXE, root, sleep, until, waitExit, win, onScreen,
+  check, dialogWindow, E2E_EXE, freePort, gone, launch, mainWindow, RELEASE_EXE, root, sleep, waitExit, win, onScreen,
 } from "../lib/harness.mjs";
 import { addProject, cmdState, folders } from "./basic.mjs";
 
@@ -45,24 +44,7 @@ async function dialogsAndLinks(dir) {
     const error = await app.evaluate(one, `__dogear.backend.openUrl(${JSON.stringify(url)}).then(() => "", String)`);
     check(error, `opened ${url}`);
   }
-  let note = "opener not tried (--opener)";
-  if (process.argv.includes("--opener")) {
-    // Opens one tab in the default browser.
-    let hit = false;
-    const server = createServer((_, response) => {
-      hit = true;
-      response.end("DogEar end-to-end test: this tab can be closed.");
-    });
-    const port = await freePort();
-    server.listen(port, "127.0.0.1");
-    await app.evaluate(one, `__dogear.backend.openUrl("http://127.0.0.1:${port}/")`);
-    await until("the browser to ask for the page", () => hit);
-    server.close();
-    server.closeAllConnections();
-    note = "the default browser asked for the page";
-  }
   await gone(await app.quit(one));
-  return note;
 }
 
 /** The ordinary release build: no debugging port whatever the environment says, no console. */

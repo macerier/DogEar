@@ -138,6 +138,13 @@ pub async fn file_open(path: PathBuf) -> Answer<Opened> {
     disk(move || dogear_files::open(&path)).await
 }
 
+/// Raw bytes, not JSON: the page makes a picture of them.
+#[tauri::command]
+pub async fn image_read(path: PathBuf) -> Answer<tauri::ipc::Response> {
+    let bytes = disk(move || dogear_files::image_read(&path)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub async fn file_stamp(path: PathBuf) -> Answer<Option<Looked>> {
     disk(move || dogear_files::stamp(&path)).await

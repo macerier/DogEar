@@ -73,6 +73,15 @@ describe("HookSettings", () => {
     return { ...slow, component };
   }
 
+  it("starts the focus on the button that confirms", async () => {
+    await open(slowApply().app);
+    button("Install").focus();
+    button("Install").click();
+    await flush();
+    await flush();
+    expect(document.activeElement).toBe(button("Confirm installation"));
+  });
+
   it("can not be cancelled while it writes", async () => {
     const { release } = await confirming();
     expect(button("Cancel").disabled).toBe(true);
@@ -226,17 +235,17 @@ describe("closing with unsaved text", () => {
     mounted.push(mount(Dialogs, { target: document.body, props: { app } }));
     const rows = (...labels: string[]) => labels.map((label) => ({ id: label, label }));
     const kind = (...labels: string[]) => ({
-      ...{ kind: "gone" as const, title: "These files are deleted on disk, the text is only here:" },
-      ...{ alone: "is deleted on disk, the text is only here.", rows: rows(...labels) },
+      ...{ kind: "gone" as const, title: "These files were deleted on disk. Their text exists only here, and closing loses it:" },
+      ...{ alone: "was deleted on disk. Its text exists only here, and closing loses it.", rows: rows(...labels) },
     });
     const dialog = { type: "closeGroup" as const, name: "g", tabs: 2, kinds: [kind("a.txt")] };
     app.state.update((s) => ({ ...s, dialog }));
     await flush();
-    expect(document.querySelector("dialog")!.textContent).toContain("a.txt is deleted on disk, the text is only here");
+    expect(document.querySelector("dialog")!.textContent).toContain("a.txt was deleted on disk. Its text exists only here, and closing loses it.");
     expect(button("Close group")).toBeDefined();
     expect(button("Cancel")).toBeDefined();
     app.state.update((s) => ({ ...s, dialog: { ...dialog, kinds: [kind("a.txt", "b.txt")] } }));
     await flush();
-    expect(document.querySelector("dialog")!.textContent).toContain("deleted on disk, the text is only here:");
+    expect(document.querySelector("dialog")!.textContent).toContain("Their text exists only here, and closing loses it:");
   });
 });

@@ -104,6 +104,7 @@ export function tabItems(view: View, project: Project, tab: Tab, withPanes = tru
   const own: MenuItem[] = file
     ? [
         { label: "Copy path", run: () => app.copyText(file.path) },
+        { label: "Open in default app", run: () => void app.openInDefaultApp(file.path) },
         { label: "Reveal in Explorer", run: () => void app.revealFile(file.path) },
       ]
     : [{ label: "Rename", run: () => view.rename(tab.id) }];

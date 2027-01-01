@@ -317,7 +317,9 @@ async function tabBack(one, there, what) {
       throw new Error(`${what} is not reached by Shift+Tab; the keyboard is on ${at}, after ${JSON.stringify(walked)}`);
     }
     walked.push(await js(one, `document.activeElement?.tagName + "." + String(document.activeElement?.className).split(" ")[0]`));
-    await chord(one, "Shift+Tab");
+    // A focus the app still had to give, after a click or a split, can land after F6. A terminal
+    // keeps Shift+Tab, so the walk starts again.
+    await chord(one, walked.at(-1) === "TEXTAREA.xterm-helper-textarea" ? "F6" : "Shift+Tab");
     presses += 1;
   }
   return presses;

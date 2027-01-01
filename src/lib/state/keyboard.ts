@@ -18,8 +18,8 @@ export function focusOf(target: EventTarget | null): Focus {
   if (!isElement(target)) return "other";
   // xterm reads the keyboard through a textarea of its own.
   if (target.closest(".terminal")) return "terminal";
-  // CodeMirror, its search and go-to-line fields included.
-  if (target.closest(".cm-editor")) return "editor";
+  // CodeMirror, its search and go-to-line fields included, and a picture in its place.
+  if (target.closest(".cm-editor, [data-image]")) return "editor";
   return target.matches("input, textarea, select, [contenteditable]") ? "input" : "other";
 }
 

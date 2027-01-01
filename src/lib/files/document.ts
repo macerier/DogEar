@@ -88,7 +88,8 @@ function carryBreaks(base: string, mine: string, odd: TextFormat["oddBreaks"]): 
 }
 
 /** `draftUnread` is a tab whose draft could not be read: nothing is done until it can. */
-export type DocumentStatus = "loading" | "text" | "binary" | "tooLarge" | "missing" | "error" | "draftUnread";
+export type DocumentStatus =
+  | "loading" | "text" | "image" | "binary" | "tooLarge" | "missing" | "error" | "draftUnread";
 export type Problem =
   | { kind: "unencodable"; character: string }
   | { kind: "error"; message: string }
@@ -103,6 +104,17 @@ export interface Conflict {
   stamp: DiskStamp | null;
 }
 
+/** How long a picture may look broken or gone while a program writes it again. */
+export const IMAGE_SETTLE_MS = 1500;
+
+/** How a picture is looked at. Kept while DogEar runs, not saved. */
+export interface PictureLook {
+  /** Screen pixels of the page for one of the picture; null: fitted. */
+  zoom: number | null;
+  x: number;
+  y: number;
+}
+
 export type DraftSource = () => Promise<Draft | null>;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -114,8 +126,18 @@ const unedited = (draft: Draft) => draft.base?.hash === UNEDITED.hash;
 export class FileDocument {
   status: DocumentStatus = "loading";
   path: string;
-  /** Of a binary file or one too large to open. */
+  /** Of a picture, a binary file or one too large to open. */
   size = 0;
+  /** Of a picture: its type and when it was written. */
+  image: { mime: string; modified: number } | null = null;
+  /** Grows when the text is taken from the disk. */
+  revision = 0;
+  readonly pictureLook: PictureLook = { zoom: null, x: 0, y: 0 };
+  /** An SVG is shown as a picture, not as its text. */
+  preview = false;
+  /** Since when a picture has looked like something else. */
+  private doubted: number | null = null;
+  private lookAgain: ReturnType<typeof setTimeout> | undefined;
   format: TextFormat | null = null;
   readOnly: OpenedText["readOnly"] = null;
   conflict: Conflict | null = null;
@@ -148,6 +170,11 @@ export class FileDocument {
     private onChange: () => void = () => {},
   ) {
     this.path = path;
+  }
+
+  /** Its tab is gone: nothing is to be looked at any more. */
+  dispose() {
+    clearTimeout(this.lookAgain);
   }
 
   /** Holds something that is not on disk, or may: an unread draft counts. */
@@ -394,6 +421,7 @@ export class FileDocument {
   private hold(draft: Draft) {
     this.pending = null;
     this.status = "text";
+    this.image = null;
     this.format = draft.format;
     this.buffer = stringBuffer(draft.text, draft.format.oddBreaks);
     this.stamp = draft.base;
@@ -417,7 +445,10 @@ export class FileDocument {
     this.readBase = false;
     this.unread = false;
     this.status = opened.kind;
+    this.doubted = null;
+    this.image = opened.kind === "image" ? { mime: opened.mime, modified: opened.modified } : null;
     if (opened.kind === "text") {
+      this.revision++;
       this.buffer = stringBuffer(opened.text, opened.format.oddBreaks);
       this.saved = this.buffer.content();
       this.format = opened.format;
@@ -435,6 +466,7 @@ export class FileDocument {
   private take(disk: OpenedText) {
     const buffer = this.buffer!;
     buffer.apply(changesBetween(buffer.content().toString(), disk.text), disk.format.oddBreaks);
+    this.revision++;
     this.saved = buffer.content();
     this.readBase = false;
     this.unread = false;
@@ -459,7 +491,9 @@ export class FileDocument {
   private async checkNow() {
     if (this.status === "loading" || this.status === "draftUnread") return;
     if (this.status !== "text") {
-      this.adopt(await this.backend.fileOpen(this.path));
+      const opened = await this.backend.fileOpen(this.path);
+      if (this.status === "image" && this.passing(opened)) return;
+      this.adopt(opened);
       return;
     }
     if (this.unread) return this.look();
@@ -480,6 +514,25 @@ export class FileDocument {
       return;
     }
     this.see(await this.backend.fileOpen(this.path), stamp);
+  }
+
+  /**
+   * A picture that is being written again can be gone, empty or half there for a moment. It is
+   * kept, and looked at once more, so that no other screen comes in between.
+   */
+  private passing(opened: Opened): boolean {
+    const partial =
+      opened.kind === "missing" || opened.kind === "binary" || (opened.kind === "text" && opened.stamp.size === 0);
+    if (!partial) {
+      this.doubted = null;
+      return false;
+    }
+    if (this.doubted === null) {
+      this.doubted = Date.now();
+      // A little later, so that the time is over when it looks.
+      this.lookAgain = setTimeout(() => void this.check(), IMAGE_SETTLE_MS + 50);
+    }
+    return Date.now() - this.doubted < IMAGE_SETTLE_MS;
   }
 
   /** The first look at the file under the text of a draft. */

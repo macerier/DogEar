@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { LANGUAGE_NAMES, loadEditor, type Editor, type EditorLook, type EditorStatus } from "../lib/editor";
   import type { Workspace } from "../lib/files/workspace";
+  import FileElsewhere from "./FileElsewhere.svelte";
+  import type { ImageProblem } from "./ImageView.svelte";
 
   let {
     workspace,
@@ -10,6 +12,8 @@
     active = true,
     root = null,
     copy = (text) => void navigator.clipboard.writeText(text),
+    shown = true,
+    openDefault = () => {},
   }: {
     workspace: Workspace;
     tabId: string;
@@ -20,6 +24,9 @@
     root?: string | null;
     /** To the clipboard, for text that can no longer be saved. */
     copy?: (text: string) => void;
+    /** False while nothing of the pane is on screen: a picture is let go then. */
+    shown?: boolean;
+    openDefault?: (path: string) => void;
   } = $props();
 
   type Module = Awaited<ReturnType<typeof loadEditor>>;
@@ -39,16 +46,79 @@
   let compareHost = $state<HTMLElement>();
 
   const text = $derived(info?.status === "text");
+  const svg = $derived(info?.status === "text" && info.path.toLowerCase().endsWith(".svg"));
+  let preview = $derived(workspace.document(tabId)?.preview ?? false);
+  const previewing = $derived(svg && preview && !comparing);
+  const viewing = $derived(info?.status === "image" || previewing);
+  const pictureLook = $derived(info && workspace.document(tabId)?.pictureLook);
+  // A string of its own, so that the picture is read again only when this changes.
+  const pictureVersion = $derived(
+    previewing ? String(info!.revision) : `${info?.path}|${info?.image?.modified}:${info?.size}`,
+  );
+
+  // Loaded with the first picture.
+  let Picture = $state.raw<typeof import("./ImageView.svelte").default>();
+  let pictured = $state<{ focus(): void }>();
+  let pane = $state<HTMLElement>();
 
   /** Asked for before the file was on screen. */
   let wanted = false;
+  /** The keyboard was here when what the pane shows changed. */
+  let had = false;
   $effect(() => {
-    if (!active) wanted = false;
+    if (!active) wanted = had = false;
   });
 
+  /** Taken once. What had the keyboard gets it back only if the user has not gone elsewhere. */
+  function due(): boolean {
+    const at = pane?.ownerDocument.activeElement;
+    const back = had && (!at || at === pane!.ownerDocument.body || pane!.contains(at));
+    const yes = wanted || back;
+    wanted = had = false;
+    return yes;
+  }
+
   export function focus() {
-    if (editor && shownId === tabId) editor.focus();
+    if (viewing) {
+      wanted = !pictured;
+      pictured?.focus();
+    } else if (editor && shownId === tabId) editor.focus();
     else wanted = true;
+  }
+
+  $effect(() => {
+    if (!viewing || Picture) return;
+    import("./ImageView.svelte").then(
+      (loaded) => (Picture = loaded.default),
+      (error) => (failed = `The picture could not be shown: ${error}`),
+    );
+  });
+
+  // What had the keyboard goes when a file turns from a text into a picture, or back.
+  $effect.pre(() => {
+    void tabId;
+    void info?.status;
+    untrack(() => {
+      if (active && pane?.contains(pane.ownerDocument.activeElement)) had = true;
+    });
+  });
+
+  $effect(() => {
+    void tabId;
+    void info?.status;
+    if (!pictured) return;
+    untrack(() => due() && pictured!.focus());
+  });
+
+  function setPreview(on: boolean) {
+    preview = on;
+    const doc = workspace.document(tabId);
+    if (doc) doc.preview = on;
+  }
+
+  function togglePreview() {
+    setPreview(!preview);
+    void tick().then(focus);
   }
 
   onMount(() => {
@@ -99,10 +169,7 @@
       view.show(session);
       shownId = session ? id : null;
       language = session ? LANGUAGE_NAMES[session.language] : "";
-      if (session && wanted) {
-        wanted = false;
-        view.focus();
-      }
+      if (session && !previewing && due()) view.focus();
     });
   });
 
@@ -133,7 +200,11 @@
       const target = workspace.takeReveal(tabId);
       if (!target) return;
       sessionOf(tabId)?.reveal(target.line, target.column);
-      if (active) editor?.focus();
+      // A line is in the text, not in the picture of it.
+      if (previewing) {
+        setPreview(false);
+        void tick().then(() => active && editor?.focus());
+      } else if (active) editor?.focus();
     });
   });
 
@@ -171,7 +242,7 @@
 
   function back() {
     comparing = false;
-    editor?.focus();
+    void tick().then(focus);
   }
 
   function answer(keep: boolean) {
@@ -182,7 +253,7 @@
 
   function save(encoding?: "utf-8") {
     void workspace.save(tabId, { encoding });
-    editor?.focus();
+    focus();
   }
 
   function toggleWrap() {
@@ -199,9 +270,46 @@
   };
 
   const megabytes = (size: number) => `${(size / 1024 / 1024).toFixed(1)} MB`;
+  const reveal = (path: string) => void workspace.backend.pathReveal(path);
+
+  function previewKey(event: KeyboardEvent) {
+    if (event.code !== "KeyS" || !event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (previewing) void workspace.save(tabId);
+  }
 </script>
 
-<div class="pane" style:--paper={look.scheme.background}>
+{#snippet elsewhere()}
+  <FileElsewhere path={info!.path} onopen={openDefault} onreveal={reveal} />
+{/snippet}
+
+{#snippet previewSwitch()}
+  <button aria-pressed={previewing} onclick={togglePreview}>Preview</button>
+{/snippet}
+
+<!-- The buttons act on the file, not on the text of the editor. -->
+{#snippet previewControls()}
+  {@render previewSwitch()}
+  {@render elsewhere()}
+{/snippet}
+
+{#snippet unshowable(problem: ImageProblem)}
+  <div class="message" role="status">
+    {#if problem.kind === "pixels"}
+      <p>This image has too many pixels to show ({problem.width} × {problem.height}).</p>
+    {:else if previewing}
+      <p>This SVG cannot be drawn.</p>
+    {:else if problem.kind === "read"}
+      <p>{problem.message}</p>
+    {:else}
+      <p>This image cannot be shown: its data could not be read ({megabytes(info!.size)}).</p>
+    {/if}
+    <small>{info?.path}</small>
+    {#if !previewing}{@render elsewhere()}{/if}
+  </div>
+{/snippet}
+
+<div class="pane" style:--paper={look.scheme.background} bind:this={pane}>
   {#if info?.status === "text"}
     {#if info.conflict && info.deleted}
       <div class="bar" role="alert">
@@ -250,7 +358,26 @@
   {/if}
 
   <div class="body">
-    <div class="editor" bind:this={host} hidden={!text || comparing}></div>
+    <div class="editor" bind:this={host} hidden={!text || comparing || previewing}></div>
+    {#if viewing && Picture && pictureLook}
+      <Picture
+        bind:this={pictured}
+        look={pictureLook}
+        version={pictureVersion}
+        {shown}
+        name={info?.name ?? ""}
+        mime={info?.image?.mime ?? "image/svg+xml"}
+        load={() =>
+          previewing
+            ? Promise.resolve(workspace.document(tabId)!.text())
+            : workspace.backend.imageRead(info!.path)}
+        size={previewing ? null : info?.size}
+        bare={!previewing}
+        controls={previewing ? previewControls : elsewhere}
+        failure={unshowable}
+        onkey={previewKey}
+      />
+    {/if}
     {#if comparing}
       <div class="compare">
         <header>
@@ -263,7 +390,7 @@
     {/if}
     {#if failed}
       <div class="message" role="alert"><p>{failed}</p></div>
-    {:else if info && info.status !== "text" && info.status !== "loading"}
+    {:else if info && info.status !== "text" && info.status !== "loading" && info.status !== "image"}
       <div class="message" role="status">
         {#if info.status === "binary"}
           <p>This is a binary file ({megabytes(info.size)}). It cannot be edited here.</p>
@@ -279,13 +406,13 @@
         {/if}
         <small>{info.path}</small>
         {#if info.status !== "missing"}
-          <button onclick={() => void workspace.backend.pathReveal(info.path)}>Reveal in Explorer</button>
+          {@render elsewhere()}
         {/if}
       </div>
     {/if}
   </div>
 
-  {#if info?.status === "text"}
+  {#if info?.status === "text" && !previewing}
     <footer>
       <span>Ln {status.line}, Col {status.column}{status.selections > 1 ? ` (${status.selections} cursors)` : ""}</span>
       <span class="space"></span>
@@ -294,6 +421,7 @@
       <span>{language}</span>
       <span>{ENCODINGS[info.encoding!]}</span>
       <span>{info.eol?.toUpperCase()}{info.mixedEol ? ", mixed" : ""}</span>
+      {#if svg}{@render previewSwitch()}{/if}
       <button aria-pressed={status.wrap} title="Alt+Z" onclick={toggleWrap}>Wrap: {status.wrap ? "on" : "off"}</button>
     </footer>
   {/if}

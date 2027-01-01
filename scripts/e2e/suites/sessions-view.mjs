@@ -180,7 +180,7 @@ async function closesOne(dir) {
   await click(one, closeOf(b));
   const dialog = await until("the question", async () => (await app.ui(one)).dialog);
   check(dialog.type === "closeTab", dialog.type);
-  await click(one, "dialog button[data-default]");
+  await app.press(one, "Escape", "Escape", 27);
   await until("the dialog to go", async () => !(await app.ui(one)).dialog);
   check((await listed(one)).includes(b), "cancel closed it");
   await until("the focus back in the view", () =>

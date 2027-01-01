@@ -437,3 +437,19 @@ describe("a deleted file that was not edited", () => {
     expect(get(next.state).files[T1]).toMatchObject({ deleted: false, dirty: false, conflict: false });
   });
 });
+
+describe("a picture", () => {
+  it("is a tab with no draft, that tells of each new version and closes without a question", async () => {
+    files.write(A, "40x30", { image: "image/png" });
+    await opened();
+    expect(info(T1)).toMatchObject({ status: "image", dirty: false, image: { mime: "image/png" } });
+    const was = info(T1).image!.modified;
+    await ws.start();
+    files.write(A, "80x60");
+    await settle();
+    expect(info(T1).image!.modified).toBeGreaterThan(was);
+    expect(await ws.flush()).toEqual([]);
+    expect(calls("draftSave")).toEqual([]);
+    expect(await ws.close(T1)).toBe(true);
+  });
+});

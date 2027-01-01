@@ -11,7 +11,7 @@ use dogear_core::RetryPolicy;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{paths, win, FilesError, Result};
+use crate::{image, paths, win, FilesError, Result};
 
 /// Up to here a file can be edited; above it opens read-only.
 pub const EDIT_LIMIT: u64 = 5 * 1024 * 1024;
@@ -19,7 +19,7 @@ pub const EDIT_LIMIT: u64 = 5 * 1024 * 1024;
 pub const OPEN_LIMIT: u64 = 50 * 1024 * 1024;
 
 /// A NUL this close to the start means the file is not text.
-const SNIFF: usize = 8 * 1024;
+pub(crate) const SNIFF: usize = 8 * 1024;
 /// How the temporary files of a save begin; the watcher leaves them out.
 pub(crate) const TEMP_PREFIX: &str = ".dogear-save-";
 /// Of the file a copy writes beside its target.
@@ -134,9 +134,24 @@ pub struct OpenedText {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Opened {
     Text(OpenedText),
-    Binary { path: String, size: u64 },
-    TooLarge { path: String, size: u64 },
-    Missing { path: String },
+    Binary {
+        path: String,
+        size: u64,
+    },
+    /// A picture, whatever its name says. Its bytes are asked for with `image_read`.
+    Image {
+        path: String,
+        size: u64,
+        modified: u64,
+        mime: &'static str,
+    },
+    TooLarge {
+        path: String,
+        size: u64,
+    },
+    Missing {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -169,8 +184,18 @@ pub fn open(path: &Path) -> Result<Opened> {
     let mut size = meta.len();
     let mut bytes = Vec::new();
     if size <= OPEN_LIMIT {
+        (&mut file).take(SNIFF as u64).read_to_end(&mut bytes)?;
+        if let Some(mime) = image::mime(&bytes, size) {
+            return Ok(Opened::Image {
+                path: shown,
+                size,
+                modified: millis(&meta),
+                mime,
+            });
+        }
         // It may have grown since.
-        (&mut file).take(OPEN_LIMIT + 1).read_to_end(&mut bytes)?;
+        let rest = OPEN_LIMIT + 1 - bytes.len() as u64;
+        (&mut file).take(rest).read_to_end(&mut bytes)?;
         size = bytes.len() as u64;
     }
     if size > OPEN_LIMIT {
@@ -519,7 +544,7 @@ fn is_device(path: &Path) -> bool {
     path.to_string_lossy().starts_with(r"\\.\") || name.is_some_and(|n| paths::is_device_name(&n))
 }
 
-fn open_to_read(path: &Path) -> io::Result<File> {
+pub(crate) fn open_to_read(path: &Path) -> io::Result<File> {
     if is_device(path) || path.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
     }

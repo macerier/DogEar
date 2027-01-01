@@ -6,6 +6,7 @@
 mod copy;
 mod drafts;
 mod ignores;
+mod image;
 mod listing;
 mod lookup;
 mod ops;
@@ -21,10 +22,11 @@ pub use copy::{
 pub use drafts::{
     draft_delete, draft_load, draft_read, draft_save, drafts_prune, Draft, DraftRead,
 };
+pub use image::{image_read, IMAGE_LIMIT};
 pub use listing::{dir_list, DirEntry, EntryKind};
 pub use lookup::{local_kinds, paths_resolve, ResolvedPath};
 pub use ops::{create, rename};
-pub use paths::exact_name;
+pub use paths::{exact_name, on_disk};
 pub use quick::{QuickIndex, QuickOpenList, QuickOpenMatch, QUICK_OPEN_CAP};
 pub use text::{
     open, save, stamp, DiskStamp, Encoding, Eol, Looked, Opened, OpenedText, ReadOnly, SaveResult,
@@ -49,6 +51,10 @@ pub enum FilesError {
     Inexact(String),
     #[error("not a file")]
     NotAFile,
+    #[error("not a picture DogEar can show")]
+    NotAnImage,
+    #[error("the picture is too large to show")]
+    ImageTooLarge,
     #[error("\"{0}\" cannot be copied onto itself")]
     OntoItself(String),
     #[error("the folder \"{0}\" cannot be copied into itself")]

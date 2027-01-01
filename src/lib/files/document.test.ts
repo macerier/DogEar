@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeFiles, makeFormat } from "../testing/fakeFiles";
-import { FileDocument } from "./document";
+import { FileDocument, IMAGE_SETTLE_MS } from "./document";
 import { EDIT_LIMIT, OPEN_LIMIT } from "./contract";
 
 const PATH = "C:\\work\\a.txt";
@@ -466,5 +466,83 @@ describe("a deleted file that comes back as it is saved", () => {
   it("is nothing to ask about when it holds the same text", async () => {
     const { doc } = await race("one\ntwo\n");
     expect(doc).toMatchObject({ dirty: false, deleted: false, conflict: null });
+  });
+});
+
+describe("pictures", () => {
+  const picture = { image: "image/png" };
+
+  it("takes one, which is never dirty and has nothing to save", async () => {
+    const { doc } = await open("40x30", picture);
+    expect(doc).toMatchObject({ status: "image", size: 5, image: { mime: "image/png" }, dirty: false });
+    expect(await doc.save()).toBe("unavailable");
+    expect([doc.draft(), doc.keeps, doc.draftKnown]).toEqual([null, false, true]);
+  });
+
+  it("learns of a new version, and not of one that was only looked at", async () => {
+    const { files, doc } = await open("40x30", picture);
+    const was = doc.image;
+    await doc.check();
+    expect(doc.image).toEqual(was);
+    files.write(PATH, "80x60");
+    await doc.check();
+    expect(doc.image!.modified).toBeGreaterThan(was!.modified);
+  });
+
+  it("is kept while the file looks partly written, and given up when that lasts", async () => {
+    vi.useFakeTimers();
+    try {
+      const { files, doc } = await open("40x30", picture);
+      for (const extra of [{ text: "" }, { text: "half", binary: true }]) {
+        files.write(PATH, extra.text, { ...extra, image: null });
+        await doc.check();
+        expect(doc.status).toBe("image");
+        files.write(PATH, "40x30", { image: "image/png", binary: false });
+        await doc.check();
+      }
+      files.remove(PATH);
+      await doc.check();
+      expect(doc.status).toBe("image");
+      await vi.advanceTimersByTimeAsync(IMAGE_SETTLE_MS + 100);
+      expect(doc.status).toBe("missing");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is not looked at again once its tab is gone", async () => {
+    vi.useFakeTimers();
+    try {
+      const { files, doc } = await open("40x30", picture);
+      files.remove(PATH);
+      await doc.check();
+      doc.dispose();
+      files.calls = [];
+      await vi.advanceTimersByTimeAsync(IMAGE_SETTLE_MS + 100);
+      expect(files.calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("follows a text that takes its place, and the other way", async () => {
+    const { files, doc } = await open("40x30", picture);
+    files.write(PATH, "words", { image: null });
+    await doc.check();
+    expect(doc).toMatchObject({ status: "text", image: null, dirty: false });
+    expect(doc.text()).toBe("words");
+    files.write(PATH, "9x9", picture);
+    await doc.check();
+    expect(doc.status).toBe("image");
+    expect(doc.buffer).toBeNull();
+  });
+
+  it("does not take the place of unsaved text", async () => {
+    const { files, doc } = await open();
+    type(doc, "mine");
+    files.write(PATH, "9x9", picture);
+    await doc.check();
+    expect(doc).toMatchObject({ status: "text", dirty: true });
+    expect(doc.conflict?.disk.kind).toBe("image");
   });
 });

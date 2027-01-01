@@ -72,8 +72,8 @@ export function kindsOf({ tabIds, sessions, behind, busy, unsaved, gone, label }
     },
     {
       kind: "gone",
-      title: "These files are deleted on disk, the text is only here:",
-      alone: "is deleted on disk, the text is only here.",
+      title: "These files were deleted on disk. Their text exists only here, and closing loses it:",
+      alone: "was deleted on disk. Its text exists only here, and closing loses it.",
       rows: rows(gone, "A file"),
     },
     {

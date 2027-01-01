@@ -7,6 +7,7 @@ import type {
   FilesBackend,
   FilesChanged,
   Opened,
+  OpenedDefault,
   QuickOpenList,
   QuickOpenMatch,
   ResolvedPath,
@@ -21,6 +22,8 @@ export interface FakeFile {
   /** Counts writes, so that every change gives a new stamp. */
   modified: number;
   binary: boolean;
+  /** The type of a picture, whose bytes are `text`. */
+  image: string | null;
   /** The read-only attribute. */
   locked: boolean;
   /** Overrides the length of `text`, to try the size limits. */
@@ -256,6 +259,7 @@ export class FakeFiles implements FilesBackend {
     this.files.set(key(path), {
       format: makeFormat(),
       binary: false,
+      image: null,
       locked: false,
       size: null,
       text: "",
@@ -339,6 +343,9 @@ export class FakeFiles implements FilesBackend {
     if (!file) return { kind: "missing", path: normal(path) };
     const size = this.stampOf(file).size;
     if (size > OPEN_LIMIT) return { kind: "tooLarge", path: file.path, size };
+    if (file.image) {
+      return { kind: "image", path: file.path, size, modified: file.modified, mime: file.image };
+    }
     if (file.binary) return { kind: "binary", path: file.path, size };
     return {
       kind: "text",
@@ -348,6 +355,14 @@ export class FakeFiles implements FilesBackend {
       stamp: this.stampOf(file),
       readOnly: size > EDIT_LIMIT ? "large" : file.locked ? "attribute" : null,
     };
+  }
+
+  async imageRead(path: string): Promise<ArrayBuffer> {
+    this.call("imageRead", path);
+    exact(path);
+    const file = this.files.get(key(path));
+    if (!file?.image) throw new Error("not a picture DogEar can show");
+    return new TextEncoder().encode(file.text).buffer as ArrayBuffer;
   }
 
   async fileStamp(path: string): Promise<(DiskStamp & { readOnly: boolean }) | null> {
@@ -413,6 +428,21 @@ export class FakeFiles implements FilesBackend {
   async pathReveal(path: string): Promise<void> {
     this.call("pathReveal", path);
     this.revealed.push(path);
+  }
+
+  /** What would have been started. */
+  readonly openedDefault: string[] = [];
+  /** Extensions no program is set for. */
+  readonly noApp = new Set<string>();
+
+  async pathOpenDefault(path: string, run: boolean): Promise<OpenedDefault> {
+    this.call("pathOpenDefault", path, run);
+    exact(path);
+    if (!this.exists(path)) return { kind: "missing" };
+    if (!run && /\.(exe|com|bat|cmd|ps1|msi|lnk|js)$/i.test(path)) return { kind: "runs", path };
+    if (this.noApp.has(path.slice(path.lastIndexOf(".") + 1).toLowerCase())) return { kind: "noApp" };
+    this.openedDefault.push(path);
+    return { kind: "opened" };
   }
 
   async filesWatch(root: string | null, files: string[], shown: string[]): Promise<void> {

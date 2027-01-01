@@ -345,6 +345,20 @@ Set `"disableAgentView": true` in Claude Code's `settings.json`, or put it in th
 
 To turn off only the left arrow, set `"leftArrowOpensAgents": false` in `%USERPROFILE%\.claude.json`. In `settings.json` it has no effect.
 
+## Answering questions
+
+When DogEar asks you to confirm something, one button has the focus, with an outline around it. As a rule it is the one that does what you asked for, so Enter goes ahead and Esc cancels. Tab and Shift+Tab move between the buttons. With unsaved changes, Enter saves. When you paste several lines, Enter pastes. An Enter or Space that you were already holding when the question appeared, or pressed in its first moment, does nothing, so a key meant for the terminal does not answer it.
+
+The focus starts on "Cancel" instead, and Enter cancels, when:
+
+- you close DogEar while programs run in its tabs, or while the question lists background sessions;
+- the question is [This will run the file](#open-in-default-app);
+- files on disk would be deleted or replaced: "Delete" in the file tree, deleting past sessions, or a copy into the tree that would replace files;
+- the question names a file that was deleted on disk, whose text exists only in DogEar;
+- the question is whether to delete a profile, because what you typed into it exists only in DogEar.
+
+While DogEar stops background sessions, the dialog has one button, "Don't close", and Enter presses it.
+
 ## Closing tabs
 
 When you close a tab, several tabs, a group, a project or DogEar itself, the programs in the terminals concerned are told that their terminal is closing and have up to 2 seconds to leave. A console program that is still running after that is stopped, and programs with a window stay open. When you close DogEar, it asks its questions and saves first. Then the windows disappear, and the process ends once the programs have left or the 2 seconds are over. If you start DogEar again in that moment, it opens after the old one has gone.
@@ -367,7 +381,7 @@ One question covers all the tabs. DogEar asks it when one of them would ask if c
 
 ## Files
 
-DogEar has a small editor for quick fixes. A file opens in a tab of the active project, which you can move, group and close like a terminal tab. The tab is named after the file, with the folder added when two open files have the same name, and its menu copies the path or shows the file in Explorer. Opening a file that already has a tab, in any project, goes to that tab.
+DogEar has a small editor for quick fixes. A file opens in a tab of the active project, which you can move, group and close like a terminal tab. The tab is named after the file, with the folder added when two open files have the same name, and its menu copies the path, shows the file in Explorer or [opens it in its default app](#open-in-default-app). Opening a file that already has a tab, in any project, goes to that tab. [Images](#images) open in file tabs too, as pictures.
 
 The editor is for reading code and changing a few lines. It has no language server, so there is no "go to definition" and no error marks. It builds no index of the project, cannot search across files and does not format code.
 
@@ -382,6 +396,7 @@ A right click on a file or folder opens its menu:
 - "New file…" makes a file in that folder. The name may hold folders, as in `lib/util.js`, and the missing ones are made. There is no command for an empty folder.
 - "Rename…", or F2. Open tabs follow the new name. Neither a new file nor a renamed one can have a name that ends in a dot or a space.
 - "Delete", or the Delete key. DogEar asks first and moves the file or folder to the Recycle Bin. If the Recycle Bin cannot take it, it stays. Tabs of deleted files stay open with their text. A folder that is itself a project in DogEar cannot be deleted here.
+- [Open in default app](#open-in-default-app), on a file, opens it with the app Windows has for it.
 - "Open terminal here" opens a Shell tab in the folder.
 - The menu also reveals the entry in Explorer and copies its full or relative path.
 
@@ -479,16 +494,48 @@ Closing a tab, a group or a project with unsaved files asks first: "Save", "Don'
 
 A draft that belongs to no tab at startup, for instance after the list of tabs was damaged, is moved to `drafts\orphans`. It is deleted after 30 days, or sooner if more than 50 gather there.
 
+### Images
+
+PNG, JPEG, GIF, WebP, BMP, ICO and AVIF files show as pictures. DogEar tells them by their content, so an image with the wrong extension, or with none, still shows, and a text file named `.png` opens as text. You open an image like any other file, and its tab moves, splits and comes back after a restart like one. There is nothing to edit or save.
+
+An image starts fitted into its pane, and a small one is not enlarged. An image larger than its pane scrolls.
+
+| Keys and mouse | Action |
+|---|---|
+| Click, Enter or Space | Switch between fitted and actual size |
+| + and - | Zoom in, zoom out |
+| Ctrl with the mouse wheel | Zoom in or out around the pointer |
+
+The keys work when the image has the keyboard. Ctrl+plus and Ctrl+minus still zoom the text of the terminals and files. Actual size follows the display scaling of Windows, as in a browser: at 125%, a pixel of the image covers 1.25 pixels of the screen.
+
+The line under the image shows its width and height in pixels, the size of the file and the zoom, with "Open in default app" and "Reveal in Explorer" at the right. Zoom and scroll position are kept until you close the tab or DogEar.
+
+When the file changes on disk, for instance because Claude made the screenshot again, the image reloads. While the new file is being written, the old picture stays for a moment. An image over the [size limits](#size-limits), or one that cannot be decoded, is not shown, and the tab says why. An animation that is cut off can still show what it has.
+
+An SVG file opens as text. "Preview", on the line under the editor, draws the text as it is in the editor, with your unsaved changes, and the same button goes back to the text. The drawing zooms like an image, and Ctrl+S still saves. Because it is drawn as a picture, scripts in the SVG do not run, and files it links to, such as other images or fonts, are not loaded. An SVG that has a `viewBox` and no width or height is drawn small, no more than 300 pixels wide, so zoom in to see it larger.
+
+### Open in default app
+
+"Open in default app" opens a file the way a double click in Explorer does, with the app Windows has for its type. It is in the menu of a file in the tree and of a file tab, under an image or an SVG preview, and on the screen of a file that DogEar does not open, such as a binary file. Folders do not have it. What opens is the file on disk. When its tab has unsaved changes, a notice says so. Ctrl+click on a path in a terminal never does this, because any program can print a path there.
+
+Before it opens a file that Windows would run, such as a program, an installer, a shortcut or a script (`.exe`, `.msi`, `.lnk`, `.bat`, `.ps1`, `.js` and `.py` among them), DogEar asks, under "This will run the file", with the name and the path. Enter cancels that question. In that name and path, a character that cannot be seen or that turns text around is written as its code, such as `[U+202E]`.
+
+If no app is set for the type, Windows shows its own list to pick one from. If the file no longer exists, DogEar says so. A file without an extension, such as `gradlew`, is not opened this way when a program of the same name, such as `gradlew.bat`, is next to it, because Windows could start that one instead.
+
+A program started this way belongs to no tab, and DogEar does not stop it when you close a tab or DogEar.
+
 ### Size limits
 
 | File | What opens |
 |---|---|
-| Up to 5 MB | The editor |
-| Over 5 MB, up to 50 MB | Read-only, without highlighting or completion |
-| Over 50 MB | Nothing; the tab says the file is too large |
-| Binary, with a zero byte near the start | Nothing; the tab says so |
+| Text up to 5 MB | The editor |
+| Text over 5 MB, up to 50 MB | Read-only, without highlighting or completion |
+| [Image](#images) up to 50 MB and 100 megapixels | The picture |
+| Image over 100 megapixels | Nothing; the tab says it has too many pixels |
+| Any file over 50 MB | Nothing; the tab says the file is too large |
+| Other binary file, with a zero byte near the start | Nothing; the tab says so |
 
-For a file it does not open, the tab has a button that shows it in Explorer.
+For a file it does not open, the tab has the buttons "Open in default app" and "Reveal in Explorer".
 
 ## Dragging files
 
@@ -500,12 +547,12 @@ Drag files or folders from Explorer onto DogEar. While you drag, DogEar labels t
 |---|---|
 | A running terminal | Their paths are inserted, without pressing Enter |
 | A terminal that has stopped or not started | Nothing |
-| The editor or the tab bar | Files open in tabs. Folders are not opened |
+| The editor, an image or the tab bar | Files open in tabs. Folders are not opened |
 | The project list, or the "Projects" heading while that section is collapsed | DogEar asks, then adds the folders as projects. The project on screen stays. Dropped on a [project group](#project-groups) or on one of its projects, they join that group |
 | The file tree | The files and folders are [copied there](#copying-into-the-file-tree) |
 | A dialog, Settings, the Ctrl+P box or a menu | Nothing |
 
-When the area is split, what you drop on a pane goes to that pane. A terminal gets the paths and the keyboard. On an editor or a pane header, the files open in that pane.
+When the area is split, what you drop on a pane goes to that pane. A terminal gets the paths and the keyboard. On an editor, an image or a pane header, the files open in that pane.
 
 The Sessions view covers the terminals and the editor and takes nothing, while the tab bar and the project list work as usual. Text and links dragged from another program are not accepted, although Windows Terminal accepts them.
 
@@ -534,7 +581,7 @@ Inside DogEar, a dragged file does this:
 | Drop on | What happens |
 |---|---|
 | A running terminal | The path is inserted, as described above |
-| The editor, a pane header or the tab bar | A file from the tree opens. A file tab brought back to the tab bar stays where it was |
+| The editor, an image, a pane header or the tab bar | A file from the tree opens. A file tab brought back to the tab bar stays where it was |
 | The project list | DogEar asks, then adds a folder. A file is not accepted |
 | The file tree | Nothing. Dragging does not move files within a project |
 
@@ -567,7 +614,7 @@ The Appearance section of Settings has the font, its size in pixels and weight, 
 
 "Import from Windows Terminal" takes the font, colour scheme and cursor shape of Windows Terminal's default profile, and its copy on select setting (found under "Copy and paste"), and shows what would change before you apply it. It only reads that `settings.json` and never writes it. At its first start, DogEar runs the same import by itself for the settings you have not changed.
 
-Ctrl with the mouse wheel over a terminal or a file, or Ctrl+plus and Ctrl+minus, zooms the text of all of them. Ctrl+0 returns to the saved size. A zoom is not saved.
+Ctrl with the mouse wheel over a terminal or the text of a file, or Ctrl+plus and Ctrl+minus, zooms the text of all of them. Ctrl+0 returns to the saved size. A zoom is not saved. Over an [image](#images), Ctrl with the wheel zooms only the image.
 
 ## Copying and pasting
 
@@ -733,7 +780,7 @@ An older version does not always understand what a newer one saved:
 - A `settings.json` in a newer format is read as far as possible and not changed.
 - In a format it knows, an older version ignores the fields it does not know. It drops those of `state.json` when it next saves that file, and keeps those of `settings.json`. For example, 0.1.0 does not know the fields of a Claude profile set up in the form.
 
-0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab. 0.3.0 keeps the formats of 0.2.x. Its `state.json` has new fields for the split panes and the windows, and its `settings.json` has one, `openFilesBeside`. Older versions ignore them. 0.3.1 keeps the formats of 0.3.0. Its `state.json` has new fields for the project groups and the sidebar's sections. In `settings.json`, a profile can have `ownShell`, and a Claude profile has a field for "Shell for commands".
+0.1.1 and 0.1.2 use the same formats. 0.2.0 writes `state.json` in a newer one, version 3, which can hold file tabs. Its `settings.json` keeps the format and has one new field, `ctrlPOpensFiles`. 0.2.1 uses the same formats as 0.2.0. It adds one field to Claude profiles, for "Interface", which 0.2.0 ignores. 0.2.2 uses the same formats. Its records in `sessions\` have a few new fields, which 0.2.1 ignores. Going back to 0.2.1 or older also brings back the defect that can record a background session in the wrong tab. 0.3.0 keeps the formats of 0.2.x. Its `state.json` has new fields for the split panes and the windows, and its `settings.json` has one, `openFilesBeside`. Older versions ignore them. 0.3.1 keeps the formats of 0.3.0. Its `state.json` has new fields for the project groups and the sidebar's sections. In `settings.json`, a profile can have `ownShell`, and a Claude profile has a field for "Shell for commands". 0.3.2 keeps the formats of 0.3.1, so going back to 0.3.1 needs no change to any file, and 0.3.1 shows an image tab as a binary file.
 
 ### Going back from 0.3.1
 
@@ -797,6 +844,7 @@ Unsaved text stays in `%APPDATA%\DogEar\drafts`, which the older versions leave 
 - Relative paths in a terminal are read from the folder the tab started in, not from the folder the shell is in now.
 - A file in another encoding, such as Windows-1250, is read as Windows-1252, so some letters look wrong. Saving keeps the bytes of the text you did not change.
 - The file tree cannot move files, and the editor has no "Save as".
+- A click on an image also switches between fitted and actual size when you only meant to go to its pane or to bring the window to the front.
 - With Claude Code older than 2.1.335, pressing Esc or refusing a permission is not reported. The tab can go on showing Claude as working or asking until your next message.
 - While `/compact` runs, the tab shows Claude as waiting for you. The same happens while a `Stop` hook of your own keeps Claude working.
 - DogEar cannot tell a dev server from a command that will end. A server started by a subagent keeps the tab showing work in the background for 30 minutes, and a command that needs longer than that leaves the tab showing Claude as waiting for you while it is still running.

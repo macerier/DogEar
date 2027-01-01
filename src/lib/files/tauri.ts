@@ -37,12 +37,14 @@ export function createTauriFiles(): FilesBackend {
   return {
     dirList: (root, dir) => invoke("dir_list", { root, dir }),
     fileOpen: (path) => invoke("file_open", { path }),
+    imageRead: (path) => invoke("image_read", { path }),
     fileStamp: (path) => invoke("file_stamp", { path }),
     fileSave: (path, text, format, expected) => invoke("file_save", { path, text, format, expected }),
     fileCreate: (dir, name) => invoke("file_create", { dir, name }),
     pathRename: (path, name) => invoke("path_rename", { path, name }),
     pathRecycle: (path) => invoke("path_recycle", { path }),
     pathReveal: (path) => invoke("path_reveal", { path }),
+    pathOpenDefault: (path, run) => invoke("path_open_default", { path, run }),
     filesWatch(root, files, shown) {
       const send = () => invoke<void>("files_watch", { root, files, shown });
       const done = watching.then(send, send);

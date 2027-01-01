@@ -32,7 +32,7 @@ import type {
   Tab,
   TabStatus,
 } from "../contract";
-import type { FilesBackend, ResolvedPath } from "../files/contract";
+import type { FilesBackend, OpenedDefault, ResolvedPath } from "../files/contract";
 import { isInside, nameOf, pathKey } from "../files/paths";
 import { createFileTree, type FileTreeStore } from "../files/tree";
 import { createWorkspace, type Workspace } from "../files/workspace";
@@ -249,6 +249,8 @@ export type Dialog =
   | { type: "deleteProfile"; name: string; tabs: number; isDefault: boolean }
   | { type: "deleteSessions"; plans: DeletePlan[] }
   | { type: "exportProfiles"; names: string[] }
+  /** A file that Windows would run, asked before it is opened. */
+  | { type: "runFile"; path: string }
   | { type: "importProfiles"; profiles: Profile[]; notes: string[] }
   /** A file or folder of the tree; `unsaved` counts the open files with unsaved text in it. */
   | { type: "deletePath"; path: string; kind: "dir" | "file"; unsaved: number };
@@ -2148,6 +2150,35 @@ export class AppController {
     await this.guard(this.filesBackend.pathReveal(path));
   }
 
+  /**
+   * Only for a menu entry or a button. Never for anything that text in a terminal leads to: any
+   * program can write that text.
+   */
+  async openInDefaultApp(path: string): Promise<void> {
+    const window = this.askedIn;
+    const open = this.workspace.find(path);
+    if (open && this.workspace.document(open)?.dirty) {
+      this.notify(`${nameOf(path)} has unsaved changes: what is opened is the file on disk.`);
+    }
+    const answer = await this.openDefault(path, false);
+    if (answer?.kind !== "runs") return;
+    // The path may be a short 8.3 name: the question shows the one that will be opened.
+    const found = answer.path;
+    this.ask({
+      dialog: { type: "runFile", path: found },
+      confirm: async () => void (await this.openDefault(found, true)),
+      relevant: () => true,
+      window,
+    });
+  }
+
+  private async openDefault(path: string, run: boolean): Promise<OpenedDefault | undefined> {
+    const answer = await this.guard(this.filesBackend.pathOpenDefault(path, run));
+    if (answer?.kind === "missing") this.notify(`${nameOf(path)} does not exist anymore.`);
+    if (answer?.kind === "noApp") this.notify("No app is set for this type of file.");
+    return answer;
+  }
+
   /** A file or folder was renamed, by the tree. */
   async renamed(from: string, to: string): Promise<void> {
     this.workspace.renamed(from, to);
@@ -2720,20 +2751,47 @@ export class AppController {
   }
 
   async removeProject(id: string): Promise<void> {
+    await this.askToRemoveProject(id, false);
+  }
+
+  /** `again` when a file was deleted after the user was asked. */
+  private async askToRemoveProject(id: string, again: boolean, window = this.askedIn): Promise<void> {
     const project = this.current.snapshot?.projects.find((p) => p.id === id);
     if (!project) return;
+    // As they are when it is read: a file may be opened while the others are saved.
+    const tabs = () => this.current.snapshot?.projects.find((p) => p.id === id)?.tabs.map((t) => t.id) ?? [];
+    let named: string[] = [];
+    const news = async () => (await this.workspace.deletedOnly(tabs())).some((t) => !named.includes(t));
+    let changed = false;
+    const askAgain = async () => {
+      changed = true;
+      // Confirmed in the dialog, nothing else is under way to ask from.
+      if (!this.closing.has(id)) await this.askToRemoveProject(id, true, window);
+    };
     await this.unlessBusy(
       id,
-      // As they are when it is read: a file may be opened while the others are saved.
-      () => this.current.snapshot?.projects.find((p) => p.id === id)?.tabs.map((t) => t.id) ?? [],
-      (items) => ({ type: "removeProject", items }),
+      tabs,
+      (items, found) => {
+        if (found) named = found.gone;
+        return { type: "removeProject", items };
+      },
       (snapshot) => snapshot.projects.some((p) => p.id === id),
       async (stop) => {
-        if (!(await stop())) return;
+        if (await news()) return askAgain();
+        const stopped = await stop();
+        if (!stopped) return;
+        // A stop takes seconds.
+        if (stopped.length && (await news())) return askAgain();
         await this.command(this.backend.projectRemove(id));
         this.focusTerminal();
       },
+      undefined,
+      false,
+      window,
+      again,
     );
+    // Removed without a question, and held back: that call is over now.
+    if (changed) await this.askToRemoveProject(id, true, window);
   }
 
   // Tabs

@@ -343,6 +343,7 @@
           confirmDelete={(path, kind) => app.confirmDelete(path, kind)}
           copy={(text) => app.copyText(text)}
           onterminal={(dir) => void app.openTerminalAt(dir)}
+          onopendefault={(path) => void app.openInDefaultApp(path)}
           onrenamed={(from, to) => void app.renamed(from, to)}
           ondeleted={(path) => app.removed(path)}
           onfind={() => app.openQuickOpen()}

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { nameOf } from "../lib/files/paths";
+  import { shownName } from "../lib/files/shownName";
   import type { AppController } from "../lib/state/controller";
   import { exactDate } from "../lib/state/pastSessions";
   import { importRisks } from "../lib/state/profileForm";
+  import { defaultButton } from "../lib/state/dialogDefault";
   import { kindOf } from "../lib/state/sessions";
   import type { Profile } from "../lib/contract";
+  import { freshKeysOnly } from "./dialogKeys";
 
   let { app }: { app: AppController } = $props();
   const ui = $derived(app.state);
@@ -25,6 +28,7 @@
     exportProfiles: { title: "Export variables too?", confirm: "Leave them out" },
     importProfiles: { title: "Import these profiles?", confirm: "Import" },
     deletePath: { title: "Delete this file?", confirm: "Delete" },
+    runFile: { title: "This will run the file", confirm: "Run" },
     stopping: { title: "Stopping the background session…", confirm: "" },
   };
 
@@ -74,7 +78,7 @@
     [profile.launchTemplate && `Start: ${profile.launchTemplate}`, profile.resumeTemplate && `Resume: ${profile.resumeTemplate}`]
       .filter((line): line is string => !!line);
 
-  // The quick way to accept a paste; a reflex Enter after Ctrl+V cannot produce it.
+  // A second way to accept a paste from the keyboard.
   function onKeydown(event: KeyboardEvent) {
     if (dialog?.type !== "paste" || event.code !== "KeyP" || event.repeat) return;
     if (!event.altKey || event.ctrlKey || event.metaKey) return;
@@ -87,6 +91,7 @@
   {#key dialog}
     <dialog
       {@attach show}
+      {@attach freshKeysOnly}
       onclickcapture={(e) => {
         // The second click of a double click began on the question this one replaced.
         if (e.detail <= 1) return;
@@ -279,6 +284,11 @@
                 : `${dialog.unsaved} open files in it have unsaved changes. Their tabs stay open with the text.`}
           </p>
         {/if}
+      {:else if dialog.type === "runFile"}
+        <p class="name">
+          <strong class="literal">{shownName(nameOf(dialog.path))}</strong><br />
+          <span class="dim literal">{shownName(dialog.path)}</span>
+        </p>
       {:else if dialog.type === "deleteProfile"}
         <p class="name"><strong>{dialog.name}</strong></p>
         <p>
@@ -331,10 +341,14 @@
             {/each}
           </ul>
         {/if}
+        <!-- Where a line below says why the text would not come back, the loss is said there. -->
+        {const said = $derived(!unsaved.length && keep)}
         {#if gone.length === 1}
-          <p class="name"><strong>{gone[0]}</strong> is deleted on disk, the text is only here.</p>
+          <p class="name">
+            <strong>{gone[0]}</strong> was deleted on disk. Its text exists only here{said ? "." : ", and closing loses it."}
+          </p>
         {:else if gone.length}
-          <p>These files are deleted on disk, the text is only here:</p>
+          <p>These files were deleted on disk. Their text exists only here{said ? ":" : ", and closing loses it:"}</p>
           <ul>
             {#each gone as file}
               <li><strong>{file}</strong></li>
@@ -397,14 +411,17 @@
         </fieldset>
       {/if}
       <footer>
-        <!-- Enter cancels: nothing is killed or run by a reflex. -->
+        <!--
+          Enter does what the user has just asked for, Esc cancels. `defaultButton` says where the
+          focus starts and why it is on "Cancel" in some.
+        -->
         {const nothing = $derived(
           (dialog.type === "deleteSessions" && !going.length) ||
             (dialog.type === "importProfiles" && !importing.length) ||
             dialog.type === "stopping",
         )}
-        <!-- An export without the variables harms nothing, so that one has the focus. -->
-        <button data-default={dialog.type === "exportProfiles" ? undefined : ""} onclick={() => app.cancelDialog()}
+        {const first = $derived(defaultButton(dialog))}
+        <button data-default={first === "cancel" ? "" : undefined} onclick={() => app.cancelDialog()}
           >{dialog.type === "stopping" ? "Don't close" : nothing ? "Close" : "Cancel"}</button
         >
         {#if dialog.type === "exportProfiles"}
@@ -427,7 +444,7 @@
         {#if !nothing}
         <button
           class="primary"
-          data-default={dialog.type === "exportProfiles" ? "" : undefined}
+          data-default={first === "confirm" ? "" : undefined}
           aria-keyshortcuts={dialog.type === "paste" ? "Alt+P" : undefined}
           onclick={() => void app.confirmDialog()}
           >{unsaved.length
@@ -571,6 +588,15 @@
     padding: 5px 14px;
     border: 1px solid var(--line);
     border-radius: 5px;
+  }
+  /* `:focus-visible` does not show for a question that the mouse opened. */
+  button:focus {
+    outline: 2px solid var(--bright);
+    outline-offset: 2px;
+  }
+  .literal {
+    direction: ltr;
+    unicode-bidi: bidi-override;
   }
   .primary {
     background: var(--accent);
