@@ -1,0 +1,43 @@
+name: Proposal
+description: Suggest a feature or a change
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at the [roadmap](https://github.com/macerier/DogEar/blob/main/ROADMAP.md) first, including its "Not planned" section. If an open issue already covers your idea, comment there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task and what gets in the way today. Please leave out text from your conversations and real names in paths.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like DogEar to do?
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you manage now?
+      description: Another program, a script, or nothing yet.
+  - type: dropdown
+    id: roadmap
+    attributes:
+      label: Is it on the roadmap?
+      options:
+        - "No"
+        - Yes, under Next
+        - Yes, under Considering
+        - Yes, under Not planned
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I would like to work on this myself

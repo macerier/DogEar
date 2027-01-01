@@ -1,10 +1,14 @@
 # DogEar
 
-DogEar is a terminal workspace for Windows. It groups terminal tabs by project and brings each Claude Code tab back into the same session after a restart. It is for developers who spend the day in Claude Code, or another command-line agent, and work on several projects at once.
+DogEar is a terminal app for Windows, made for people who run Claude Code in several projects at once. It groups terminal tabs by project, shows which Claude Code sessions are waiting for you, and after a restart brings each Claude Code tab back into the same session.
 
-It was written to replace heavy IDEs that were kept open only for their terminal. The name comes from the folded corner of a page, which marks where you stopped.
+Other command-line agents run in its tabs like any other program, but DogEar does not resume their sessions or show their state.
+
+[Download DogEar](https://github.com/macerier/DogEar/releases) for Windows on x64, as an installer or a portable zip. It is free and open source. The files are not signed, so Windows may show a SmartScreen warning the first time you run one; [Install](#install) says what to do then.
 
 ![DogEar with a sidebar of projects and grouped Claude Code sessions, tabs above, and a terminal where Claude asks permission to run tests](assets/screenshot-main.png)
+
+DogEar was written to replace heavy IDEs that were kept open only for their terminal. The name comes from the folded corner of a page, which marks where you stopped.
 
 ## What it does
 
@@ -33,7 +37,7 @@ The [guide](GUIDE.md) describes all of this in detail.
 
 ## What it does not do
 
-DogEar is not an IDE. Its editor has no language server, no project index, no search across files and no formatting. There are no Git features; buttons for pull and push are planned, without a date.
+DogEar is not an IDE. Its editor has no language server, no project index, no search across files and no formatting. There are no Git features. The [roadmap](ROADMAP.md) lists what is planned, what is being considered and what is not planned.
 
 It runs only on Windows. DogEar is an independent project and is not affiliated with Anthropic.
 
@@ -153,7 +157,7 @@ The [guide](GUIDE.md#known-limitations) lists more of them.
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test.
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test, and the [roadmap](ROADMAP.md) says where help is wanted.
 
 ## License and credits
 

@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in DogEar does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Please do not paste text from your conversations with Claude, and replace real names in folder paths, for example `C:\Users\me\project`. Check screenshots for the same things.
+
+        For a security problem, do not use this form. Follow the [security policy](https://github.com/macerier/DogEar/security/policy).
+  - type: input
+    id: dogear
+    attributes:
+      label: DogEar version
+      description: In About, at the end of Settings. A click on the version at the bottom of the sidebar takes you there.
+      placeholder: 0.3.2
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R and run `winver`.
+      placeholder: Windows 11, version and OS build
+    validations:
+      required: true
+  - type: input
+    id: claude-code
+    attributes:
+      label: Claude Code version
+      description: Only if Claude Code is involved. `claude --version` prints it.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What to do, from opening DogEar to the problem. If it happens only in one kind of tab, say which profile or shell it uses.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the text of any message DogEar showed.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, or whether it happens every time. Read `state.json`, `settings.json` or saved terminal text before you attach any of them, because they can hold folder paths, keys and whatever your terminals showed.

@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and pull requests are welcome. For a new feature, please open an issue first, so we can agree on whether it fits before you spend time on it.
+Bug reports and pull requests are welcome. For a new feature, please open an issue first, so we can agree on whether it fits before you spend time on it. The [roadmap](ROADMAP.md) lists what is planned, what is being considered and what is not planned.
 
 In a bug report, include the Windows version, the version of Claude Code if it is involved, and the steps that lead to the problem. Do not attach `state.json`, `settings.json` or anything from `%APPDATA%\DogEar\history` without reading it first: they hold your folder paths, the environment variables of your profiles and whatever your terminals showed.
 
